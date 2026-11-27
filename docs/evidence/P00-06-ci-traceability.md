@@ -3,7 +3,7 @@
 - Issue: https://github.com/Thomas-Austad/cna-main/issues/6
 - Audit date: 2026-11-27
 - Baseline commit: `67445372ba774f1b414db106d1954d653325cf53`
-- Status: implementation and Windows checks pass locally; remote workflow run pending push.
+- Status: implementation commit `9de61f714a96cf7f06ddccf89f08de21956aeaae` is pushed and remote-verified. Actions run [45946111443](https://github.com/Thomas-Austad/cna-main/actions/runs/45946111443) completed successfully on the exact SHA.
 
 ## Baseline and expected result
 
@@ -32,10 +32,10 @@ The workflow runs the source-independent planning, rights and traceability tests
 - `.\vendor\cna\.venv\Scripts\ruff.exe format --check` on the same five files — passed.
 - CI-equivalent subset: `python -m pytest scripts/test_cna_backlog.py scripts/test_issue_traceability.py scripts/test_rights_inventory.py scripts/test_ci_configuration.py` — passed, 25 tests.
 - Full local `python -m pytest scripts/` — passed, 30 tests with the untracked extracted `vendor/cna` tree available. This local result does not verify that tree's archive provenance and is not a remote clean-checkout result.
-- Remote Windows/Linux Actions results for the P00-06 commit — pending push.
+- Remote Actions run [45946111443](https://github.com/Thomas-Austad/cna-main/actions/runs/45946111443) on `9de61f714a96cf7f06ddccf89f08de21956aeaae` — completed successfully. Both `ubuntu-latest / Python 3.12` and `windows-latest / Python 3.12` jobs passed every validation, lint, formatting and source-independent test step.
 
 ## Remaining work
 
-1. Push the reviewed P00-06 commit and verify both matrix jobs against its exact SHA.
-2. Post the run URL and exact-SHA results on issue #6. Do not close #6 if either job fails or remains pending.
-3. Leave source-dependent test coverage, the source archive hash gate, and human rights/title approval open for their owning issues.
+This record covers implementation commit `9de61f714a96cf7f06ddccf89f08de21956aeaae` and its successful run. The documentation-only follow-up commit's exact SHA and Actions result are recorded in the post-commit comment on issue #6. Issue #6 can close only after both commits' required checks are verified.
+
+Source-dependent test coverage, the source archive hash gate, and human rights/title approval remain open for their owning issues.
