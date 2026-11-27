@@ -3,7 +3,6 @@ from __future__ import annotations
 import csv
 
 import pytest
-
 from rights_inventory import (
     INVENTORY_PATH,
     ROOT,

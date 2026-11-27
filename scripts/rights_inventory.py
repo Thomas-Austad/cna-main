@@ -4,9 +4,8 @@ import argparse
 import csv
 import fnmatch
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
-
 
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY_PATH = ROOT / "docs/planning/Rights_Inventory.csv"
@@ -89,7 +88,9 @@ def load_inventory(path: Path = INVENTORY_PATH) -> list[dict[str, str]]:
         if missing:
             raise ValueError(f"rights inventory is missing columns: {sorted(missing)}")
         if unexpected:
-            raise ValueError(f"rights inventory has unexpected columns: {sorted(unexpected)}")
+            raise ValueError(
+                f"rights inventory has unexpected columns: {sorted(unexpected)}"
+            )
         rows = list(reader)
 
     ids: set[str] = set()
@@ -101,7 +102,9 @@ def load_inventory(path: Path = INVENTORY_PATH) -> list[dict[str, str]]:
             raise ValueError(f"duplicate component_id: {component_id}")
         ids.add(component_id)
         if None in row:
-            raise ValueError(f"row {index} ({component_id}) has extra fields: {row[None]}")
+            raise ValueError(
+                f"row {index} ({component_id}) has extra fields: {row[None]}"
+            )
         for column in REQUIRED_COLUMNS - {"component_id"}:
             value = row.get(column)
             if value is None or not value.strip():
@@ -140,14 +143,12 @@ def tracked_asset_paths(root: Path = ROOT) -> list[str]:
         capture_output=True,
         text=True,
     )
-    return [
-        path
-        for path in result.stdout.splitlines()
-        if is_asset_path(path)
-    ]
+    return [path for path in result.stdout.splitlines() if is_asset_path(path)]
 
 
-def validate_inventory(path: Path = INVENTORY_PATH, root: Path = ROOT) -> tuple[int, int]:
+def validate_inventory(
+    path: Path = INVENTORY_PATH, root: Path = ROOT
+) -> tuple[int, int]:
     rows = load_inventory(path)
     assets = tracked_asset_paths(root)
     validate_asset_paths(assets, rows)
@@ -155,7 +156,9 @@ def validate_inventory(path: Path = INVENTORY_PATH, root: Path = ROOT) -> tuple[
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Validate the project rights inventory.")
+    parser = argparse.ArgumentParser(
+        description="Validate the project rights inventory."
+    )
     parser.add_argument("validate", choices=["validate"])
     parser.add_argument(
         "--asset",
