@@ -3,7 +3,7 @@
 - Issue: https://github.com/Thomas-Austad/cna-main/issues/5
 - Audit date: 2026-11-26
 - Baseline commit: `c250682084b64e57627da13747b52f00482c8756`
-- Status: inventory artifact and local checks prepared; issue remains open pending verified source provenance and project CI.
+- Status: rights inventory is maintained; issue remains open pending verified source provenance and rights review. Project CI is configured; see the repository verification follow-up below.
 
 ## Expected result
 
@@ -34,9 +34,19 @@ Results do not replace source-archive verification, a license audit or human rev
 - `python scripts/cna_backlog.py validate` — passed, 145 detailed issue drafts structurally valid.
 - `git diff --cached --check` — passed with no whitespace errors during staged-diff review.
 
+## Repository verification follow-up (2026-11-27)
+
+The inventory began with 21 components at commit `67445372ba774f1b414db106d1954d653325cf53`. P00-06 subsequently recorded the CI actions and developer tools, bringing `docs/planning/Rights_Inventory.csv` to 24 component records. The current validator reports 24 components and 0 tracked/proposed assets reviewed; this count does not establish that untracked source files are complete or rights-cleared.
+
+Project CI is now active. Exact-SHA run [46015520426](https://github.com/Thomas-Austad/cna-main/actions/runs/46015520426) passed both Windows and Ubuntu on `83a7f92a752169bbd17244318e4e6e4ac482ec84`, including rights-inventory validation and rights tests. The P00-05 evidence follow-up's exact commit and run will be recorded in the issue comment after its run completes.
+
+Current local checks passed: `python scripts/rights_inventory.py validate` (24 components) and standalone `python -m pytest scripts/test_rights_inventory.py` (10 passed). A combined validator/test shell invocation first produced Windows `WinError 6` when pytest spawned `git ls-files`; the standalone rerun passed, and the exact-SHA remote CI run above also passed these checks.
+
+The issue remains open: both expected source archives are absent, so the extracted vendor licenses and assets are not verified against the expected snapshot. Rights/title review, font notice review, and source license-text preservation remain pending. Do not treat this inventory as rights clearance or distribution approval.
+
 ## Remaining work
 
 1. Restore the authorized source archives and verify their SHA-256 values before pinning vendor files or their license notices.
 2. Confirm third-party font and dependency notices before any distribution; retain applicable notices if a component is ever shipped.
 3. Complete human rights/title review before any public-facing package or site.
-4. Establish project CI under P00-06. Leave this issue open until its evidence is run on a pushed commit and any required human review is recorded.
+4. Keep source archive/hash verification, font and dependency notice checks, and human rights/title review open. Record the exact-SHA CI result for the current inventory and do not treat it as rights clearance.
