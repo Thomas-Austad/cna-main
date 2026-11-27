@@ -21,7 +21,7 @@ The product requires deterministic, source-traceable Land, Air, and Logistics ru
 - `docs/evidence/P00-04-agent-sim.md` records the second candidate's immutable revision, no-license finding, Node/NPM/Nix locks, 14 source SHA-256 entries, deterministic event/replay architecture, first-turn no-op harness, and documented 4/18 historical progress.
 - The two candidate repositories do not establish compatibility with the absent locally expected source archives. `P00-02` remains required before pinning or implementing from candidate data.
 - `P00-05` must complete the source and asset rights inventory. Public distribution remains blocked pending human rights and naming review.
-- `P00-06` must add project CI before a project issue can pass the remote-CI closure gate. Branch protection/security settings remain unchanged; direct-to-main work continues only while the verified repository permits it.
+- `P00-06` added project CI and documented exact-SHA verification for the solo direct-to-main closure gate. Branch protection/security settings remain unchanged; direct-to-main work continues only while the verified repository permits it. See `docs/evidence/P00-06-ci-traceability.md` for the verified Windows/Linux runs.
 
 ## Consequences
 

@@ -34,3 +34,11 @@ The complete shallow clone was checked out at the audited revision with a clean 
 Do not reuse or execute CNA Agent Sim code without an explicit compatible license or rights-holder permission. Its TypeScript rules, source catalog, and deterministic-event design can inform requirements, but even that use must avoid copying protected text/assets and must be independently source-checked. The project has a useful provenance scheme; it does not yet implement the required source snapshot and complete game.
 
 The overall conditional reuse and fallback recommendation is recorded in [Engine Reuse ADR](../planning/Engine_Reuse_ADR.md). The candidate was not locally tested, and its documented scenario checkpoint was not reproduced here.
+
+## Repository verification follow-up (2026-11-27)
+
+P00-06 added the repository's pinned Windows/Linux CI workflow and documented exact-SHA verification for the solo direct-to-main process. The workflow passed on implementation commit `9de61f714a96cf7f06ddccf89f08de21956aeaae` (run [45946111443](https://github.com/Thomas-Austad/cna-main/actions/runs/45946111443)) and the subsequent evidence commit `a7065eb25720c17439e4d743561c7aae07027fc8` (run [45956151024](https://github.com/Thomas-Austad/cna-main/actions/runs/45956151024)); both Windows and Ubuntu jobs succeeded.
+
+Those jobs validate repository traceability, rights inventory, issue drafts, lint, formatting, and configured source-independent tests. They do not execute CNA Agent Sim. Its absent tracked license remains the reason the candidate was not run or reused. The exact SHA and CI result for this P00-04 evidence follow-up will be recorded in the issue's completion comment after the workflow finishes.
+
+Local checks for this follow-up passed: `python scripts/traceability.py validate` (145 task/issue links; 1,736 source cases), `python scripts/rights_inventory.py validate` (24 components), `python scripts/cna_backlog.py validate` (145 drafts), and `python -m pytest scripts/` (30 passed). The full local suite includes tests that read the extracted, untracked `vendor/cna` directory; that result does not verify its provenance against the missing source archive. Clean-checkout CI therefore continues to run only the source-independent tests.
