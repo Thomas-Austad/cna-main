@@ -1,8 +1,8 @@
 # Progress checkpoint
 
-- Status: repository/source audit complete; 145 detailed task issues published and reconciled; P00-01 scope baseline, README, independent fixture, and regression check are implemented locally. P00-01 remains open pending project-owner sign-off.
-- Repository/branch: `Thomas-Austad/cna-main`, private, default branch `main`; local `HEAD` and GitHub `main` both `de0b0b629083012f0cd4f476654504a235e9bfb4`. GitHub reports `main` unprotected. Connected GitHub permission is admin/push.
-- Last verified pushed SHA/CI: initial SHA above; no project CI workflow exists in this repository yet. P00-01 edits are not committed or pushed.
+- Status: repository/source audit complete; 145 detailed task issues published and reconciled; P00-01 scope baseline, README, independent fixture, and regression check are implemented and committed locally. P00-01 remains open pending project-owner sign-off.
+- Repository/branch: `Thomas-Austad/cna-main`, private, default branch `main`; local `HEAD` and GitHub `main` are `57c64b0194ca23ee048acafea7d01e8440c90914` at the last verification. GitHub reports `main` unprotected. Connected GitHub permission is admin/push.
+- Last verified pushed SHA/CI: `57c64b0194ca23ee048acafea7d01e8440c90914` (`chore(roadmap): seed traceable issue inventory`); no project CI workflow exists yet, so no remote CI result is available. The P00-01 scope commit is being prepared for push.
 - Current issue/next issue: issues #1–#145 are open, mapped one-to-one to P00-01–P12-07. `Development_Backlog.csv` contains all 145 issue URLs. P00-01 is #1; scope sign-off remains pending. P00-02 is #2 and blocked by missing source archives. P00-03 is the next independent implementation/audit candidate.
 - Gates G0–G12: unverified.
 - Blockers: the two archive inputs named by `Audit_Manifest.json` are absent, so their recorded SHA-256 values cannot be checked; Rust/Cargo is not installed. GitHub writes succeeded through the authorized publisher after network escalation; ordinary sandboxed GitHub network access remains blocked.
@@ -11,7 +11,7 @@
 
 ## Audit and source evidence
 
-- `git status --short --branch`: `main...origin/main`, with `.agents/`, `.github/`, `AGENTS.md`, `PLANS.md`, `docs/`, `scripts/`, and `vendor/` untracked. No user files were discarded.
+- Baseline `git status --short --branch`: `main...origin/main`, with `.agents/`, `.github/`, `AGENTS.md`, `PLANS.md`, `docs/`, `scripts/`, and `vendor/` untracked. No user files were discarded. Those kickoff files are now tracked in `57c64b0`; the vendor source tree remains excluded pending archive-hash verification.
 - GitHub repo is private, default branch `main`; branch endpoint reports `protected: false`, connected permission is admin/push, and repository commit search confirmed remote `main` still equals local `de0b0b629083012f0cd4f476654504a235e9bfb4` before P00-01 work. The initial open/closed issue searches were empty. The mandated `publish --repo Thomas-Austad/cna-main` command created issues #1–#145; its idempotent rerun reconciled 145/145 open issues with no duplicates.
 - Source manifest records archive SHA-256 values `f0a25bd6f2f5228184ecfe3571e914daeae97a33708199a9bc57722c6a6c931e` (`cna-main.zip`) and `395f02643aac28e1973946356000829e695a2d749adf9b70baef3617c764a10e` (print archive), plus source commit `c8769224721feb252cef530a2099cb44efbd6f28`. Neither ZIP is in the checkout. `python scripts/cna_backlog.py check-inputs .` therefore exits 1 with missing `cna-main.zip`.
 - Current `vendor/cna` inventory: 1,592 files / 10,052,201 bytes; deterministic path+content digest `1b082e18d0f1f459cf4037fe74263f3787b5c0c7bd27454e46614aace28e4c52`. This is a local tree digest, not verification against the absent archive.
@@ -40,7 +40,7 @@
 
 ## Next actions
 
-1. Complete P00-01 review evidence; leave #1 open until the project owner signs the scope matrix.
-2. Commit and push the reviewed P00-01 scope/README/test/evidence change and the issue inventory/link/gate artifacts without adding the hash-unverified `vendor/cna` tree. Keep #1 open until owner sign-off.
-3. Resume the ordered G0 queue: P00-02 is blocked until the exact two archives are supplied; complete P00-03/P00-04 reuse evidence and ADR without merging unlicensed code or selecting the final stack prematurely.
-4. Before every issue change, recheck origin/branch/status/remote SHA; commit only reviewed task files, push normally to unprotected `main`, verify the exact SHA and required CI (once configured), comment evidence, and close only when all technical and human gates are satisfied.
+1. Push the reviewed P00-01 scope/README/test/evidence commit; keep issue #1 open until the project owner signs the scope matrix.
+2. Resume the ordered G0 queue: P00-02 is blocked until the exact two archives are supplied; complete P00-03/P00-04 reuse evidence and ADR without merging unlicensed code or selecting the final stack prematurely.
+3. Add and verify project CI under P00-06 before relying on remote CI as a completion gate; branch protection remains unchanged and the solo direct-to-main evidence process stays explicit.
+4. Before every issue change, recheck origin/branch/status/remote SHA; commit only reviewed task files, push normally to unprotected `main`, verify the exact SHA and required CI once configured, comment evidence, and close only when all technical and human gates are satisfied.
