@@ -1,0 +1,16 @@
+{
+  "inputs": {
+    "cna-main.zip": "f0a25bd6f2f5228184ecfe3571e914daeae97a33708199a9bc57722c6a6c931e",
+    "Campaign_for_North_Africa_Print_and_Play.zip": "395f02643aac28e1973946356000829e695a2d749adf9b70baef3617c764a10e"
+  },
+  "source_commit": "c8769224721feb252cef530a2099cb44efbd6f28",
+  "pdf_count": 23,
+  "pdf_pages": 988,
+  "table_count": 78,
+  "generated_table_pages_including_index": 79,
+  "rule_case_count": 1736,
+  "restated_count": 1572,
+  "omitted_count": 164,
+  "work_items": 145,
+  "plan_words": 10558
+}
