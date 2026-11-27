@@ -8,6 +8,7 @@ Development preserves source provenance and license terms. It does not simplify 
 
 - [Product scope matrix](docs/planning/Product_Scope_Matrix.md): required full-fidelity target, G4 alpha boundary, scenarios, module modes, player-count questions, platforms and open approvals.
 - [Development roadmap](docs/planning/Development_Roadmap.md): phase gates G0–G12 and acceptance criteria.
+- [Engine reuse decision](docs/planning/Engine_Reuse_ADR.md): provisional evidence-based reuse direction and fallback; exact stack selection remains P00-07.
 - [Development backlog](docs/planning/Development_Backlog.csv): canonical 145 task IDs and linked GitHub issues.
 - [Rule traceability register](docs/planning/Rule_Traceability_Register.csv): case-level provenance, implementation, tests and evidence.
 - [Agent workflow](docs/agent/WORKFLOW.md) and [progress checkpoint](docs/agent/PROGRESS.md): delivery loop, current blockers and exact recovery state.
