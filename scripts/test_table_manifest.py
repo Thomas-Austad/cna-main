@@ -210,7 +210,23 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     by_case = {row["case"]: row for row in rows}
 
     assert len(rows) == 1736
-    assert {row["implementation_status"] for row in rows} == {"unassessed"}
+    partially_implemented = {"5.1", "5.2"}
+    assert {
+        case
+        for case, row in by_case.items()
+        if row["implementation_status"] == "partial"
+    } == partially_implemented
+    assert all(
+        row["implementation_status"]
+        == ("partial" if case in partially_implemented else "unassessed")
+        for case, row in by_case.items()
+    )
+    for case in partially_implemented:
+        row = by_case[case]
+        assert row["owner_or_issue"] == "P02-05 (#22)"
+        assert row["code_path"] == "engine/src/lib.rs"
+        assert row["tests"] == "engine/tests/clock.rs"
+        assert row["review_evidence"] == "docs/evidence/P02-05-turn-clock-2026-12-04.md"
     assert len(references) == 119
     overlay_cases = {
         "4.43": "reinforcement-schedule",
