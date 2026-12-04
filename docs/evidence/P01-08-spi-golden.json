@@ -1,0 +1,1180 @@
+{
+  "schema_version": 1,
+  "source_pin": {
+    "commit": "c8769224721feb252cef530a2099cb44efbd6f28",
+    "tree_sha1": "56bfb4f6a5a89e1452e89a640347029765749c4a"
+  },
+  "inputs_sha256": {
+    "data/spi-cases.json": "52c46c3a9a3861cbe10b4fe5d8229488114c8acf26349c8604821b92b4c0b701",
+    "docs/planning/Rule_Traceability_Register.csv": "e0d8ccf7d616eb3d2a22607c4e59161cabdd6105004f77a428fcc055289a77b0",
+    "rules/coverage.md": "e204f22f4a887db07877cbe2f8b285df0e7e7f59657fecb66af12a692f93ab52",
+    "normalized_badges": "eac93d3cda9b6f1e7fcb41aadc9e4d818a665d82ec0734f634e009f013a3ead5"
+  },
+  "summary": {
+    "case_count": 1736,
+    "primary_case_count": 1572,
+    "omitted_case_count": 164,
+    "primary_duplicate_case_count": 0,
+    "primary_omission_overlap_count": 10,
+    "omission_badge_case_count": 174,
+    "cross_reference_badge_count": 39,
+    "cross_reference_unique_case_count": 36,
+    "uncovered_case_count": 0,
+    "omission_classifications": {
+      "covered_elsewhere": 135,
+      "digital_ui_or_reporting": 14,
+      "documentary": 14,
+      "source_data_blocked": 1
+    }
+  },
+  "omissions": [
+    {
+      "case": "1.0",
+      "source_path": "rules/00-overview.md",
+      "source_line": 36,
+      "reason": "SPI's introduction: scale, player count and design intent; the scale facts are given below",
+      "requirement_kind": "documentary"
+    },
+    {
+      "case": "2.0",
+      "source_path": "rules/00-overview.md",
+      "source_line": 37,
+      "reason": "how-to-play orientation and the rules' organisation; SPI's role split is reduced to [Roles](#roles)",
+      "requirement_kind": "documentary"
+    },
+    {
+      "case": "3.0",
+      "source_path": "rules/10-units-and-state.md",
+      "source_line": 13,
+      "reason": "section and subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "3.1",
+      "source_path": "rules/10-units-and-state.md",
+      "source_line": 15,
+      "reason": "term definitions; restated in [Glossary](glossary.md)",
+      "requirement_kind": "documentary"
+    },
+    {
+      "case": "3.2",
+      "source_path": "rules/10-units-and-state.md",
+      "source_line": 13,
+      "reason": "section and subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "4.0",
+      "source_path": "rules/00-overview.md",
+      "source_line": 38,
+      "reason": "descriptions of the physical components (maps, counter faces, symbols, marker and chart inventories); the mechanics they mention are restated in the system files",
+      "requirement_kind": "digital_ui_or_reporting"
+    },
+    {
+      "case": "4.1",
+      "source_path": "rules/00-overview.md",
+      "source_line": 38,
+      "reason": "descriptions of the physical components (maps, counter faces, symbols, marker and chart inventories); the mechanics they mention are restated in the system files",
+      "requirement_kind": "digital_ui_or_reporting"
+    },
+    {
+      "case": "4.2",
+      "source_path": "rules/00-overview.md",
+      "source_line": 38,
+      "reason": "descriptions of the physical components (maps, counter faces, symbols, marker and chart inventories); the mechanics they mention are restated in the system files",
+      "requirement_kind": "digital_ui_or_reporting"
+    },
+    {
+      "case": "4.3",
+      "source_path": "rules/00-overview.md",
+      "source_line": 38,
+      "reason": "descriptions of the physical components (maps, counter faces, symbols, marker and chart inventories); the mechanics they mention are restated in the system files",
+      "requirement_kind": "digital_ui_or_reporting"
+    },
+    {
+      "case": "4.4",
+      "source_path": "rules/00-overview.md",
+      "source_line": 39,
+      "reason": "subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "4.5",
+      "source_path": "rules/00-overview.md",
+      "source_line": 40,
+      "reason": "the log-sheet groupings by commander role; paperwork, not rules",
+      "requirement_kind": "digital_ui_or_reporting"
+    },
+    {
+      "case": "4.6",
+      "source_path": "rules/00-overview.md",
+      "source_line": 41,
+      "reason": "inventory of game parts",
+      "requirement_kind": "documentary"
+    },
+    {
+      "case": "4.21",
+      "source_path": "rules/00-overview.md",
+      "source_line": 38,
+      "reason": "descriptions of the physical components (maps, counter faces, symbols, marker and chart inventories); the mechanics they mention are restated in the system files",
+      "requirement_kind": "digital_ui_or_reporting"
+    },
+    {
+      "case": "4.22",
+      "source_path": "rules/00-overview.md",
+      "source_line": 38,
+      "reason": "descriptions of the physical components (maps, counter faces, symbols, marker and chart inventories); the mechanics they mention are restated in the system files",
+      "requirement_kind": "digital_ui_or_reporting"
+    },
+    {
+      "case": "4.23",
+      "source_path": "rules/00-overview.md",
+      "source_line": 38,
+      "reason": "descriptions of the physical components (maps, counter faces, symbols, marker and chart inventories); the mechanics they mention are restated in the system files",
+      "requirement_kind": "digital_ui_or_reporting"
+    },
+    {
+      "case": "4.24",
+      "source_path": "rules/00-overview.md",
+      "source_line": 38,
+      "reason": "descriptions of the physical components (maps, counter faces, symbols, marker and chart inventories); the mechanics they mention are restated in the system files",
+      "requirement_kind": "digital_ui_or_reporting"
+    },
+    {
+      "case": "4.41",
+      "source_path": "rules/00-overview.md",
+      "source_line": 39,
+      "reason": "subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "4.43",
+      "source_path": "rules/00-overview.md",
+      "source_line": 39,
+      "reason": "subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "4.44",
+      "source_path": "rules/00-overview.md",
+      "source_line": 39,
+      "reason": "subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "4.45",
+      "source_path": "rules/00-overview.md",
+      "source_line": 39,
+      "reason": "subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "4.46",
+      "source_path": "rules/00-overview.md",
+      "source_line": 39,
+      "reason": "subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "4.47",
+      "source_path": "rules/00-overview.md",
+      "source_line": 39,
+      "reason": "subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "4.48",
+      "source_path": "rules/00-overview.md",
+      "source_line": 39,
+      "reason": "subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "4.49",
+      "source_path": "rules/00-overview.md",
+      "source_line": 39,
+      "reason": "subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "4.51",
+      "source_path": "rules/00-overview.md",
+      "source_line": 40,
+      "reason": "the log-sheet groupings by commander role; paperwork, not rules",
+      "requirement_kind": "digital_ui_or_reporting"
+    },
+    {
+      "case": "4.52",
+      "source_path": "rules/00-overview.md",
+      "source_line": 40,
+      "reason": "the log-sheet groupings by commander role; paperwork, not rules",
+      "requirement_kind": "digital_ui_or_reporting"
+    },
+    {
+      "case": "4.53",
+      "source_path": "rules/00-overview.md",
+      "source_line": 40,
+      "reason": "the log-sheet groupings by commander role; paperwork, not rules",
+      "requirement_kind": "digital_ui_or_reporting"
+    },
+    {
+      "case": "4.54",
+      "source_path": "rules/00-overview.md",
+      "source_line": 40,
+      "reason": "the log-sheet groupings by commander role; paperwork, not rules",
+      "requirement_kind": "digital_ui_or_reporting"
+    },
+    {
+      "case": "4.55",
+      "source_path": "rules/00-overview.md",
+      "source_line": 40,
+      "reason": "the log-sheet groupings by commander role; paperwork, not rules",
+      "requirement_kind": "digital_ui_or_reporting"
+    },
+    {
+      "case": "5.0",
+      "source_path": "rules/20-sequence-of-play.md",
+      "source_line": 13,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "6.0",
+      "source_path": "rules/30-capability-points.md",
+      "source_line": 14,
+      "reason": "section heading and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "6.1",
+      "source_path": "rules/30-capability-points.md",
+      "source_line": 14,
+      "reason": "section heading and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "7.0",
+      "source_path": "rules/20-sequence-of-play.md",
+      "source_line": 13,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "7.1",
+      "source_path": "rules/20-sequence-of-play.md",
+      "source_line": 13,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "8.0",
+      "source_path": "rules/40-movement.md",
+      "source_line": 15,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "8.1",
+      "source_path": "rules/40-movement.md",
+      "source_line": 15,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "8.2",
+      "source_path": "rules/40-movement.md",
+      "source_line": 15,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "8.3",
+      "source_path": "rules/40-movement.md",
+      "source_line": 15,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "8.4",
+      "source_path": "rules/40-movement.md",
+      "source_line": 166,
+      "reason": "subsection heading and historical commentary",
+      "requirement_kind": "documentary"
+    },
+    {
+      "case": "8.5",
+      "source_path": "rules/40-movement.md",
+      "source_line": 213,
+      "reason": "subsection heading and design commentary",
+      "requirement_kind": "documentary"
+    },
+    {
+      "case": "8.6",
+      "source_path": "rules/40-movement.md",
+      "source_line": 273,
+      "reason": "subsection heading",
+      "requirement_kind": "documentary"
+    },
+    {
+      "case": "8.7",
+      "source_path": "rules/40-movement.md",
+      "source_line": 305,
+      "reason": "subsection heading",
+      "requirement_kind": "documentary"
+    },
+    {
+      "case": "8.8",
+      "source_path": "rules/40-movement.md",
+      "source_line": 336,
+      "reason": "subsection heading",
+      "requirement_kind": "documentary"
+    },
+    {
+      "case": "8.9",
+      "source_path": "rules/40-movement.md",
+      "source_line": 376,
+      "reason": "subsection heading",
+      "requirement_kind": "documentary"
+    },
+    {
+      "case": "9.0",
+      "source_path": "rules/50-stacking-and-zoc.md",
+      "source_line": 14,
+      "reason": "section and subsection headings; rules restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "9.1",
+      "source_path": "rules/50-stacking-and-zoc.md",
+      "source_line": 14,
+      "reason": "section and subsection headings; rules restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "9.2",
+      "source_path": "rules/50-stacking-and-zoc.md",
+      "source_line": 14,
+      "reason": "section and subsection headings; rules restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "10.0",
+      "source_path": "rules/50-stacking-and-zoc.md",
+      "source_line": 169,
+      "reason": "section and subsection headings; rules restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "10.1",
+      "source_path": "rules/50-stacking-and-zoc.md",
+      "source_line": 169,
+      "reason": "section and subsection headings; rules restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "10.2",
+      "source_path": "rules/50-stacking-and-zoc.md",
+      "source_line": 169,
+      "reason": "section and subsection headings; rules restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "10.3",
+      "source_path": "rules/50-stacking-and-zoc.md",
+      "source_line": 169,
+      "reason": "section and subsection headings; rules restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "17.2",
+      "source_path": "rules/10-units-and-state.md",
+      "source_line": 273,
+      "reason": "subsection heading",
+      "requirement_kind": "documentary"
+    },
+    {
+      "case": "18.0",
+      "source_path": "rules/50-stacking-and-zoc.md",
+      "source_line": 277,
+      "reason": "design commentary and headings; rules restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "18.1",
+      "source_path": "rules/50-stacking-and-zoc.md",
+      "source_line": 277,
+      "reason": "design commentary and headings; rules restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "18.2",
+      "source_path": "rules/50-stacking-and-zoc.md",
+      "source_line": 277,
+      "reason": "design commentary and headings; rules restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "19.0",
+      "source_path": "rules/70-organisation.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "19.1",
+      "source_path": "rules/70-organisation.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "19.7",
+      "source_path": "rules/70-organisation.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "19.9",
+      "source_path": "rules/70-organisation.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "20.0",
+      "source_path": "rules/70-organisation.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "20.1",
+      "source_path": "rules/70-organisation.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "20.4",
+      "source_path": "rules/70-organisation.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "20.5",
+      "source_path": "rules/70-organisation.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "20.6",
+      "source_path": "rules/70-organisation.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "20.7",
+      "source_path": "rules/70-organisation.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "20.67",
+      "source_path": "rules/70-organisation.md",
+      "source_line": 435,
+      "reason": "the Axis Replacement Point Type Limitations Chart has not been located in the scan (not on the Axis Replacement Pool page, jp2 175); to `data/` when found",
+      "requirement_kind": "source_data_blocked"
+    },
+    {
+      "case": "21.1",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "21.2",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "21.3",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "21.4",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "21.5",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "21.6",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "22.1",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "22.2",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "22.3",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "22.6",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "23.1",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "23.2",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "24.1",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "24.2",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "24.3",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "24.4",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "24.5",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "24.7",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "24.8",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "25.1",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "25.2",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "26.1",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "26.2",
+      "source_path": "rules/80-engineering.md",
+      "source_line": 16,
+      "reason": "section headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "27.0",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "27.1",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "27.3",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "27.4",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "27.5",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "27.6",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "27.9",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "28.1",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "28.2",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "29.2",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "30.1",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "30.2",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "30.3",
+      "source_path": "rules/90-special.md",
+      "source_line": 15,
+      "reason": "section and subsection headings and design commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "32.1",
+      "source_path": "rules/95-abstract-logistics-and-air.md",
+      "source_line": 19,
+      "reason": "subsection headings and commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "32.2",
+      "source_path": "rules/95-abstract-logistics-and-air.md",
+      "source_line": 19,
+      "reason": "subsection headings and commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "32.3",
+      "source_path": "rules/95-abstract-logistics-and-air.md",
+      "source_line": 19,
+      "reason": "subsection headings and commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "32.4",
+      "source_path": "rules/95-abstract-logistics-and-air.md",
+      "source_line": 19,
+      "reason": "subsection headings and commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "32.5",
+      "source_path": "rules/95-abstract-logistics-and-air.md",
+      "source_line": 19,
+      "reason": "subsection headings and commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "32.6",
+      "source_path": "rules/95-abstract-logistics-and-air.md",
+      "source_line": 19,
+      "reason": "subsection headings and commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "32.7",
+      "source_path": "rules/95-abstract-logistics-and-air.md",
+      "source_line": 19,
+      "reason": "subsection headings and commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "32.8",
+      "source_path": "rules/95-abstract-logistics-and-air.md",
+      "source_line": 19,
+      "reason": "subsection headings and commentary; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "34.1",
+      "source_path": "rules/air/10-aircraft-and-sgsus.md",
+      "source_line": 27,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "34.2",
+      "source_path": "rules/air/10-aircraft-and-sgsus.md",
+      "source_line": 27,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "34.3",
+      "source_path": "rules/air/10-aircraft-and-sgsus.md",
+      "source_line": 27,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "34.5",
+      "source_path": "rules/air/10-aircraft-and-sgsus.md",
+      "source_line": 27,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "34.7",
+      "source_path": "rules/air/10-aircraft-and-sgsus.md",
+      "source_line": 27,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "39.1",
+      "source_path": "rules/air/40-missions.md",
+      "source_line": 37,
+      "reason": "section and subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "39.3",
+      "source_path": "rules/air/40-missions.md",
+      "source_line": 37,
+      "reason": "section and subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "39.4",
+      "source_path": "rules/air/40-missions.md",
+      "source_line": 37,
+      "reason": "section and subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "40.1",
+      "source_path": "rules/air/50-fighters.md",
+      "source_line": 23,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "40.2",
+      "source_path": "rules/air/50-fighters.md",
+      "source_line": 23,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "40.5",
+      "source_path": "rules/air/50-fighters.md",
+      "source_line": 23,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "40.6",
+      "source_path": "rules/air/50-fighters.md",
+      "source_line": 23,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "40.7",
+      "source_path": "rules/air/50-fighters.md",
+      "source_line": 23,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "40.9",
+      "source_path": "rules/air/50-fighters.md",
+      "source_line": 23,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "41.1",
+      "source_path": "rules/air/60-bombing.md",
+      "source_line": 26,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "41.2",
+      "source_path": "rules/air/60-bombing.md",
+      "source_line": 26,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "41.3",
+      "source_path": "rules/air/60-bombing.md",
+      "source_line": 26,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "41.4",
+      "source_path": "rules/air/60-bombing.md",
+      "source_line": 26,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "41.6",
+      "source_path": "rules/air/60-bombing.md",
+      "source_line": 26,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "41.7",
+      "source_path": "rules/air/60-bombing.md",
+      "source_line": 26,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "41.8",
+      "source_path": "rules/air/60-bombing.md",
+      "source_line": 26,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "42.0",
+      "source_path": "rules/air/40-missions.md",
+      "source_line": 37,
+      "reason": "section and subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "42.1",
+      "source_path": "rules/air/40-missions.md",
+      "source_line": 37,
+      "reason": "section and subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "42.2",
+      "source_path": "rules/air/40-missions.md",
+      "source_line": 37,
+      "reason": "section and subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "42.3",
+      "source_path": "rules/air/40-missions.md",
+      "source_line": 37,
+      "reason": "section and subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "42.5",
+      "source_path": "rules/air/40-missions.md",
+      "source_line": 37,
+      "reason": "section and subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "44.1",
+      "source_path": "rules/air/80-mediterranean-and-malta.md",
+      "source_line": 64,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "44.2",
+      "source_path": "rules/air/80-mediterranean-and-malta.md",
+      "source_line": 64,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "45.1",
+      "source_path": "rules/air/70-air-combat-and-flak.md",
+      "source_line": 66,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "45.2",
+      "source_path": "rules/air/70-air-combat-and-flak.md",
+      "source_line": 66,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "45.3",
+      "source_path": "rules/air/70-air-combat-and-flak.md",
+      "source_line": 66,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "49.1",
+      "source_path": "rules/logistics/10-fuel.md",
+      "source_line": 14,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "50.1",
+      "source_path": "rules/logistics/20-ammunition-and-stores.md",
+      "source_line": 15,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "51.1",
+      "source_path": "rules/logistics/20-ammunition-and-stores.md",
+      "source_line": 15,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "51.2",
+      "source_path": "rules/logistics/20-ammunition-and-stores.md",
+      "source_line": 15,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "52.1",
+      "source_path": "rules/logistics/30-water.md",
+      "source_line": 23,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "52.2",
+      "source_path": "rules/logistics/30-water.md",
+      "source_line": 23,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "52.4",
+      "source_path": "rules/logistics/30-water.md",
+      "source_line": 23,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "52.5",
+      "source_path": "rules/logistics/30-water.md",
+      "source_line": 23,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "53.1",
+      "source_path": "rules/logistics/40-trucks-and-dumps.md",
+      "source_line": 18,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "53.2",
+      "source_path": "rules/logistics/40-trucks-and-dumps.md",
+      "source_line": 18,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "53.3",
+      "source_path": "rules/logistics/40-trucks-and-dumps.md",
+      "source_line": 18,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "54.0",
+      "source_path": "rules/logistics/40-trucks-and-dumps.md",
+      "source_line": 20,
+      "reason": "designer's commentary on why the section gathers scattered rules",
+      "requirement_kind": "documentary"
+    },
+    {
+      "case": "54.1",
+      "source_path": "rules/logistics/40-trucks-and-dumps.md",
+      "source_line": 18,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "54.3",
+      "source_path": "rules/logistics/40-trucks-and-dumps.md",
+      "source_line": 18,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "55.1",
+      "source_path": "rules/logistics/50-ports-and-shipping.md",
+      "source_line": 16,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "55.2",
+      "source_path": "rules/logistics/50-ports-and-shipping.md",
+      "source_line": 16,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "56.1",
+      "source_path": "rules/logistics/50-ports-and-shipping.md",
+      "source_line": 16,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "56.2",
+      "source_path": "rules/logistics/50-ports-and-shipping.md",
+      "source_line": 16,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "56.3",
+      "source_path": "rules/logistics/50-ports-and-shipping.md",
+      "source_line": 16,
+      "reason": "subsection headings; the rules under them are restated below",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "58.0",
+      "source_path": "rules/logistics/60-abstract-air.md",
+      "source_line": 18,
+      "reason": "commentary introducing the section; its effect is stated above",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "58.4",
+      "source_path": "rules/logistics/60-abstract-air.md",
+      "source_line": 99,
+      "reason": "heading only; the rules under it follow",
+      "requirement_kind": "covered_elsewhere"
+    },
+    {
+      "case": "59.0",
+      "source_path": "rules/scenarios/00-reading-scenarios.md",
+      "source_line": 14,
+      "reason": "the designer's commentary on the scenarios (which to try first, how long set-up takes, how to read victory); advice only",
+      "requirement_kind": "documentary"
+    },
+    {
+      "case": "65.0",
+      "source_path": "rules/scenarios/50-campaign-game.md",
+      "source_line": 94,
+      "reason": "the designer's notes and bibliography: commentary, no rules",
+      "requirement_kind": "documentary"
+    }
+  ]
+}

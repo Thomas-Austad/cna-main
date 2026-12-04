@@ -1,5 +1,18 @@
 # P00-07 private architecture and renderer prototype
 
+## Superseded status update — 2026-12-04
+
+This report captured the initial scaffold before the exact stack was selected,
+the local UI shell was built and smoke-tested in cloud Chrome, and Thomas
+deferred target-PC benchmark and performance-budget measurements. The current
+private baseline is recorded in [`P00-07-architecture-proposal.md`](../planning/P00-07-architecture-proposal.md),
+[`P00-07-ui-shell-smoke-2026-12-04.md`](P00-07-ui-shell-smoke-2026-12-04.md),
+and [`P00-07-owner-benchmark-deferral.md`](P00-07-owner-benchmark-deferral.md).
+The selected stack and runnable private shell are verified; P00-07 remains
+open to track the deferred target-hardware evidence. Target-PC performance,
+memory, and supported-resolution acceptance remain unverified and do not
+block private implementation. No PC access or local script run is requested.
+
 - Issue: https://github.com/Thomas-Austad/cna-main/issues/7
 - Prepared: 2026-12-04
 - Owner decision: private engineering may continue after the documented readiness checks; no target PC was selected at the initial preparation checkpoint. Thomas later selected the PC in the dated [cloud preflight evidence](P00-07-preflight-2026-12-04.md). See [P00-05 owner gate evidence](P00-05-owner-gate-decision.md) for the separate private-work/release-review decision.

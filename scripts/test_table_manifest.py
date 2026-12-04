@@ -221,6 +221,16 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         "29.6": "weather",
         "54.17": "supply-dump-demolition",
     }
+    schedule_source_cases = {
+        "4.43",
+        "20.66",
+        "20.78",
+        "29.1",
+        "34.83",
+        "34.84",
+        "34.88",
+        "34.89",
+    }
     overlay_evidence = "docs/evidence/P01-03-overlay-validation.md"
     for case, table_ids in references.items():
         row = by_case[case]
@@ -241,6 +251,14 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
             )
             expected_tests += "; scripts/test_map_pipeline.py"
             expected_evidence += "; docs/evidence/P01-04-map-validation.md"
+        if case in schedule_source_cases:
+            expected_owner += "; P01-07 (#14), source catalog only"
+            expected_code += "; scripts/schedule_manifest.py"
+            expected_tests += "; scripts/test_schedule_manifest.py"
+            expected_evidence += (
+                "; docs/data/schedule-manifest.json; "
+                "docs/evidence/P01-07-schedule-validation.md"
+            )
         assert row["owner_or_issue"] == expected_owner
         assert row["code_path"] == expected_code
         assert row["tests"] == expected_tests

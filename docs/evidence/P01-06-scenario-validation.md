@@ -64,6 +64,6 @@ The focused tests copy the tracked source data to temporary directories for nega
 
 ## Pending and limits
 
-- Implementation commit `79d7ea24f527d99089c07f363ea73e70c3a825eb` passed exact-SHA [Actions run 47285315266](https://github.com/Thomas-Austad/cna-main/actions/runs/47285315266) on Ubuntu and Windows, including scenario catalog check/tests and the complete repository workflow. The evidence follow-up commit and its own exact-SHA CI are pending. Issue #13 remains open until that pass is verified and recorded.
+- Implementation commit `79d7ea24f527d99089c07f363ea73e70c3a825eb` passed exact-SHA [Actions run 47285315266](https://github.com/Thomas-Austad/cna-main/actions/runs/47285315266), and evidence follow-up `2cdd97ff7dd6ea147d7feea0e4359c579d812680` passed exact-SHA [Actions run 47285906808](https://github.com/Thomas-Austad/cna-main/actions/runs/47285906808), each on Ubuntu and Windows. Issue #13 was closed after the evidence commit passed.
 - The schedule importer is a later task; this catalog does not fire events. No runtime behavior, final phase-gate pass, rights/title clearance or external-use decision is claimed.
 - P00-05 (#5) remains the mandatory human pre-release review. Target-PC performance measurement remains deferred to P11-10/G11 and unverified; no target-PC access, script or benchmark was used.

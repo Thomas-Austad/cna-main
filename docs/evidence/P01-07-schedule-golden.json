@@ -1,0 +1,88 @@
+{
+  "source_pin": {
+    "commit": "c8769224721feb252cef530a2099cb44efbd6f28",
+    "tree": "56bfb4f6a5a89e1452e89a640347029765749c4a"
+  },
+  "source_table_sha256": {
+    "reinforcement-schedule": "7b7a2a055babb0d6efe81730e0bba8a79a1c75aa4822a09d68bbe24fc90285a4",
+    "air-reinforcement-schedule": "d606705645581e22e6793fc188a2ec1cf45ce06283663d1dfadc81ec7c94bc70",
+    "axis-air-reinforcement-schedule": "376fcd8551d2c4b56e9620ba868647b8516cc8f069e0d38b493b9156ba64a833",
+    "calendar": "8873d7a56385fec1288ec71945ad7df6ed7cd7073457744f42f4ef639ae491fa",
+    "pilot-arrival": "43e58a02e92a47e1c9a7ff1fef367166bcb98f5c99e17cb472e3b8c6ce0d1606",
+    "cw-production": "9a8fe850209975803c9be4b67666a5aa74cf2577d9f4e05c6dce288bde2e6131",
+    "axis-replacement-pool": "019ea828b59fe7180a262eeab774b5ecb9457c93724d90e3cd422187896247c3",
+    "aircraft-characteristics": "3481bebf0d1ae866c9666acd65ef50ad91e050440bf01259d6298bc21414dfc3"
+  },
+  "expected_source_counts": {
+    "calendar_turns": 111,
+    "land_event_rows": 278,
+    "land_events_by_kind": {
+      "arrives": 245,
+      "withdraws": 33
+    },
+    "land_events_by_side": {
+      "axis": 113,
+      "cw": 165
+    },
+    "land_unit_references": 432,
+    "land_exclusion_unit_references": 15,
+    "land_hq_only_unit_references": 5,
+    "transport_source_references": 11,
+    "transport_reference_rows": 8,
+    "air_periods_by_side": {
+      "axis": 28,
+      "cw": 28
+    },
+    "air_events_by_side_and_kind": {
+      "axis": {
+        "arrives": 286
+      },
+      "cw": {
+        "arrives": 299,
+        "withdraws": 23
+      }
+    },
+    "pilot_tables": {
+      "cw": {
+        "from": "1940-11",
+        "to": "1942-10",
+        "dice_rows": 11
+      },
+      "it": {
+        "from": "1940-11",
+        "to": "1942-10",
+        "dice_rows": 11
+      },
+      "de": {
+        "from": "1941-03",
+        "to": "1942-10",
+        "dice_rows": 11,
+        "fixed": [
+          {
+            "game_turn": 29,
+            "pilot": "Hans-Joachim Marseille"
+          }
+        ]
+      }
+    },
+    "production_rows": {
+      "cw-production": 41,
+      "axis-replacement-pool": 46
+    },
+    "event_definition_count": 887
+  },
+  "calendar_boundaries": {
+    "first": {
+      "game_turn": 1,
+      "year": 1940,
+      "month": 9,
+      "week": 3
+    },
+    "last": {
+      "game_turn": 111,
+      "year": 1943,
+      "month": 1,
+      "week": 1
+    }
+  }
+}
