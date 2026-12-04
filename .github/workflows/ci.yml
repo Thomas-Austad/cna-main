@@ -47,6 +47,14 @@ jobs:
           cargo test --locked
           cargo clippy --locked --all-targets -- -D warnings
 
+      - name: Check crash-safe headless persistence boundary
+        working-directory: runtime
+        run: |
+          cargo fmt --all -- --check
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo run --locked --bin cna-headless -- --self-test
+
       - name: Install pinned CI tools
         run: python -m pip install --disable-pip-version-check --no-input -r requirements-ci.txt
 
