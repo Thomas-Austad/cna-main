@@ -18,7 +18,7 @@ The module reads no files and adds no dependency. The integration test uses only
 
 On the private development tree, `cargo fmt --all -- --check`, `cargo test --locked` (11 runtime tests), and `cargo clippy --locked --all-targets -- -D warnings` passed. The new test is `runtime/tests/schedule_application.rs::scheduled_effect_is_due_validated_exactly_once_and_replayable`.
 
-The public baseline was `012ef32da66e3a4ec01ded459c4fc5e679d2470d`; exact-SHA Actions run [47386948939](https://github.com/Thomas-Austad/cna-main/actions/runs/47386948939) passed on that unchanged main. Clean-main tests for this candidate passed locally; its exact-SHA CI result is reported with delivery. The issue remains open because this is a synthetic prerequisite slice.
+From clean public baseline `012ef32da66e3a4ec01ded459c4fc5e679d2470d`, the candidate's local checks passed: runtime format, tests (8 total), clippy, the existing headless self-test, rights inventory validation, and traceability validation. The generic scheduler commit is `6b83d501571be883801de683d66f91ceff19a1fb`. Exact-SHA Windows and Ubuntu Actions passed on the resulting public head `71fb4cedc041f82f476db94612b561f4587fdc55` in [run 47400849601](https://github.com/Thomas-Austad/cna-main/actions/runs/47400849601). The issue remains open because this is a synthetic prerequisite slice.
 
 ## Acceptance still pending
 
