@@ -1,5 +1,13 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-04 (P01-02 table manifest and schema readers)
+
+- Remote main was `4bfc37a39a02433f65f22f0931c8ed926c109fed` when P01-02 began. P01-01 (#8) was closed after exact-SHA [Actions run 47267006282](https://github.com/Thomas-Austad/cna-main/actions/runs/47267006282) passed on Ubuntu and Windows. Issue #9 is open with its dependency text reconciled to the approved private/release split; prerequisite issues #1–4 and #6 are closed. #5 remains the human pre-release rights/title gate; #7 remains open for owner-deferred target-PC measurements.
+- Added `scripts/table_manifest.py` and generated `docs/data/table-manifest.json` for all 78 pinned tables. Each entry links source/schema hashes, keys, type/enum contracts, observed types, nested list counts, recursive source references, overlay operations/pointers, and actual catalog/validator consumers. Every entry explicitly states that no game runtime module consumes it yet.
+- `load_table()` validates against the pinned Draft 2020-12 schema and returns a typed record; it rejects unknown enums/properties, wrong types and missing fields with the table path and JSON-pointer/key. The input bytes remain unchanged. Tests cover all 78 valid records and every table's missing-required, extra-field and wrong-type cases; enum-negative tests cover the 55 tables whose source contains a reachable enum. The other 23 schemas have no reachable enum sample and are recorded as not applicable.
+- Source tables independently match `docs/evidence/P00-02-source-file-hashes.csv`. There are 119 distinct rule-case references in table source data; `docs/planning/Rule_Traceability_Register.csv` maps these cases to table IDs and the catalog loader/tests while retaining `implementation_status=unassessed` for all 1,736 cases. Seven tables have 16 exact errata overlay operations. Evidence and commands: `docs/evidence/P01-02-table-manifest.md`.
+- Local checks: manifest generation/check succeeded for 78 tables; focused tests 4 passed; root project checks 53 passed; Ruff and formatting passed. Exact-SHA CI for the P01-02 commit is pending; issue #9 remains open until it passes. No game runtime rule behavior, Windows target-PC result or rights clearance is claimed.
+
 ## Current checkpoint — 2026-12-04 (P01-01 Windows CI portability repair)
 
 - Main was rechecked before this repair: `main` is still the private repository's default branch and local `HEAD`, `origin/main`, and `git ls-remote origin refs/heads/main` agreed at `1c8cf2ef7ca506696534f2d1187f547ad692fe27`. Repository metadata still reports private visibility and push permission. Existing branch inspection reported no protection; no repository settings have been changed.

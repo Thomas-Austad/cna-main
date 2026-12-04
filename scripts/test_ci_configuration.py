@@ -69,6 +69,7 @@ def test_P00_06_workflow_runs_every_repository_test_file() -> None:
         "scripts/test_project_gates.py",
         "scripts/test_upstream_data_gate.py",
         "scripts/test_run_upstream_tests.py",
+        "scripts/test_table_manifest.py",
     ):
         assert path in content
 
@@ -98,6 +99,8 @@ def test_P00_06_workflow_lints_and_formats_the_audit_tools() -> None:
         "scripts/test_upstream_data_gate.py",
         "scripts/run_upstream_tests.py",
         "scripts/test_run_upstream_tests.py",
+        "scripts/table_manifest.py",
+        "scripts/test_table_manifest.py",
     ):
         assert path in content
 
@@ -117,3 +120,9 @@ def test_P01_01_workflow_runs_clean_upstream_and_ui_checks() -> None:
         "npm run build",
     ):
         assert command in content
+
+
+def test_P01_02_workflow_checks_generated_manifest_and_strict_table_loaders() -> None:
+    content = WORKFLOW.read_text(encoding="utf-8")
+    assert "scripts/table_manifest.py --check" in content
+    assert "../../scripts/test_table_manifest.py" in content

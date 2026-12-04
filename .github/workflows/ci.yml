@@ -75,6 +75,8 @@ jobs:
           scripts/test_upstream_data_gate.py
           scripts/run_upstream_tests.py
           scripts/test_run_upstream_tests.py
+          scripts/table_manifest.py
+          scripts/test_table_manifest.py
 
       - name: Check Python formatting
         run: >-
@@ -93,6 +95,8 @@ jobs:
           scripts/test_upstream_data_gate.py
           scripts/run_upstream_tests.py
           scripts/test_run_upstream_tests.py
+          scripts/table_manifest.py
+          scripts/test_table_manifest.py
 
       - name: Test repository checks
         run: >-
@@ -114,6 +118,12 @@ jobs:
       - name: Validate pinned upstream data
         working-directory: vendor/cna
         run: uv run --locked --all-groups python tools/check_data.py
+
+      - name: Validate table manifest and strict readers
+        working-directory: vendor/cna
+        run: |
+          uv run --locked --all-groups python ../../scripts/table_manifest.py --check
+          uv run --locked --all-groups python -m pytest ../../scripts/test_table_manifest.py -q -p no:cacheprovider
 
       - name: Check upstream maps
         working-directory: vendor/cna

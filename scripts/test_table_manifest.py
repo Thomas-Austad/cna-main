@@ -1,0 +1,362 @@
+"""Independent inventory and malformed-input tests for every source table."""
+
+from __future__ import annotations
+
+import copy
+import csv
+import json
+import pathlib
+import sys
+from collections import Counter, defaultdict
+from typing import Any
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import table_manifest as manifest
+
+DATA = ROOT / "vendor" / "cna" / "data"
+SCHEMAS = DATA / "schema"
+TABLES = DATA / "tables"
+HASH_FIXTURE = ROOT / "docs" / "evidence" / "P00-02-source-file-hashes.csv"
+NO_ENUM_TABLES = {
+    "air-reconnaissance",
+    "anti-aircraft-results",
+    "anti-armour-results",
+    "axis-coastal-ships",
+    "axis-convoy-level",
+    "axis-malta-availability",
+    "axis-malta-commitment",
+    "calendar",
+    "chariot-raid",
+    "equivalent-weights",
+    "harbour-mining",
+    "malta-construction",
+    "maneuver-adjustment",
+    "morale-modifier",
+    "motorisation-losses",
+    "objective-loss",
+    "patrol-reconnaissance",
+    "patrol-survival",
+    "port-capacity",
+    "prisoners-captured",
+    "sas-raid",
+    "scramble",
+    "tacair-kill",
+}
+
+
+def _independent_type(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    return "object" if isinstance(value, dict) else "array"
+
+
+def _independent_inventory(value: Any) -> tuple[dict[str, list[str]], dict[str, int]]:
+    """Enumerate observed types and list counts without using the catalog code."""
+    observed: defaultdict[str, set[str]] = defaultdict(set)
+    rows: Counter[str] = Counter()
+
+    def visit(node: Any, pointer: str) -> None:
+        observed[pointer].add(_independent_type(node))
+        if isinstance(node, dict):
+            for key in sorted(node):
+                escaped = str(key).replace("~", "~0").replace("/", "~1")
+                visit(node[key], f"{pointer}/{escaped}")
+        elif isinstance(node, list):
+            rows[pointer] += len(node)
+            for child in node:
+                visit(child, f"{pointer}/*")
+
+    visit(value, "")
+    return (
+        {path: sorted(types) for path, types in sorted(observed.items())},
+        dict(sorted(rows.items())),
+    )
+
+
+def _source_hashes() -> dict[str, str]:
+    with HASH_FIXTURE.open(encoding="utf-8", newline="") as source:
+        return {
+            row["path"]: row["sha256"]
+            for row in csv.DictReader(source)
+            if row["path"].startswith("data/tables/")
+            or row["path"].startswith("data/schema/")
+        }
+
+
+def _independent_sources(document: Any) -> list[str]:
+    found: set[str] = set()
+
+    def visit(node: Any) -> None:
+        if isinstance(node, dict):
+            for key, child in node.items():
+                if key == "sources" and isinstance(child, list):
+                    found.update(str(value) for value in child)
+                visit(child)
+        elif isinstance(node, list):
+            for child in node:
+                visit(child)
+
+    visit(document)
+    return sorted(found)
+
+
+def _manifest_entries() -> dict[str, dict[str, Any]]:
+    value = json.loads(manifest.MANIFEST_PATH.read_text(encoding="utf-8"))
+    return {entry["id"]: entry for entry in value["entries"]}
+
+
+def _independent_overlays() -> dict[str, list[dict[str, Any]]]:
+    result: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
+    for errata_path in sorted((DATA / "errata").glob("*.json")):
+        errata = json.loads(errata_path.read_text(encoding="utf-8"))
+        table_id = errata.get("table")
+        if not isinstance(table_id, str):
+            continue
+        for patch in errata.get("patches", []):
+            result[table_id].append(
+                {
+                    "errata_id": errata.get("id", errata_path.stem),
+                    "operation": patch.get("op"),
+                    "pointer": patch.get("path"),
+                    "affects": sorted(errata.get("affects", [])),
+                    "source_references": sorted(errata.get("sources", [])),
+                }
+            )
+    for table_id in result:
+        result[table_id].sort(key=lambda item: (item["errata_id"], item["pointer"]))
+    return dict(result)
+
+
+def test_independent_inventory_matches_every_table_path_key_hash_type_and_row_count() -> (
+    None
+):
+    entries = _manifest_entries()
+    source_hashes = _source_hashes()
+    overlays = _independent_overlays()
+    table_files = sorted(TABLES.glob("*.json"))
+
+    assert len(table_files) == 78
+    assert set(entries) == {path.stem for path in table_files}
+    for path in table_files:
+        table_id = path.stem
+        entry = entries[table_id]
+        document = json.loads(path.read_text(encoding="utf-8"))
+        schema_path = SCHEMAS / f"{table_id}.schema.json"
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        observed_types, array_counts = _independent_inventory(document)
+
+        assert entry["source_path"] == f"data/tables/{path.name}"
+        assert entry["schema_path"] == f"data/schema/{schema_path.name}"
+        assert entry["source_sha256"] == source_hashes[f"data/tables/{path.name}"]
+        assert (
+            entry["schema_sha256"] == source_hashes[f"data/schema/{schema_path.name}"]
+        )
+        assert entry["top_level_keys"] == sorted(document)
+        assert entry["required_top_level_keys"] == sorted(schema["required"])
+        assert entry["observed_json_types"] == observed_types
+        assert entry["array_counts"] == array_counts
+        assert entry["source_references"] == _independent_sources(document)
+        assert entry["overlay_targets"] == overlays.get(table_id, [])
+        assert entry["schema_contracts"]
+        assert (
+            entry["consumer"]["strict_catalog_loader"]
+            == "scripts/table_manifest.py::load_table"
+        )
+        assert entry["consumer"]["source_validator"] == "vendor/cna/tools/check_data.py"
+        assert entry["consumer"]["runtime_modules"] == []
+        assert (
+            "No game runtime module consumes"
+            in entry["consumer"]["runtime_disposition"]
+        )
+
+    assert manifest.build_manifest() == json.loads(
+        manifest.MANIFEST_PATH.read_text(encoding="utf-8")
+    )
+
+
+def test_rule_trace_register_links_table_sources_without_claiming_rule_implementation() -> (
+    None
+):
+    references: defaultdict[str, set[str]] = defaultdict(set)
+
+    def collect(node: Any, table_id: str) -> None:
+        if isinstance(node, str) and node.startswith("CNA1979:"):
+            references[node.removeprefix("CNA1979:")].add(table_id)
+        elif isinstance(node, dict):
+            for child in node.values():
+                collect(child, table_id)
+        elif isinstance(node, list):
+            for child in node:
+                collect(child, table_id)
+
+    for path in sorted(TABLES.glob("*.json")):
+        collect(json.loads(path.read_text(encoding="utf-8")), path.stem)
+
+    with (ROOT / "docs/planning/Rule_Traceability_Register.csv").open(
+        encoding="utf-8-sig", newline=""
+    ) as source:
+        rows = list(csv.DictReader(source))
+    by_case = {row["case"]: row for row in rows}
+
+    assert len(rows) == 1736
+    assert {row["implementation_status"] for row in rows} == {"unassessed"}
+    assert len(references) == 119
+    for case, table_ids in references.items():
+        row = by_case[case]
+        assert row["owner_or_issue"] == "P01-02 (#9), source catalog only"
+        assert row["code_path"] == "scripts/table_manifest.py::load_table"
+        assert row["tests"] == "scripts/test_table_manifest.py"
+        assert row["review_evidence"] == (
+            "docs/data/table-manifest.json; tables: " + ", ".join(sorted(table_ids))
+        )
+
+
+def _load_mutated(
+    tmp_path: pathlib.Path, table_id: str, document: Any
+) -> manifest.ValidatedTable:
+    table_dir = tmp_path / "tables"
+    table_dir.mkdir(exist_ok=True)
+    path = table_dir / f"{table_id}.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return manifest.load_table(table_id, tmp_path, SCHEMAS)
+
+
+def _assert_rejected(
+    tmp_path: pathlib.Path, table_id: str, document: Any, key: str
+) -> str:
+    with pytest.raises(manifest.TableLoadError) as error:
+        _load_mutated(tmp_path, table_id, document)
+    message = str(error.value)
+    assert f"tables/{table_id}.json" in message
+    assert key in message
+    return message
+
+
+def test_valid_reader_and_required_field_extra_field_and_wrong_type_for_all_78_tables(
+    tmp_path: pathlib.Path,
+) -> None:
+    loaded = manifest.load_all_tables()
+    assert len(loaded) == 78
+    for table in loaded:
+        table_id = table.table_id
+        source = json.loads((TABLES / f"{table_id}.json").read_text(encoding="utf-8"))
+        schema = json.loads(
+            (SCHEMAS / f"{table_id}.schema.json").read_text(encoding="utf-8")
+        )
+
+        # The valid read is the immutable checked-in source file; mutate only deep copies.
+        assert table.document["table"] == table_id
+
+        missing_key = schema["required"][0]
+        missing = copy.deepcopy(source)
+        del missing[missing_key]
+        _assert_rejected(tmp_path, table_id, missing, missing_key)
+
+        extra = copy.deepcopy(source)
+        extra["__p01_02_unexpected_field__"] = None
+        _assert_rejected(tmp_path, table_id, extra, "__p01_02_unexpected_field__")
+
+        wrong_type = copy.deepcopy(source)
+        wrong_type["table"] = 107
+        _assert_rejected(tmp_path, table_id, wrong_type, "table")
+
+
+def _resolve_schema_ref(ref: str, current: pathlib.Path) -> tuple[pathlib.Path, Any]:
+    filename, _, pointer = ref.partition("#")
+    target = (SCHEMAS / filename).resolve() if filename else current.resolve()
+    node: Any = json.loads(target.read_text(encoding="utf-8"))
+    if pointer:
+        for token in pointer.lstrip("/").split("/"):
+            token = token.replace("~1", "/").replace("~0", "~")
+            node = node[int(token)] if isinstance(node, list) else node[token]
+    return target, node
+
+
+def _enum_paths(
+    schema: Any, value: Any, current: pathlib.Path
+) -> list[tuple[list[Any], list[Any]]]:
+    """Find data-backed enum slots by walking JSON Schema independently."""
+    output: list[tuple[list[Any], list[Any]]] = []
+
+    def visit(
+        node: Any,
+        item: Any,
+        path: list[Any],
+        schema_file: pathlib.Path,
+        seen: set[tuple[str, str, tuple[Any, ...]]],
+    ) -> None:
+        if not isinstance(node, dict):
+            return
+        ref = node.get("$ref")
+        if ref:
+            key = (str(schema_file), str(ref), tuple(path))
+            if key not in seen:
+                seen.add(key)
+                ref_file, ref_node = _resolve_schema_ref(str(ref), schema_file)
+                visit(ref_node, item, path, ref_file, seen)
+        if "enum" in node:
+            output.append((path, node["enum"]))
+        for key, child_schema in node.get("properties", {}).items():
+            if isinstance(item, dict) and key in item:
+                visit(child_schema, item[key], [*path, key], schema_file, seen)
+        if "items" in node and isinstance(item, list):
+            for index, child in enumerate(item):
+                visit(node["items"], child, [*path, index], schema_file, seen)
+        for keyword in ("anyOf", "oneOf", "allOf"):
+            for child_schema in node.get(keyword, []):
+                visit(child_schema, item, path, schema_file, seen)
+
+    visit(schema, value, [], current, set())
+    return output
+
+
+def _get_path(document: Any, path: list[Any]) -> Any:
+    current = document
+    for part in path:
+        current = current[part]
+    return current
+
+
+def _set_path(document: Any, path: list[Any], value: Any) -> None:
+    current = document
+    for part in path[:-1]:
+        current = current[part]
+    current[path[-1]] = value
+
+
+def test_unknown_enum_is_rejected_for_each_table_with_an_applicable_enum(
+    tmp_path: pathlib.Path,
+) -> None:
+    seen_tables: set[str] = set()
+    for table_path in sorted(TABLES.glob("*.json")):
+        table_id = table_path.stem
+        schema_path = SCHEMAS / f"{table_id}.schema.json"
+        source = json.loads(table_path.read_text(encoding="utf-8"))
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        choices = _enum_paths(schema, source, schema_path)
+        if not choices:
+            continue
+        seen_tables.add(table_id)
+        path, allowed = choices[0]
+        changed = copy.deepcopy(source)
+        unknown: Any = "__p01_02_unknown_enum__"
+        while unknown in allowed:
+            unknown += "_"
+        _set_path(changed, path, unknown)
+        key = str(path[-1]) if path else "table"
+        _assert_rejected(tmp_path, table_id, changed, key)
+
+    all_tables = {path.stem for path in TABLES.glob("*.json")}
+    assert len(all_tables) == 78
+    assert all_tables - seen_tables == NO_ENUM_TABLES
