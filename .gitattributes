@@ -1,2 +1,5 @@
 # Preserve the upstream snapshot byte-for-byte across clean checkouts.
 vendor/cna/** -text
+
+# The manifest pins this CSV's byte-level digest, including its line endings.
+docs/evidence/P00-02-source-file-hashes.csv -text

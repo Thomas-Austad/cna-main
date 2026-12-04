@@ -47,5 +47,5 @@ Validation commands and results:
 
 ### Pending
 
-- Exact-SHA GitHub Actions on the implementation commit is pending; issue #2 remains open until the required run succeeds on that commit.
-- Windows behavior is pending the repository's Windows CI job. No human rights/title determination or distribution approval is claimed; issue #5 remains open for that review and the separately observed 14-WOFF2 font notice.
+- Exact-SHA Actions run [47245256497](https://github.com/Thomas-Austad/cna-main/actions/runs/47245256497) passed Ubuntu but failed on Windows at `verify-source`: Git's Windows checkout converted the pinned CSV ledger's line endings, changing its byte-level SHA-256. `.gitattributes` now disables text conversion for that ledger as well as `vendor/cna/**`; rerun Windows CI on the follow-up commit before closing #2.
+- No human rights/title determination or distribution approval is claimed; issue #5 remains open for that review and the separately observed 14-WOFF2 font notice.
