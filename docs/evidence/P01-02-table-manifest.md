@@ -19,5 +19,5 @@
 ## Status and limits
 
 - This phase creates a strict source-data catalog and reader, not the game rules engine or runtime consumer modules. Table-to-game behavior and runtime integration remain future work.
-- Exact-SHA CI for the P01-02 commit is pending before closing issue #9. The prior upstream skip for the missing VASSAL cache is documented in `P01-01-clean-validation.md`; it remains an external-data limitation.
+- P01-02 commit `336438cebbef4b5e1c0a21c6dca8eadb2b46d46b` passed exact-SHA [Actions run 47269572414](https://github.com/Thomas-Austad/cna-main/actions/runs/47269572414) on Ubuntu and Windows. Both jobs passed the 78-table manifest check, four focused reader/traceability tests, 53 root tests, source/data/map/coverage/tamper checks, upstream pytest (408 passed, 1 skipped) and the production UI build. The prior upstream skip for the missing VASSAL cache is documented in `P01-01-clean-validation.md`; it remains an external-data limitation. This evidence update must itself pass exact-SHA CI before issue #9 is closed.
 - Human rights/title/distribution review remains mandatory before release (#5). Target-PC benchmark/performance evidence remains owner-deferred and unverified (#7). Neither is treated as a private engineering result or clearance.
