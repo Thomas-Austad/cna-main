@@ -56,4 +56,4 @@ python3 vendor/cna/tools/map_render.py --check
   PASS: all three commands exited 0
 ```
 
-`scripts/test_map_pipeline.py` is included in root CI lint, format, and repository-test selections. Exact-SHA Actions for the P01-04 commit are pending; #11 remains open until both platform jobs pass.
+`scripts/test_map_pipeline.py` is included in root CI lint, format, and repository-test selections. Exact-SHA Actions run `47277358437` on commit `88554eb5beb5588175ab5c23b7797a65d0c4addd` failed on both platforms in the table-manifest test step: the traceability regression expected the P01-02-only annotation for case 8.37 and did not yet allow the P01-04 map-data provenance annotation. This is a test expectation mismatch, not a source-data or map-build failure. The regression expectation now checks the complete P01-04 provenance row; this repair must pass exact-SHA CI before #11 is closed.

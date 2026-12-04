@@ -224,15 +224,26 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     overlay_evidence = "docs/evidence/P01-03-overlay-validation.md"
     for case, table_ids in references.items():
         row = by_case[case]
-        assert row["owner_or_issue"] == "P01-02 (#9), source catalog only"
-        assert row["code_path"] == "scripts/table_manifest.py::load_table"
-        assert row["tests"] == "scripts/test_table_manifest.py"
+        expected_owner = "P01-02 (#9), source catalog only"
+        expected_code = "scripts/table_manifest.py::load_table"
+        expected_tests = "scripts/test_table_manifest.py"
         expected_evidence = "docs/data/table-manifest.json; tables: " + ", ".join(
             sorted(table_ids)
         )
         if case in overlay_cases:
             assert overlay_cases[case] in table_ids
             expected_evidence += "; " + overlay_evidence
+        if case == "8.37":
+            expected_owner += "; P01-04 (#11), map-data provenance only"
+            expected_code += (
+                "; vendor/cna/tools/map_build.py; vendor/cna/tools/map_seams.py; "
+                "vendor/cna/tools/map_render.py"
+            )
+            expected_tests += "; scripts/test_map_pipeline.py"
+            expected_evidence += "; docs/evidence/P01-04-map-validation.md"
+        assert row["owner_or_issue"] == expected_owner
+        assert row["code_path"] == expected_code
+        assert row["tests"] == expected_tests
         assert row["review_evidence"] == expected_evidence
 
 
