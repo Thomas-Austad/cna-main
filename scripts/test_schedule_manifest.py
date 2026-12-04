@@ -48,8 +48,7 @@ def test_january_1942_br20_count_stays_unresolved_in_catalog() -> None:
         event
         for event in manifest["air_events"]
         if event["source_pointer"] == "/rows/16/arrivals/11"
-        and event["source_path"]
-        == "data/tables/axis-air-reinforcement-schedule.json"
+        and event["source_path"] == "data/tables/axis-air-reinforcement-schedule.json"
     ]
 
     assert len(events) == 1
