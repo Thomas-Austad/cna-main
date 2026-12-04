@@ -56,6 +56,7 @@ def test_P00_06_workflow_runs_every_repository_test_file() -> None:
     for path in (
         "scripts/test_cna_backlog.py",
         "scripts/test_cna_source_import.py",
+        "scripts/test_engine_reuse_audit.py",
         "scripts/test_issue_traceability.py",
         "scripts/test_rights_inventory.py",
         "scripts/test_ci_configuration.py",
@@ -76,6 +77,7 @@ def test_P00_06_workflow_lints_and_formats_the_audit_tools() -> None:
     for path in (
         "scripts/cna_source_import.py",
         "scripts/test_cna_source_import.py",
+        "scripts/test_engine_reuse_audit.py",
         "scripts/rights_inventory.py",
         "scripts/test_rights_inventory.py",
         "scripts/traceability.py",

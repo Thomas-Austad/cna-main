@@ -45,8 +45,8 @@ Validation commands and results:
 
 - Both source inputs match the manifest hashes and the source archive payload matches the pinned Git tree and per-file ledger.
 - The import command, safe failure paths, upstream source checks, and retained notices passed locally on Linux.
+- Exact-SHA Actions run [47245826738](https://github.com/Thomas-Austad/cna-main/actions/runs/47245826738) passed both Windows and Ubuntu on evidence checkpoint `cd84e04d1037d6c6f2e5f634ab63cad8d8907346`; issue #2 was then closed after the evidence comment was posted.
 
-### Pending
+### Remaining human gate
 
-- This evidence checkpoint commit's exact-SHA Actions run must pass before closing #2; the implementation and Windows line-ending fix already passed on `1cc621c9605ceecc1a042efc4f54e30ef21bedca` in run [47245503255](https://github.com/Thomas-Austad/cna-main/actions/runs/47245503255).
 - No human rights/title determination or distribution approval is claimed; issue #5 remains open for that review and the separately observed 14-WOFF2 font notice.

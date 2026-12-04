@@ -53,6 +53,7 @@ jobs:
           python -m ruff check --isolated
           scripts/cna_source_import.py
           scripts/test_cna_source_import.py
+          scripts/test_engine_reuse_audit.py
           scripts/rights_inventory.py
           scripts/test_rights_inventory.py
           scripts/traceability.py
@@ -64,6 +65,7 @@ jobs:
           python -m ruff format --isolated --check
           scripts/cna_source_import.py
           scripts/test_cna_source_import.py
+          scripts/test_engine_reuse_audit.py
           scripts/rights_inventory.py
           scripts/test_rights_inventory.py
           scripts/traceability.py
@@ -75,6 +77,7 @@ jobs:
           python -m pytest
           scripts/test_cna_backlog.py
           scripts/test_cna_source_import.py
+          scripts/test_engine_reuse_audit.py
           scripts/test_issue_traceability.py
           scripts/test_rights_inventory.py
           scripts/test_ci_configuration.py

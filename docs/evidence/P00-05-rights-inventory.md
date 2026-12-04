@@ -3,7 +3,9 @@
 - Issue: https://github.com/Thomas-Austad/cna-main/issues/5
 - Audit date: 2026-11-26
 - Baseline commit: `c250682084b64e57627da13747b52f00482c8756`
-- Status: rights inventory is maintained; issue remains open pending verified source provenance and rights review. Project CI is configured; see the repository verification follow-up below.
+- Status: source provenance and the technical rights inventory are now verified from the pinned archive; issue #5 remains open for human rights/title review and the unresolved notice for 14 WOFF2 files seen in an earlier separate build. Project CI is configured; see the archive-backed and source-import follow-ups below. No legal clearance or distribution approval is claimed.
+
+The initial observations below describe the 2026-11-26 audit state. The dated 2026-12-04 follow-ups supersede its missing-archive and scratch-only status.
 
 ## Expected result
 
