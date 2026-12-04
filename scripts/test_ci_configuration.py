@@ -68,6 +68,7 @@ def test_P00_06_workflow_runs_every_repository_test_file() -> None:
         "scripts/test_product_scope.py",
         "scripts/test_project_gates.py",
         "scripts/test_upstream_data_gate.py",
+        "scripts/test_run_upstream_tests.py",
     ):
         assert path in content
 
@@ -95,6 +96,8 @@ def test_P00_06_workflow_lints_and_formats_the_audit_tools() -> None:
         "scripts/project_gates.py",
         "scripts/test_project_gates.py",
         "scripts/test_upstream_data_gate.py",
+        "scripts/run_upstream_tests.py",
+        "scripts/test_run_upstream_tests.py",
     ):
         assert path in content
 
@@ -109,7 +112,7 @@ def test_P01_01_workflow_runs_clean_upstream_and_ui_checks() -> None:
         "tools/map_render.py --check",
         "tools/check_coverage.py --sections 1-65",
         "scripts/test_upstream_data_gate.py",
-        "pytest -q -p no:cacheprovider",
+        "scripts/run_upstream_tests.py",
         "npm ci --ignore-scripts",
         "npm run build",
     ):

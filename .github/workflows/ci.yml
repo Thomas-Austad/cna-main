@@ -73,6 +73,8 @@ jobs:
           scripts/project_gates.py
           scripts/test_project_gates.py
           scripts/test_upstream_data_gate.py
+          scripts/run_upstream_tests.py
+          scripts/test_run_upstream_tests.py
 
       - name: Check Python formatting
         run: >-
@@ -89,6 +91,8 @@ jobs:
           scripts/project_gates.py
           scripts/test_project_gates.py
           scripts/test_upstream_data_gate.py
+          scripts/run_upstream_tests.py
+          scripts/test_run_upstream_tests.py
 
       - name: Test repository checks
         run: >-
@@ -101,6 +105,7 @@ jobs:
           scripts/test_ci_configuration.py
           scripts/test_product_scope.py
           scripts/test_project_gates.py
+          scripts/test_run_upstream_tests.py
 
       - name: Install locked upstream source dependencies
         working-directory: vendor/cna
@@ -127,7 +132,7 @@ jobs:
 
       - name: Run all locally runnable upstream tests
         working-directory: vendor/cna
-        run: uv run --locked --all-groups python -m pytest -q -p no:cacheprovider
+        run: uv run --locked --all-groups python ../../scripts/run_upstream_tests.py
 
       - name: Install locked game UI dependencies
         working-directory: client
