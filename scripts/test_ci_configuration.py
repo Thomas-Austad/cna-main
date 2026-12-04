@@ -71,6 +71,7 @@ def test_P00_06_workflow_runs_every_repository_test_file() -> None:
         "scripts/test_run_upstream_tests.py",
         "scripts/test_table_manifest.py",
         "scripts/test_errata_overlays.py",
+        "scripts/test_map_pipeline.py",
     ):
         assert path in content
 
@@ -104,6 +105,7 @@ def test_P00_06_workflow_lints_and_formats_the_audit_tools() -> None:
         "scripts/test_table_manifest.py",
         "scripts/errata_overlays.py",
         "scripts/test_errata_overlays.py",
+        "scripts/test_map_pipeline.py",
     ):
         assert path in content
 

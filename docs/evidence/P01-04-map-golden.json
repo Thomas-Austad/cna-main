@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "source_pin": {
+    "commit": "c8769224721feb252cef530a2099cb44efbd6f28",
+    "tree": "56bfb4f6a5a89e1452e89a640347029765749c4a"
+  },
+  "provenance": {
+    "raw_source": "vassal:CNAv2.1.0",
+    "correction_evidence": "scan:p<page> in each correction's seen field",
+    "seam_sources": ["CNA1979:8.37", "vassal:CNAv2.1.0"]
+  },
+  "inputs": {
+    "sheets_sha256": "cdfe6a130c29e8d0705bd5f80222422088bab8fbbc60bc4afc1f5fa368b9bdfc",
+    "raw_sheets": {
+      "files": 6,
+      "manifest_sha256": "f6c95bcef042c4f78ad5d29eb49d0c98bd4583b68a88432c5a457792beff7e10",
+      "counts_by_sheet": {
+        "A": {"hexes": 994, "hexsides": 534},
+        "B": {"hexes": 1959, "hexsides": 1071},
+        "C": {"hexes": 1520, "hexsides": 817},
+        "D": {"hexes": 1240, "hexsides": 706},
+        "E": {"hexes": 1297, "hexsides": 846},
+        "M": {"hexes": 63, "hexsides": 13}
+      },
+      "hexes": 7073,
+      "hexsides": 3987
+    },
+    "corrections": {
+      "files": 936,
+      "manifest_sha256": "23c98c2f509f5b6f2db219a85403a0c200cd465d03625b197996b1a45b796f17",
+      "active": 936,
+      "superseded": 0,
+      "patch_operations": 966,
+      "targets": {"hex": 29, "hexside": 907}
+    }
+  },
+  "generated": {
+    "hexes": 7073,
+    "hexsides": 4365,
+    "seam_pairs": {"A-B": 112, "B-C": 99, "C-D": 83, "D-E": 65},
+    "canonical_text_sha256_by_path": {
+      "data/map/hexes.json": "ea99a78ccbee220bf318c9fd6ccab631fa96c118df7d9d0b9e94904e0978a568",
+      "data/map/hexsides.json": "124e6f943930f4fa718eb04fa1dc86b6089582aebfaff8fcb83f98ab30d98e6c",
+      "data/map/seams.json": "ec848b363a41cb2e6485731a16c443d86dc2347409636be70f78ac2552f4e51c",
+      "site/map.md": "0121e797cef5d7187e16bdfa39c0c8e9e2e141f741d53b531176e4b5656ad691",
+      "site/public/map/A.svg": "8c008848914e0cb2d1484340ff387e2b29ecc510e8969caa55dc70649c455cfb",
+      "site/public/map/B.svg": "db140dee51fa38ad8a26b0361ad3088b3f2a2fea21d8e7b3017006490e9e068d",
+      "site/public/map/C.svg": "be5bf9eadf178920e09d8f3eabe178ba2c792b264cdae840a340f3aad025e790",
+      "site/public/map/D.svg": "63eb84e8773aef79df2dc9983183437233ebb40ff48e462955d31cd92fee3d57",
+      "site/public/map/E.svg": "bda886608773e659fc99a0d7a0a5e021cd7c5b0045d5e708e74661594e61d890",
+      "site/public/map/M.svg": "45270863228e032826b5f0e94a8c2043a82b2e097330534e8143dc8535abda21"
+    }
+  }
+}

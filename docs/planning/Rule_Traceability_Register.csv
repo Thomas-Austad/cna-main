@@ -107,7 +107,7 @@
 8.34,restated,rules/40-movement.md,99,Terrain,,unassessed,,,,,
 8.35,restated,rules/40-movement.md,99,Terrain,,unassessed,,,,,
 8.36,restated,rules/40-movement.md,99,Terrain,,unassessed,,,,,
-8.37,restated,rules/40-movement.md,117,Terrain,,unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: terrain-effects; docs/evidence/P01-03-overlay-validation.md
+8.37,restated,rules/40-movement.md,117,Terrain,,unassessed,"P01-02 (#9), source catalog only; P01-04 (#11), map-data provenance only",scripts/table_manifest.py::load_table; vendor/cna/tools/map_build.py; vendor/cna/tools/map_seams.py; vendor/cna/tools/map_render.py,scripts/test_table_manifest.py; scripts/test_map_pipeline.py,,docs/data/table-manifest.json; tables: terrain-effects; docs/evidence/P01-03-overlay-validation.md; docs/evidence/P01-04-map-validation.md
 8.41,restated,rules/40-movement.md,164,Special terrain,,unassessed,,,,,
 8.42,restated,rules/40-movement.md,164,Special terrain,,unassessed,,,,,
 8.43,restated,rules/40-movement.md,164,Special terrain,,unassessed,,,,,
