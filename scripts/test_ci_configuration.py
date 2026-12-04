@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -213,6 +214,7 @@ def test_P01_10_content_bundle_gate_follows_source_conformance() -> None:
     content = WORKFLOW.read_text(encoding="utf-8")
     assert "python scripts/content_bundle.py --check" in content
     assert "python scripts/content_bundle.py --test-migrations" in content
+    assert "python scripts/content_bundle.py --test-compatibility" in content
     assert "scripts/test_content_bundle.py" in content
     assert content.index("Validate rights inventory") < content.index(
         "Verify versioned content bundles and migration report"
@@ -226,3 +228,14 @@ def test_P01_10_content_bundle_gate_follows_source_conformance() -> None:
     assert content.index(
         "Verify versioned content bundles and migration report"
     ) < content.index("Run registered content schema migration tests")
+    assert content.index("Run registered content compatibility tests") < content.index(
+        "Verify versioned content bundles and migration report"
+    )
+    compatibility = json.loads(
+        (ROOT / "docs/data/content-bundle-compatibility.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    for decision in compatibility["decisions"]:
+        for test_path in decision["tests"]:
+            assert test_path in content

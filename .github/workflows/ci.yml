@@ -220,6 +220,9 @@ jobs:
         working-directory: vendor/cna
         run: uv run --locked --all-groups python ../../scripts/run_upstream_tests.py
 
+      - name: Run registered content compatibility tests
+        run: python scripts/content_bundle.py --test-compatibility
+
       - name: Verify versioned content bundles and migration report
         run: python scripts/content_bundle.py --check
 

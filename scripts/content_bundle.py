@@ -27,6 +27,7 @@ DATA_DIR = ROOT / "docs" / "data"
 BUNDLE_DIR = DATA_DIR / "content-bundles"
 CURRENT_PATH = DATA_DIR / "content-bundle-current.json"
 HISTORY_PATH = DATA_DIR / "content-bundle-history.json"
+COMPATIBILITY_PATH = DATA_DIR / "content-bundle-compatibility.json"
 MIGRATIONS_PATH = DATA_DIR / "content-bundle-schema-migrations.json"
 REPORT_PATH = ROOT / "docs" / "evidence" / "P01-10-content-update-report.json"
 
@@ -334,6 +335,174 @@ def _history_entry(manifest: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
+def _project_file(relative: Any, label: str, root: Path) -> Path:
+    if not isinstance(relative, str) or not relative or "\\" in relative:
+        raise ContentBundleError(f"{label}: expected a safe relative project path")
+    candidate = Path(relative)
+    if candidate.is_absolute() or ".." in candidate.parts:
+        raise ContentBundleError(f"{label}: unsafe project path {relative}")
+    current = root
+    for part in candidate.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ContentBundleError(
+                f"{label}: symlink path is not allowed: {relative}"
+            )
+    full_path = current.resolve()
+    root_path = root.resolve()
+    if root_path not in full_path.parents or not full_path.is_file():
+        raise ContentBundleError(f"{label}: project file does not exist: {relative}")
+    return full_path
+
+
+def _load_compatibility(path: Path, root: Path) -> list[dict[str, Any]]:
+    document = _read_json(path, "content-bundle-compatibility.json")
+    if document.get("schema_version") != 1 or not isinstance(
+        document.get("decisions"), list
+    ):
+        raise ContentBundleError("content-bundle-compatibility.json: invalid schema")
+    decisions = document["decisions"]
+    seen: set[tuple[str, str]] = set()
+    for index, decision in enumerate(decisions):
+        label = f"content-bundle-compatibility.json: decisions[{index}]"
+        if not isinstance(decision, dict) or set(decision) != {
+            "from_bundle_id",
+            "to_bundle_id",
+            "status",
+            "reason",
+            "evidence",
+            "tests",
+        }:
+            raise ContentBundleError(f"{label}: malformed decision")
+        source = decision["from_bundle_id"]
+        target = decision["to_bundle_id"]
+        for name, bundle_id in (("from_bundle_id", source), ("to_bundle_id", target)):
+            if (
+                not isinstance(bundle_id, str)
+                or not bundle_id.startswith("sha256:")
+                or HEX_64.fullmatch(bundle_id.removeprefix("sha256:")) is None
+            ):
+                raise ContentBundleError(f"{label}.{name}: invalid bundle ID")
+        if source == target:
+            raise ContentBundleError(
+                f"{label}: source and target bundle IDs must differ"
+            )
+        pair = (source, target)
+        if pair in seen:
+            raise ContentBundleError(f"{label}: duplicate bundle pair")
+        seen.add(pair)
+        if not isinstance(decision["status"], str) or decision["status"] not in {
+            "compatible",
+            "incompatible",
+        }:
+            raise ContentBundleError(
+                f"{label}.status: expected compatible or incompatible"
+            )
+        if not isinstance(decision["reason"], str) or not decision["reason"].strip():
+            raise ContentBundleError(f"{label}.reason: must be a non-empty explanation")
+        evidence = decision["evidence"]
+        if not isinstance(evidence, str) or not evidence.startswith("docs/evidence/"):
+            raise ContentBundleError(f"{label}.evidence: expected a docs/evidence path")
+        _project_file(evidence, f"{label}.evidence", root)
+        tests = decision["tests"]
+        if (
+            not isinstance(tests, list)
+            or not tests
+            or any(
+                not isinstance(test, str)
+                or not test.startswith("scripts/test_")
+                or not test.endswith(".py")
+                for test in tests
+            )
+            or len(tests) != len(set(tests))
+        ):
+            raise ContentBundleError(
+                f"{label}.tests: expected unique scripts/test_*.py paths"
+            )
+        for test in tests:
+            _project_file(test, f"{label}.tests", root)
+    return decisions
+
+
+def _content_compatibility_report(
+    manifests: Sequence[Mapping[str, Any]],
+    candidate: Mapping[str, Any],
+    decisions: Sequence[Mapping[str, Any]],
+) -> dict[str, Any] | None:
+    candidate_id = candidate["bundle_id"]
+    prior = sorted(
+        (manifest for manifest in manifests if manifest["bundle_id"] != candidate_id),
+        key=lambda manifest: manifest["bundle_id"],
+    )
+    if not prior:
+        return None
+
+    known_ids = {manifest["bundle_id"] for manifest in manifests}
+    known_ids.add(candidate_id)
+    decision_by_pair = {
+        (decision["from_bundle_id"], decision["to_bundle_id"]): decision
+        for decision in decisions
+    }
+    stale = [
+        pair
+        for pair in decision_by_pair
+        if pair[0] not in known_ids or pair[1] not in known_ids
+    ]
+    if stale:
+        raise ContentBundleError(
+            "content-bundle-compatibility.json references an unretained bundle pair: "
+            f"{stale[0][0]} -> {stale[0][1]}"
+        )
+
+    pairs: list[dict[str, Any]] = []
+    for baseline in prior:
+        source = baseline["bundle_id"]
+        if baseline["content_sha256"] == candidate["content_sha256"]:
+            pairs.append(
+                {
+                    "from_bundle_id": source,
+                    "to_bundle_id": candidate_id,
+                    "status": "same_content",
+                    "reason": "content hashes are identical",
+                    "evidence": None,
+                    "tests": [],
+                }
+            )
+            continue
+        decision = decision_by_pair.get((source, candidate_id))
+        if decision is None:
+            pairs.append(
+                {
+                    "from_bundle_id": source,
+                    "to_bundle_id": candidate_id,
+                    "status": "unreviewed",
+                    "reason": "no exact compatibility decision is registered",
+                    "evidence": None,
+                    "tests": [],
+                }
+            )
+        else:
+            pairs.append(
+                {
+                    "from_bundle_id": source,
+                    "to_bundle_id": candidate_id,
+                    "status": decision["status"],
+                    "reason": decision["reason"],
+                    "evidence": decision["evidence"],
+                    "tests": decision["tests"],
+                }
+            )
+    blocked = any(pair["status"] in {"unreviewed", "incompatible"} for pair in pairs)
+    return {
+        "status": "blocked" if blocked else "compatible",
+        "checked_pair_count": len(pairs),
+        "blocked_pair_count": sum(
+            pair["status"] in {"unreviewed", "incompatible"} for pair in pairs
+        ),
+        "pairs": pairs,
+    }
+
+
 def _load_migrations(path: Path) -> list[dict[str, Any]]:
     document = _read_json(path, "content-bundle-schema-migrations.json")
     if document.get("schema_version") != 1 or not isinstance(
@@ -464,7 +633,9 @@ def _write_atomic(path: Path, payload: bytes, *, immutable: bool = False) -> Non
         raise
 
 
-def _project_inputs(root: Path) -> tuple[Path, Path, Path, Path, Path, Path]:
+def _project_inputs(
+    root: Path,
+) -> tuple[Path, Path, Path, Path, Path, Path, Path]:
     data_dir = root / "docs" / "data"
     return (
         root / "vendor" / "cna",
@@ -472,6 +643,7 @@ def _project_inputs(root: Path) -> tuple[Path, Path, Path, Path, Path, Path]:
         data_dir / "content-bundles",
         data_dir / "content-bundle-current.json",
         data_dir / "content-bundle-history.json",
+        data_dir / "content-bundle-compatibility.json",
         data_dir / "content-bundle-schema-migrations.json",
     )
 
@@ -483,9 +655,15 @@ def _expected_bundle(root: Path) -> dict[str, Any]:
 
 
 def write_bundle(root: Path = ROOT) -> dict[str, Any]:
-    _, _, bundle_dir, current_path, history_path, migrations_path = _project_inputs(
-        root
-    )
+    (
+        _,
+        _,
+        bundle_dir,
+        current_path,
+        history_path,
+        compatibility_path,
+        migrations_path,
+    ) = _project_inputs(root)
     candidate = _expected_bundle(root)
     validate_manifest(candidate)
     digest = _manifest_id(candidate)
@@ -522,6 +700,7 @@ def write_bundle(root: Path = ROOT) -> dict[str, Any]:
         ):
             raise ContentBundleError("content-bundle-history.json: invalid schema")
         prior_history = history["bundles"]
+    compatibility_decisions = _load_compatibility(compatibility_path, root)
     migrations = _load_migrations(migrations_path)
     history_manifests: list[dict[str, Any]] = []
     for entry in prior_history:
@@ -591,6 +770,11 @@ def write_bundle(root: Path = ROOT) -> dict[str, Any]:
         candidate,
         retained_bundle_ids=[manifest["bundle_id"] for manifest in history_manifests],
     )
+    compatibility = _content_compatibility_report(
+        history_manifests, candidate, compatibility_decisions
+    )
+    if compatibility is not None:
+        report["content_compatibility"] = compatibility
     _write_atomic(manifest_path, manifest_bytes(candidate), immutable=True)
     current = {
         "schema_version": 1,
@@ -611,9 +795,15 @@ def write_bundle(root: Path = ROOT) -> dict[str, Any]:
 
 
 def check_bundle(root: Path = ROOT) -> dict[str, Any]:
-    _, _, bundle_dir, current_path, history_path, migrations_path = _project_inputs(
-        root
-    )
+    (
+        _,
+        _,
+        bundle_dir,
+        current_path,
+        history_path,
+        compatibility_path,
+        migrations_path,
+    ) = _project_inputs(root)
     candidate = _expected_bundle(root)
     validate_manifest(candidate)
     if not current_path.is_file() or not history_path.is_file():
@@ -723,6 +913,7 @@ def check_bundle(root: Path = ROOT) -> dict[str, Any]:
         raise ContentBundleError(
             "content-bundles directory and append-only history disagree"
         )
+    compatibility_decisions = _load_compatibility(compatibility_path, root)
     migrations = _load_migrations(migrations_path)
     validate_schema_migrations(
         manifests,
@@ -735,10 +926,25 @@ def check_bundle(root: Path = ROOT) -> dict[str, Any]:
         candidate,
         retained_bundle_ids=seen_ids,
     )
+    compatibility = _content_compatibility_report(
+        manifests, candidate, compatibility_decisions
+    )
+    if compatibility is not None:
+        report["content_compatibility"] = compatibility
     report_path = root / REPORT_PATH.relative_to(ROOT)
     stored_report = _read_json(report_path, "P01-10 content update report")
     if stored_report != report:
         raise ContentBundleError("P01-10 content update report is stale")
+    if compatibility is not None and compatibility["status"] == "blocked":
+        blockers = [
+            pair
+            for pair in compatibility["pairs"]
+            if pair["status"] in {"unreviewed", "incompatible"}
+        ]
+        raise ContentBundleError(
+            "content compatibility blocks this bundle update: "
+            + json.dumps(blockers, sort_keys=True)
+        )
     return report
 
 
@@ -763,6 +969,24 @@ def run_migration_tests(root: Path = ROOT) -> int:
     return int(pytest.main(test_paths))
 
 
+def run_compatibility_tests(root: Path = ROOT) -> int:
+    """Run test files attached to exact retained-bundle compatibility decisions."""
+    _, _, _, _, _, compatibility_path, _ = _project_inputs(root)
+    decisions = _load_compatibility(compatibility_path, root)
+    test_paths = sorted({path for decision in decisions for path in decision["tests"]})
+    if not test_paths:
+        print("No content compatibility decisions are registered; no tests to run.")
+        return 0
+
+    try:
+        import pytest
+    except ImportError as exc:
+        raise ContentBundleError(
+            "pytest is required to run registered content compatibility tests"
+        ) from exc
+    return int(pytest.main(test_paths))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group()
@@ -779,6 +1003,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="run test files declared by the schema migration registry",
     )
+    action.add_argument(
+        "--test-compatibility",
+        action="store_true",
+        help="run test files declared by content compatibility decisions",
+    )
     parser.add_argument(
         "--root",
         type=Path,
@@ -786,6 +1015,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="project root (defaults to this checkout)",
     )
     args = parser.parse_args(argv)
+    if args.test_compatibility:
+        try:
+            return run_compatibility_tests(args.root)
+        except (ContentBundleError, OSError) as exc:
+            print(f"content_bundle: {exc}", file=sys.stderr)
+            return 1
     if args.test_migrations:
         try:
             return run_migration_tests(args.root)
@@ -798,6 +1033,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"content_bundle: {exc}", file=sys.stderr)
         return 1
     action_name = "write" if args.write else "check"
+    compatibility = report.get("content_compatibility")
+    if args.write and compatibility and compatibility["status"] == "blocked":
+        print(
+            "content-bundle --write: report generated; content compatibility blocks CI",
+            file=sys.stderr,
+        )
+        return 1
     print(
         f"content-bundle --{action_name}: OK; {report['status']}; "
         f"{report['candidate_bundle_id']}"

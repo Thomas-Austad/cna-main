@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -57,6 +59,55 @@ def _project(root: Path) -> None:
     )
     (docs / "data" / "content-bundle-schema-migrations.json").write_text(
         '{"schema_version":1,"migrations":[]}\n', encoding="utf-8"
+    )
+    (docs / "data" / "content-bundle-compatibility.json").write_text(
+        '{"schema_version":1,"decisions":[]}\n', encoding="utf-8"
+    )
+    (docs / "evidence" / "synthetic-compatibility.md").write_text(
+        "Synthetic compatibility test evidence.\n", encoding="utf-8"
+    )
+    scripts = root / "scripts"
+    scripts.mkdir()
+    shutil.copyfile(Path(bundle.__file__), scripts / "content_bundle.py")
+    (scripts / "test_content_bundle.py").write_text(
+        "# Synthetic project compatibility test path.\n", encoding="utf-8"
+    )
+
+
+def _set_compatibility_decision(
+    root: Path, source_id: str, target_id: str, status: str
+) -> None:
+    path = root / "docs/data/content-bundle-compatibility.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["decisions"] = [
+        decision
+        for decision in document["decisions"]
+        if (
+            decision["from_bundle_id"],
+            decision["to_bundle_id"],
+        )
+        != (source_id, target_id)
+    ]
+    document["decisions"].append(
+        {
+            "from_bundle_id": source_id,
+            "to_bundle_id": target_id,
+            "status": status,
+            "reason": f"Synthetic pair disposition: {status}.",
+            "evidence": "docs/evidence/synthetic-compatibility.md",
+            "tests": ["scripts/test_content_bundle.py"],
+        }
+    )
+    path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+
+
+def _run_ci_bundle_check(root: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "scripts/content_bundle.py", "--check"],
+        cwd=root,
+        capture_output=True,
+        check=False,
+        text=True,
     )
 
 
@@ -176,7 +227,7 @@ def test_registered_migration_tests_are_run_by_the_migration_entry_point(
     _project(tmp_path)
     migration = tmp_path / "scripts" / "migrate_content_1_2.py"
     test_path = tmp_path / "scripts" / "test_migrate_content_1_2.py"
-    migration.parent.mkdir(parents=True)
+    migration.parent.mkdir(parents=True, exist_ok=True)
     migration.write_text("# migration\n", encoding="utf-8")
     test_path.write_text("# migration test\n", encoding="utf-8")
     registry = tmp_path / "docs/data/content-bundle-schema-migrations.json"
@@ -206,6 +257,28 @@ def test_registered_migration_tests_are_run_by_the_migration_entry_point(
 
     assert bundle.run_migration_tests(tmp_path) == 0
     assert calls == [["scripts/test_migrate_content_1_2.py"]]
+
+
+def test_registered_compatibility_tests_are_run_by_the_compatibility_entry_point(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _project(tmp_path)
+    _set_compatibility_decision(
+        tmp_path,
+        f"sha256:{'a' * 64}",
+        f"sha256:{'b' * 64}",
+        "compatible",
+    )
+    calls: list[list[str]] = []
+
+    def fake_pytest_main(paths: list[str]) -> int:
+        calls.append(paths)
+        return 0
+
+    monkeypatch.setitem(sys.modules, "pytest", SimpleNamespace(main=fake_pytest_main))
+
+    assert bundle.run_compatibility_tests(tmp_path) == 0
+    assert calls == [["scripts/test_content_bundle.py"]]
 
 
 def test_write_is_append_only_and_check_detects_source_tamper(tmp_path: Path) -> None:
@@ -238,6 +311,8 @@ def test_write_is_append_only_and_check_detects_source_tamper(tmp_path: Path) ->
     update = bundle.write_bundle(tmp_path)
     assert update["status"] == "versioned_update"
     assert update["old_bundle_manifest_retained"] is True
+    assert update["content_compatibility"]["status"] == "blocked"
+    assert update["content_compatibility"]["pairs"][0]["status"] == "unreviewed"
     assert old_manifest_path.read_bytes() == old_bytes
 
     history = json.loads(
@@ -245,11 +320,58 @@ def test_write_is_append_only_and_check_detects_source_tamper(tmp_path: Path) ->
     )
     assert len(history["bundles"]) == 2
     assert first_id in {item["bundle_id"] for item in history["bundles"]}
+    _set_compatibility_decision(
+        tmp_path,
+        first_id,
+        update["candidate_bundle_id"],
+        "compatible",
+    )
+    resolved_update = bundle.write_bundle(tmp_path)
+    assert resolved_update["content_compatibility"]["status"] == "compatible"
     bundle.check_bundle(tmp_path)
 
     old_manifest_path.write_text("{}\n", encoding="utf-8")
     with pytest.raises(bundle.ContentBundleError, match="schema version"):
         bundle.check_bundle(tmp_path)
+
+
+def test_incompatible_content_update_fails_ci_until_compatible_control(
+    tmp_path: Path,
+) -> None:
+    _project(tmp_path)
+    bundle.write_bundle(tmp_path)
+    history_path = tmp_path / "docs/data/content-bundle-history.json"
+    history = json.loads(history_path.read_text(encoding="utf-8"))
+    old_id = history["bundles"][0]["bundle_id"]
+
+    changed = tmp_path / "vendor/cna/data/tables/sample.json"
+    changed.write_text('{"value":2}\n', encoding="utf-8", newline="")
+    unreviewed = bundle.write_bundle(tmp_path)
+    candidate_id = unreviewed["candidate_bundle_id"]
+    assert unreviewed["content_compatibility"]["status"] == "blocked"
+
+    _set_compatibility_decision(tmp_path, old_id, candidate_id, "incompatible")
+    incompatible = bundle.write_bundle(tmp_path)
+    assert incompatible["content_compatibility"]["status"] == "blocked"
+    assert incompatible["content_compatibility"]["pairs"][0]["status"] == "incompatible"
+
+    report_path = tmp_path / "docs/evidence/P01-10-content-update-report.json"
+    machine_report = json.loads(report_path.read_text(encoding="utf-8"))
+    pair = machine_report["content_compatibility"]["pairs"][0]
+    assert machine_report["content_compatibility"]["status"] == "blocked"
+    assert pair["from_bundle_id"] == old_id
+    assert pair["to_bundle_id"] == candidate_id
+    assert pair["status"] == "incompatible"
+    blocked_check = _run_ci_bundle_check(tmp_path)
+    assert blocked_check.returncode == 1
+    assert "content compatibility blocks this bundle update" in blocked_check.stderr
+
+    _set_compatibility_decision(tmp_path, old_id, candidate_id, "compatible")
+    addressed = bundle.write_bundle(tmp_path)
+    assert addressed["content_compatibility"]["status"] == "compatible"
+    compatible_check = _run_ci_bundle_check(tmp_path)
+    assert compatible_check.returncode == 0
+    assert "content-bundle --check: OK" in compatible_check.stdout
 
 
 def test_incompatible_schema_update_fails_before_mutating_history(
