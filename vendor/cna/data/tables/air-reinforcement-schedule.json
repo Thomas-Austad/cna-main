@@ -1,0 +1,2018 @@
+{
+ "table": "air-reinforcement-schedule",
+ "sources": [
+  "CNA1979:34.84",
+  "scan:p142"
+ ],
+ "notes": [
+  "Commonwealth Airplane Reinforcement and Squadron Withdrawal chart, printed as 34.84 (jp2 142). Read twice, from the archive.org scan and the community chart PDFs (Commonwealth Charts.pdf p. 32): 28 entries, 84 cells, 0 differ after normalising spacing and the multiplication sign (some entries print a letter X). No Axis counterpart was found on either source's pages searched.",
+  "period as printed; game_turns is the printed Game-Turn or range. A month's aircraft arrive spread as evenly as possible over its four Game-Turns unless the entry names one Game-Turn.",
+  "aircraft is the name as printed on this chart; aircraft_id is its row in aircraft-characteristics.json, whose names are fuller (B17D here, B-17/D Flying Fortress there). An unmarked name takes the chart's first mark of that type in service by the entry's date (the March 1941 Wellingtons are Mk. I, R-169).",
+  "withdrawals: squadrons removed at the start of the month (the November 1940 entry excepted), each of at least 12 aircraft, from anywhere including Malta and the Commonwealth off-map airfields; role: able to fly combat air patrol (cap), bombing or reconnaissance. Marks: * one of the squadrons must be at least 12 Beaufighters of any mark; ** two squadrons each of at least 12 aircraft able to carry 9 or more bomb points; ‡ one squadron must be of aircraft with 9 or more bomb points; † (both squadrons Beaufighters) is in the key but used by no entry."
+ ],
+ "rows": [
+  {
+   "period": "1940, Sept IV (GT 2)",
+   "game_turns": {
+    "from": 2,
+    "to": 2
+   },
+   "arrivals": [
+    {
+     "count": 3,
+     "aircraft": "Fulmar",
+     "aircraft_id": "aircraft:cw:fulmar-mk-ii"
+    },
+    {
+     "count": 2,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    }
+   ],
+   "withdrawals": [],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Oct I (GT 3)",
+   "game_turns": {
+    "from": 3,
+    "to": 3
+   },
+   "arrivals": [
+    {
+     "count": 30,
+     "aircraft": "Blenheim I",
+     "aircraft_id": "aircraft:cw:blenheim-mk-i"
+    },
+    {
+     "count": 6,
+     "aircraft": "Skua II",
+     "aircraft_id": "aircraft:cw:skua-mk-ii"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 1,
+     "role": "cap"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Nov II (GT 8)",
+   "game_turns": {
+    "from": 8,
+    "to": 8
+   },
+   "arrivals": [
+    {
+     "count": 4,
+     "aircraft": "B17D",
+     "aircraft_id": "aircraft:cw:b-17-d-flying-fortress"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 2,
+     "role": "cap"
+    },
+    {
+     "squadrons": 2,
+     "role": "bombing",
+     "mark": "**"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Dec I (GT 11)",
+   "game_turns": {
+    "from": 11,
+    "to": 11
+   },
+   "arrivals": [
+    {
+     "count": 12,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 40,
+     "aircraft": "Wellington I",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 1,
+     "role": "bombing"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "1941, Jan (GT 15...18)",
+   "game_turns": {
+    "from": 15,
+    "to": 18
+   },
+   "arrivals": [
+    {
+     "count": 44,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 12,
+     "aircraft": "Blenheim I",
+     "aircraft_id": "aircraft:cw:blenheim-mk-i"
+    },
+    {
+     "count": 1,
+     "aircraft": "Wellington I",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 1,
+     "role": "cap"
+    },
+    {
+     "squadrons": 2,
+     "role": "bombing",
+     "mark": "**"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Feb (GT 19...22)",
+   "game_turns": {
+    "from": 19,
+    "to": 22
+   },
+   "arrivals": [
+    {
+     "count": 30,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 24,
+     "aircraft": "Blenheim I",
+     "aircraft_id": "aircraft:cw:blenheim-mk-i"
+    },
+    {
+     "count": 14,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 2,
+     "aircraft": "Maryland",
+     "aircraft_id": "aircraft:cw:167-maryland"
+    },
+    {
+     "count": 2,
+     "aircraft": "Wellington I",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 1,
+     "role": "cap"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Mar (GT 23...26)",
+   "game_turns": {
+    "from": 23,
+    "to": 26
+   },
+   "arrivals": [
+    {
+     "count": 14,
+     "aircraft": "Blenheim IVF",
+     "aircraft_id": "aircraft:cw:blenheim-mk-ivf"
+    },
+    {
+     "count": 13,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 2,
+     "aircraft": "Tomahawk",
+     "aircraft_id": "aircraft:cw:p-40-tomahawk"
+    },
+    {
+     "count": 21,
+     "aircraft": "Blenheim I",
+     "aircraft_id": "aircraft:cw:blenheim-mk-i"
+    },
+    {
+     "count": 6,
+     "aircraft": "Maryland",
+     "aircraft_id": "aircraft:cw:167-maryland"
+    },
+    {
+     "count": 6,
+     "aircraft": "Lysander",
+     "aircraft_id": "aircraft:cw:lysander-mk-i"
+    },
+    {
+     "count": 16,
+     "aircraft": "Wellington",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 1,
+     "role": "bombing"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Apr (GT 27...30)",
+   "game_turns": {
+    "from": 27,
+    "to": 30
+   },
+   "arrivals": [
+    {
+     "count": 66,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 25,
+     "aircraft": "Tomahawk",
+     "aircraft_id": "aircraft:cw:p-40-tomahawk"
+    },
+    {
+     "count": 18,
+     "aircraft": "Blenheim I",
+     "aircraft_id": "aircraft:cw:blenheim-mk-i"
+    },
+    {
+     "count": 10,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 6,
+     "aircraft": "Maryland",
+     "aircraft_id": "aircraft:cw:167-maryland"
+    },
+    {
+     "count": 6,
+     "aircraft": "Lysander I",
+     "aircraft_id": "aircraft:cw:lysander-mk-i"
+    },
+    {
+     "count": 13,
+     "aircraft": "Wellington I",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    },
+    {
+     "count": 14,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 1,
+     "role": "cap"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "May (GT 31...34)",
+   "game_turns": {
+    "from": 31,
+    "to": 34
+   },
+   "arrivals": [
+    {
+     "count": 16,
+     "aircraft": "Beaufighter IF",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-if"
+    },
+    {
+     "count": 65,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 21,
+     "aircraft": "Tomahawk",
+     "aircraft_id": "aircraft:cw:p-40-tomahawk"
+    },
+    {
+     "count": 20,
+     "aircraft": "Blenheim I",
+     "aircraft_id": "aircraft:cw:blenheim-mk-i"
+    },
+    {
+     "count": 9,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 7,
+     "aircraft": "Maryland",
+     "aircraft_id": "aircraft:cw:167-maryland"
+    },
+    {
+     "count": 15,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Jun (GT 35...38)",
+   "game_turns": {
+    "from": 35,
+    "to": 38
+   },
+   "arrivals": [
+    {
+     "count": 5,
+     "aircraft": "Beaufighter IF",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-if"
+    },
+    {
+     "count": 15,
+     "aircraft": "Blenheim IVF",
+     "aircraft_id": "aircraft:cw:blenheim-mk-ivf"
+    },
+    {
+     "count": 5,
+     "aircraft": "Gladiator II",
+     "aircraft_id": "aircraft:cw:gladiator-mk-ii"
+    },
+    {
+     "count": 136,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 41,
+     "aircraft": "Tomahawk",
+     "aircraft_id": "aircraft:cw:p-40-tomahawk"
+    },
+    {
+     "count": 10,
+     "aircraft": "Blenheim I",
+     "aircraft_id": "aircraft:cw:blenheim-mk-i"
+    },
+    {
+     "count": 10,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 6,
+     "aircraft": "Maryland",
+     "aircraft_id": "aircraft:cw:167-maryland"
+    },
+    {
+     "count": 12,
+     "aircraft": "Lysander I",
+     "aircraft_id": "aircraft:cw:lysander-mk-i"
+    },
+    {
+     "count": 6,
+     "aircraft": "Wellington I",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 1,
+     "role": "cap"
+    },
+    {
+     "squadrons": 1,
+     "role": "bombing"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Jul (GT 39...42)",
+   "game_turns": {
+    "from": 39,
+    "to": 42
+   },
+   "arrivals": [
+    {
+     "count": 3,
+     "aircraft": "Gladiator II",
+     "aircraft_id": "aircraft:cw:gladiator-mk-ii"
+    },
+    {
+     "count": 32,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 20,
+     "aircraft": "Tomahawk",
+     "aircraft_id": "aircraft:cw:p-40-tomahawk"
+    },
+    {
+     "count": 15,
+     "aircraft": "Wildcat",
+     "aircraft_id": "aircraft:cw:f4f-wildcat-marlet-i"
+    },
+    {
+     "count": 12,
+     "aircraft": "Albacore",
+     "aircraft_id": "aircraft:cw:albacore"
+    },
+    {
+     "count": 35,
+     "aircraft": "Blenheim I",
+     "aircraft_id": "aircraft:cw:blenheim-mk-i"
+    },
+    {
+     "count": 50,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 12,
+     "aircraft": "Maryland",
+     "aircraft_id": "aircraft:cw:167-maryland"
+    },
+    {
+     "count": 10,
+     "aircraft": "Wellington I",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    },
+    {
+     "count": 16,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 1,
+     "role": "recon"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Aug (GT 43...46)",
+   "game_turns": {
+    "from": 43,
+    "to": 46
+   },
+   "arrivals": [
+    {
+     "count": 4,
+     "aircraft": "Beaufighter IF",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-if"
+    },
+    {
+     "count": 2,
+     "aircraft": "Gladiator II",
+     "aircraft_id": "aircraft:cw:gladiator-mk-ii"
+    },
+    {
+     "count": 27,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 67,
+     "aircraft": "Tomahawk",
+     "aircraft_id": "aircraft:cw:p-40-tomahawk"
+    },
+    {
+     "count": 7,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 22,
+     "aircraft": "Blenheim I",
+     "aircraft_id": "aircraft:cw:blenheim-mk-i"
+    },
+    {
+     "count": 44,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 30,
+     "aircraft": "Maryland",
+     "aircraft_id": "aircraft:cw:167-maryland"
+    },
+    {
+     "count": 14,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 1,
+     "role": "bombing"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Sep (GT 47...50)",
+   "game_turns": {
+    "from": 47,
+    "to": 50
+   },
+   "arrivals": [
+    {
+     "count": 3,
+     "aircraft": "Beaufighter IF",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-if"
+    },
+    {
+     "count": 13,
+     "aircraft": "Blenheim IVF",
+     "aircraft_id": "aircraft:cw:blenheim-mk-ivf"
+    },
+    {
+     "count": 140,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 20,
+     "aircraft": "Hurricane IIA",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iia"
+    },
+    {
+     "count": 23,
+     "aircraft": "Tomahawk",
+     "aircraft_id": "aircraft:cw:p-40-tomahawk"
+    },
+    {
+     "count": 2,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 15,
+     "aircraft": "Blenheim I",
+     "aircraft_id": "aircraft:cw:blenheim-mk-i"
+    },
+    {
+     "count": 10,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 3,
+     "aircraft": "Maryland",
+     "aircraft_id": "aircraft:cw:167-maryland"
+    },
+    {
+     "count": 13,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 1,
+     "role": "cap",
+     "mark": "*"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Oct (GT 51-54)",
+   "game_turns": {
+    "from": 51,
+    "to": 54
+   },
+   "arrivals": [
+    {
+     "count": 8,
+     "aircraft": "Beaufighter IF",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-if"
+    },
+    {
+     "count": 15,
+     "aircraft": "Fulmar",
+     "aircraft_id": "aircraft:cw:fulmar-mk-ii"
+    },
+    {
+     "count": 81,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 16,
+     "aircraft": "Tomahawk",
+     "aircraft_id": "aircraft:cw:p-40-tomahawk"
+    },
+    {
+     "count": 3,
+     "aircraft": "B17D",
+     "aircraft_id": "aircraft:cw:b-17-d-flying-fortress"
+    },
+    {
+     "count": 3,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 10,
+     "aircraft": "Blenheim I",
+     "aircraft_id": "aircraft:cw:blenheim-mk-i"
+    },
+    {
+     "count": 26,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 7,
+     "aircraft": "Boston III",
+     "aircraft_id": "aircraft:cw:boston-mk-iii"
+    },
+    {
+     "count": 2,
+     "aircraft": "Maryland",
+     "aircraft_id": "aircraft:cw:167-maryland"
+    },
+    {
+     "count": 15,
+     "aircraft": "Wellington I",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    }
+   ],
+   "withdrawals": [],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Nov (GT 55...58)",
+   "game_turns": {
+    "from": 55,
+    "to": 58
+   },
+   "arrivals": [
+    {
+     "count": 1,
+     "aircraft": "Beaufighter IF",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-if"
+    },
+    {
+     "count": 40,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 20,
+     "aircraft": "Hurricane IIA",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iia"
+    },
+    {
+     "count": 62,
+     "aircraft": "Kittyhawk I",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-i"
+    },
+    {
+     "count": 1,
+     "aircraft": "B17D",
+     "aircraft_id": "aircraft:cw:b-17-d-flying-fortress"
+    },
+    {
+     "count": 4,
+     "aircraft": "Baltimore I",
+     "aircraft_id": "aircraft:cw:a-30-baltimore-i"
+    },
+    {
+     "count": 4,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 16,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 1,
+     "aircraft": "Bombay",
+     "aircraft_id": "aircraft:cw:bombay-mk-i"
+    },
+    {
+     "count": 23,
+     "aircraft": "Boston III",
+     "aircraft_id": "aircraft:cw:boston-mk-iii"
+    },
+    {
+     "count": 2,
+     "aircraft": "Maryland",
+     "aircraft_id": "aircraft:cw:167-maryland"
+    },
+    {
+     "count": 17,
+     "aircraft": "Wellington I",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    }
+   ],
+   "withdrawals": [],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Dec (GT 59...62)",
+   "game_turns": {
+    "from": 59,
+    "to": 62
+   },
+   "arrivals": [
+    {
+     "count": 32,
+     "aircraft": "Beaufighter IF",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-if"
+    },
+    {
+     "count": 61,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 32,
+     "aircraft": "Hurricane IIA",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iia"
+    },
+    {
+     "count": 90,
+     "aircraft": "Kittyhawk I",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-i"
+    },
+    {
+     "count": 45,
+     "aircraft": "Kittyhawk II",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-ii"
+    },
+    {
+     "count": 9,
+     "aircraft": "Baltimore I",
+     "aircraft_id": "aircraft:cw:a-30-baltimore-i"
+    },
+    {
+     "count": 1,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 40,
+     "aircraft": "Blenheim I",
+     "aircraft_id": "aircraft:cw:blenheim-mk-i"
+    },
+    {
+     "count": 20,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 32,
+     "aircraft": "Boston III",
+     "aircraft_id": "aircraft:cw:boston-mk-iii"
+    },
+    {
+     "count": 3,
+     "aircraft": "Maryland",
+     "aircraft_id": "aircraft:cw:167-maryland"
+    },
+    {
+     "count": 1,
+     "aircraft": "Tiger Moth II",
+     "aircraft_id": "aircraft:cw:tiger-moth-mk-ii"
+    },
+    {
+     "count": 10,
+     "aircraft": "Wellington I",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    },
+    {
+     "count": 9,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 2,
+     "role": "cap"
+    },
+    {
+     "squadrons": 1,
+     "role": "bombing"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "1942. Jan (GT 63...66)",
+   "game_turns": {
+    "from": 63,
+    "to": 66
+   },
+   "arrivals": [
+    {
+     "count": 3,
+     "aircraft": "Beaufighter IF",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-if"
+    },
+    {
+     "count": 15,
+     "aircraft": "Blenheim IVF",
+     "aircraft_id": "aircraft:cw:blenheim-mk-ivf"
+    },
+    {
+     "count": 96,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 54,
+     "aircraft": "Hurricane IIA",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iia"
+    },
+    {
+     "count": 36,
+     "aircraft": "Hurricane IIB",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iib"
+    },
+    {
+     "count": 56,
+     "aircraft": "Kittyhawk I",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-i"
+    },
+    {
+     "count": 45,
+     "aircraft": "Kittyhawk II",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-ii"
+    },
+    {
+     "count": 15,
+     "aircraft": "Kittyhawk III",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-iii"
+    },
+    {
+     "count": 4,
+     "aircraft": "Tomahawk",
+     "aircraft_id": "aircraft:cw:p-40-tomahawk"
+    },
+    {
+     "count": 1,
+     "aircraft": "Caudron",
+     "aircraft_id": "aircraft:cw:c-714"
+    },
+    {
+     "count": 4,
+     "aircraft": "B17D",
+     "aircraft_id": "aircraft:cw:b-17-d-flying-fortress"
+    },
+    {
+     "count": 4,
+     "aircraft": "B24",
+     "aircraft_id": "aircraft:cw:b-24-pb4y-liberator-iii"
+    },
+    {
+     "count": 15,
+     "aircraft": "Baltimore I",
+     "aircraft_id": "aircraft:cw:a-30-baltimore-i"
+    },
+    {
+     "count": 2,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 37,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 7,
+     "aircraft": "Boston III",
+     "aircraft_id": "aircraft:cw:boston-mk-iii"
+    },
+    {
+     "count": 3,
+     "aircraft": "Hudson",
+     "aircraft_id": "aircraft:cw:a-28-hudson"
+    },
+    {
+     "count": 3,
+     "aircraft": "Lysander",
+     "aircraft_id": "aircraft:cw:lysander-mk-i"
+    },
+    {
+     "count": 18,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 4,
+     "role": "bombing",
+     "mark": "**"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Feb (GT 67...70)",
+   "game_turns": {
+    "from": 67,
+    "to": 70
+   },
+   "arrivals": [
+    {
+     "count": 21,
+     "aircraft": "Beaufighter IF",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-if"
+    },
+    {
+     "count": 7,
+     "aircraft": "Blenheim IVF",
+     "aircraft_id": "aircraft:cw:blenheim-mk-ivf"
+    },
+    {
+     "count": 15,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 36,
+     "aircraft": "Hurricane IIA",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iia"
+    },
+    {
+     "count": 21,
+     "aircraft": "Hurricane IIB",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iib"
+    },
+    {
+     "count": 16,
+     "aircraft": "Hurricane IIC",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iic"
+    },
+    {
+     "count": 30,
+     "aircraft": "Kittyhawk II",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-ii"
+    },
+    {
+     "count": 12,
+     "aircraft": "Kittyhawk III",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-iii"
+    },
+    {
+     "count": 30,
+     "aircraft": "Baltimore I",
+     "aircraft_id": "aircraft:cw:a-30-baltimore-i"
+    },
+    {
+     "count": 6,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 4,
+     "aircraft": "Boston III",
+     "aircraft_id": "aircraft:cw:boston-mk-iii"
+    },
+    {
+     "count": 2,
+     "aircraft": "Maryland",
+     "aircraft_id": "aircraft:cw:167-maryland"
+    },
+    {
+     "count": 2,
+     "aircraft": "Wellington I",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    },
+    {
+     "count": 30,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 2,
+     "role": "cap"
+    },
+    {
+     "squadrons": 2,
+     "role": "bombing",
+     "mark": "‡"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Mar (GT 71...74)",
+   "game_turns": {
+    "from": 71,
+    "to": 74
+   },
+   "arrivals": [
+    {
+     "count": 25,
+     "aircraft": "Beaufighter IF",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-if"
+    },
+    {
+     "count": 18,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 3,
+     "aircraft": "Hurricane IIA",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iia"
+    },
+    {
+     "count": 38,
+     "aircraft": "Hurricane IIB",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iib"
+    },
+    {
+     "count": 22,
+     "aircraft": "Hurricane IIC",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iic"
+    },
+    {
+     "count": 30,
+     "aircraft": "Kittyhawk I",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-i"
+    },
+    {
+     "count": 48,
+     "aircraft": "Kittyhawk II",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-ii"
+    },
+    {
+     "count": 30,
+     "aircraft": "Kittyhawk III",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-iii"
+    },
+    {
+     "count": 35,
+     "aircraft": "Spitfire VB",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vb"
+    },
+    {
+     "count": 12,
+     "aircraft": "Anson I",
+     "aircraft_id": "aircraft:cw:anson-mk-i"
+    },
+    {
+     "count": 46,
+     "aircraft": "Baltimore I",
+     "aircraft_id": "aircraft:cw:a-30-baltimore-i"
+    },
+    {
+     "count": 12,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 10,
+     "aircraft": "Boston III",
+     "aircraft_id": "aircraft:cw:boston-mk-iii"
+    },
+    {
+     "count": 10,
+     "aircraft": "Hudson",
+     "aircraft_id": "aircraft:cw:a-28-hudson"
+    },
+    {
+     "count": 1,
+     "aircraft": "Sunderland",
+     "aircraft_id": "aircraft:cw:sunderland"
+    },
+    {
+     "count": 30,
+     "aircraft": "Wellington I",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    },
+    {
+     "count": 60,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Apr (GT 75...78)",
+   "game_turns": {
+    "from": 75,
+    "to": 78
+   },
+   "arrivals": [
+    {
+     "count": 13,
+     "aircraft": "Beaufighter IF",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-if"
+    },
+    {
+     "count": 5,
+     "aircraft": "Beaufighter VI",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-vif"
+    },
+    {
+     "count": 15,
+     "aircraft": "Hurricane IIA",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iia"
+    },
+    {
+     "count": 60,
+     "aircraft": "Hurricane IIB",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iib"
+    },
+    {
+     "count": 36,
+     "aircraft": "Hurricane IIC",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iic"
+    },
+    {
+     "count": 11,
+     "aircraft": "Kittyhawk II",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-ii"
+    },
+    {
+     "count": 61,
+     "aircraft": "Spitfire VB",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vb"
+    },
+    {
+     "count": 2,
+     "aircraft": "Caudron",
+     "aircraft_id": "aircraft:cw:c-714"
+    },
+    {
+     "count": 4,
+     "aircraft": "Anson I",
+     "aircraft_id": "aircraft:cw:anson-mk-i"
+    },
+    {
+     "count": 50,
+     "aircraft": "Baltimore I",
+     "aircraft_id": "aircraft:cw:a-30-baltimore-i"
+    },
+    {
+     "count": 5,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 2,
+     "aircraft": "Boston III",
+     "aircraft_id": "aircraft:cw:boston-mk-iii"
+    },
+    {
+     "count": 13,
+     "aircraft": "Hudson",
+     "aircraft_id": "aircraft:cw:a-28-hudson"
+    },
+    {
+     "count": 2,
+     "aircraft": "Potez",
+     "aircraft_id": "aircraft:cw:63-11"
+    },
+    {
+     "count": 16,
+     "aircraft": "Wellington I",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    },
+    {
+     "count": 45,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "May (GT 79...82)",
+   "game_turns": {
+    "from": 79,
+    "to": 82
+   },
+   "arrivals": [
+    {
+     "count": 3,
+     "aircraft": "Beaufighter IF",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-if"
+    },
+    {
+     "count": 17,
+     "aircraft": "Beaufighter VI",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-vif"
+    },
+    {
+     "count": 13,
+     "aircraft": "Hurricane IID",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iid"
+    },
+    {
+     "count": 16,
+     "aircraft": "Kittyhawk I",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-i"
+    },
+    {
+     "count": 40,
+     "aircraft": "Kittyhawk III",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-iii"
+    },
+    {
+     "count": 96,
+     "aircraft": "Spitfire VB",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vb"
+    },
+    {
+     "count": 3,
+     "aircraft": "Tomahawk",
+     "aircraft_id": "aircraft:cw:p-40-tomahawk"
+    },
+    {
+     "count": 2,
+     "aircraft": "Dewoitine",
+     "aircraft_id": "aircraft:cw:d-520"
+    },
+    {
+     "count": 22,
+     "aircraft": "Anson I",
+     "aircraft_id": "aircraft:cw:anson-mk-i"
+    },
+    {
+     "count": 25,
+     "aircraft": "B17D",
+     "aircraft_id": "aircraft:cw:b-17-d-flying-fortress"
+    },
+    {
+     "count": 25,
+     "aircraft": "B24",
+     "aircraft_id": "aircraft:cw:b-24-pb4y-liberator-iii"
+    },
+    {
+     "count": 42,
+     "aircraft": "Baltimore I",
+     "aircraft_id": "aircraft:cw:a-30-baltimore-i"
+    },
+    {
+     "count": 10,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 23,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 42,
+     "aircraft": "Hudson",
+     "aircraft_id": "aircraft:cw:a-28-hudson"
+    },
+    {
+     "count": 1,
+     "aircraft": "Maryland",
+     "aircraft_id": "aircraft:cw:167-maryland"
+    },
+    {
+     "count": 57,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 1,
+     "role": "cap"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Jun (GT 83...86)",
+   "game_turns": {
+    "from": 83,
+    "to": 86
+   },
+   "arrivals": [
+    {
+     "count": 31,
+     "aircraft": "Beaufighter VI",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-vif"
+    },
+    {
+     "count": 18,
+     "aircraft": "Hurricane IIA",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iia"
+    },
+    {
+     "count": 36,
+     "aircraft": "Hurricane IIB",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iib"
+    },
+    {
+     "count": 50,
+     "aircraft": "Hurricane IIC",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iic"
+    },
+    {
+     "count": 16,
+     "aircraft": "Kittyhawk II",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-ii"
+    },
+    {
+     "count": 35,
+     "aircraft": "Kittyhawk III",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-iii"
+    },
+    {
+     "count": 59,
+     "aircraft": "Spitfire VB",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vb"
+    },
+    {
+     "count": 14,
+     "aircraft": "Spitfire VC",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vc"
+    },
+    {
+     "count": 26,
+     "aircraft": "Baltimore I",
+     "aircraft_id": "aircraft:cw:a-30-baltimore-i"
+    },
+    {
+     "count": 42,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 4,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 5,
+     "aircraft": "Boston III",
+     "aircraft_id": "aircraft:cw:boston-mk-iii"
+    },
+    {
+     "count": 4,
+     "aircraft": "Hudson",
+     "aircraft_id": "aircraft:cw:a-28-hudson"
+    }
+   ],
+   "withdrawals": [],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Jul (GT 87...90)",
+   "game_turns": {
+    "from": 87,
+    "to": 90
+   },
+   "arrivals": [
+    {
+     "count": 4,
+     "aircraft": "Beaufighter IF",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-if"
+    },
+    {
+     "count": 28,
+     "aircraft": "Beaufighter VI",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-vif"
+    },
+    {
+     "count": 18,
+     "aircraft": "Hurricane IIA",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iia"
+    },
+    {
+     "count": 30,
+     "aircraft": "Hurricane IIB",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iib"
+    },
+    {
+     "count": 30,
+     "aircraft": "Hurricane IIC",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iic"
+    },
+    {
+     "count": 23,
+     "aircraft": "Kittyhawk I",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-i"
+    },
+    {
+     "count": 22,
+     "aircraft": "Spitfire VB",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vb"
+    },
+    {
+     "count": 59,
+     "aircraft": "Spitfire VC",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vc"
+    },
+    {
+     "count": 4,
+     "aircraft": "Anson I",
+     "aircraft_id": "aircraft:cw:anson-mk-i"
+    },
+    {
+     "count": 2,
+     "aircraft": "B24",
+     "aircraft_id": "aircraft:cw:b-24-pb4y-liberator-iii"
+    },
+    {
+     "count": 8,
+     "aircraft": "Baltimore I",
+     "aircraft_id": "aircraft:cw:a-30-baltimore-i"
+    },
+    {
+     "count": 12,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 136,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 24,
+     "aircraft": "Halifax II",
+     "aircraft_id": "aircraft:cw:halifax-mk-ii"
+    },
+    {
+     "count": 42,
+     "aircraft": "Hudson",
+     "aircraft_id": "aircraft:cw:a-28-hudson"
+    },
+    {
+     "count": 6,
+     "aircraft": "Wellington I",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    },
+    {
+     "count": 18,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Aug (GT 91...94)",
+   "game_turns": {
+    "from": 91,
+    "to": 94
+   },
+   "arrivals": [
+    {
+     "count": 49,
+     "aircraft": "Beaufighter VI",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-vif"
+    },
+    {
+     "count": 35,
+     "aircraft": "Hurricane IIA",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iia"
+    },
+    {
+     "count": 12,
+     "aircraft": "Hurricane IIB",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iib"
+    },
+    {
+     "count": 36,
+     "aircraft": "Hurricane IIC",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iic"
+    },
+    {
+     "count": 36,
+     "aircraft": "Kittyhawk II",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-ii"
+    },
+    {
+     "count": 43,
+     "aircraft": "Kittyhawk III",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-iii"
+    },
+    {
+     "count": 30,
+     "aircraft": "Spitfire VB",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vb"
+    },
+    {
+     "count": 42,
+     "aircraft": "Spitfire VC",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vc"
+    },
+    {
+     "count": 1,
+     "aircraft": "Dewoitine",
+     "aircraft_id": "aircraft:cw:d-520"
+    },
+    {
+     "count": 10,
+     "aircraft": "Anson I",
+     "aircraft_id": "aircraft:cw:anson-mk-i"
+    },
+    {
+     "count": 15,
+     "aircraft": "B24",
+     "aircraft_id": "aircraft:cw:b-24-pb4y-liberator-iii"
+    },
+    {
+     "count": 57,
+     "aircraft": "B25",
+     "aircraft_id": "aircraft:cw:b-25-mitchell-ii"
+    },
+    {
+     "count": 19,
+     "aircraft": "B26",
+     "aircraft_id": "aircraft:cw:b-26-marauder"
+    },
+    {
+     "count": 22,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 101,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 2,
+     "aircraft": "Halifax II",
+     "aircraft_id": "aircraft:cw:halifax-mk-ii"
+    },
+    {
+     "count": 83,
+     "aircraft": "Hudson",
+     "aircraft_id": "aircraft:cw:a-28-hudson"
+    },
+    {
+     "count": 1,
+     "aircraft": "Tiger Moth II",
+     "aircraft_id": "aircraft:cw:tiger-moth-mk-ii"
+    },
+    {
+     "count": 35,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 2,
+     "role": "cap",
+     "mark": "*"
+    },
+    {
+     "squadrons": 1,
+     "role": "bombing"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Sep (GT 95...98)",
+   "game_turns": {
+    "from": 95,
+    "to": 98
+   },
+   "arrivals": [
+    {
+     "count": 1,
+     "aircraft": "Beaufighter IF",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-if"
+    },
+    {
+     "count": 51,
+     "aircraft": "Beaufighter VI",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-vif"
+    },
+    {
+     "count": 20,
+     "aircraft": "Hurricane I",
+     "aircraft_id": "aircraft:cw:hurricane-mk-i"
+    },
+    {
+     "count": 45,
+     "aircraft": "Hurricane IIA",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iia"
+    },
+    {
+     "count": 40,
+     "aircraft": "Hurricane IIB",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iib"
+    },
+    {
+     "count": 58,
+     "aircraft": "Hurricane IIC",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iic"
+    },
+    {
+     "count": 30,
+     "aircraft": "Kittyhawk I",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-i"
+    },
+    {
+     "count": 67,
+     "aircraft": "Kittyhawk II",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-ii"
+    },
+    {
+     "count": 50,
+     "aircraft": "Kittyhawk III",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-iii"
+    },
+    {
+     "count": 15,
+     "aircraft": "Spitfire VB",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vb"
+    },
+    {
+     "count": 35,
+     "aircraft": "Spitfire VC",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vc"
+    },
+    {
+     "count": 2,
+     "aircraft": "Caudron",
+     "aircraft_id": "aircraft:cw:c-714"
+    },
+    {
+     "count": 12,
+     "aircraft": "Anson I",
+     "aircraft_id": "aircraft:cw:anson-mk-i"
+    },
+    {
+     "count": 1,
+     "aircraft": "B24",
+     "aircraft_id": "aircraft:cw:b-24-pb4y-liberator-iii"
+    },
+    {
+     "count": 30,
+     "aircraft": "B26",
+     "aircraft_id": "aircraft:cw:b-26-marauder"
+    },
+    {
+     "count": 9,
+     "aircraft": "Baltimore I",
+     "aircraft_id": "aircraft:cw:a-30-baltimore-i"
+    },
+    {
+     "count": 11,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 51,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 40,
+     "aircraft": "Hudson",
+     "aircraft_id": "aircraft:cw:a-28-hudson"
+    },
+    {
+     "count": 1,
+     "aircraft": "Maryland",
+     "aircraft_id": "aircraft:cw:167-maryland"
+    },
+    {
+     "count": 2,
+     "aircraft": "Wellington I",
+     "aircraft_id": "aircraft:cw:wellington-mk-i"
+    },
+    {
+     "count": 30,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Oct (GT 99...102)",
+   "game_turns": {
+    "from": 99,
+    "to": 102
+   },
+   "arrivals": [
+    {
+     "count": 36,
+     "aircraft": "Beaufighter VI",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-vif"
+    },
+    {
+     "count": 30,
+     "aircraft": "Hurricane IIB",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iib"
+    },
+    {
+     "count": 18,
+     "aircraft": "Hurricane IIC",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iic"
+    },
+    {
+     "count": 15,
+     "aircraft": "Hurricane IID",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iid"
+    },
+    {
+     "count": 18,
+     "aircraft": "Kittyhawk II",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-ii"
+    },
+    {
+     "count": 40,
+     "aircraft": "Kittyhawk III",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-iii"
+    },
+    {
+     "count": 15,
+     "aircraft": "Spitfire VB",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vb"
+    },
+    {
+     "count": 15,
+     "aircraft": "Spitfire VC",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vc"
+    },
+    {
+     "count": 6,
+     "aircraft": "Anson I",
+     "aircraft_id": "aircraft:cw:anson-mk-i"
+    },
+    {
+     "count": 26,
+     "aircraft": "B25",
+     "aircraft_id": "aircraft:cw:b-25-mitchell-ii"
+    },
+    {
+     "count": 3,
+     "aircraft": "Beaufort I",
+     "aircraft_id": "aircraft:cw:beaufort-mk-i"
+    },
+    {
+     "count": 15,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 12,
+     "aircraft": "Hudson",
+     "aircraft_id": "aircraft:cw:a-28-hudson"
+    },
+    {
+     "count": 18,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Nov (GT 103...106)",
+   "game_turns": {
+    "from": 103,
+    "to": 106
+   },
+   "arrivals": [
+    {
+     "count": 21,
+     "aircraft": "Beaufighter VI",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-vif"
+    },
+    {
+     "count": 6,
+     "aircraft": "Hurricane IIB",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iib"
+    },
+    {
+     "count": 12,
+     "aircraft": "Hurricane IIC",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iic"
+    },
+    {
+     "count": 15,
+     "aircraft": "Hurricane IID",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iid"
+    },
+    {
+     "count": 12,
+     "aircraft": "Kittyhawk III",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-iii"
+    },
+    {
+     "count": 30,
+     "aircraft": "Spitfire VC",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vc"
+    },
+    {
+     "count": 6,
+     "aircraft": "Anson I",
+     "aircraft_id": "aircraft:cw:anson-mk-i"
+    },
+    {
+     "count": 10,
+     "aircraft": "B25",
+     "aircraft_id": "aircraft:cw:b-25-mitchell-ii"
+    },
+    {
+     "count": 18,
+     "aircraft": "B26",
+     "aircraft_id": "aircraft:cw:b-26-marauder"
+    },
+    {
+     "count": 15,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 5,
+     "aircraft": "Hudson",
+     "aircraft_id": "aircraft:cw:a-28-hudson"
+    }
+   ],
+   "withdrawals": [
+    {
+     "squadrons": 2,
+     "role": "cap",
+     "mark": "*"
+    }
+   ],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  },
+  {
+   "period": "Dec (GT 107...110)",
+   "game_turns": {
+    "from": 107,
+    "to": 110
+   },
+   "arrivals": [
+    {
+     "count": 2,
+     "aircraft": "Beaufighter VI",
+     "aircraft_id": "aircraft:cw:beaufighter-mk-vif"
+    },
+    {
+     "count": 24,
+     "aircraft": "Hurricane IIB",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iib"
+    },
+    {
+     "count": 18,
+     "aircraft": "Hurricane IIC",
+     "aircraft_id": "aircraft:cw:hurricane-mk-iic"
+    },
+    {
+     "count": 12,
+     "aircraft": "Kittyhawk III",
+     "aircraft_id": "aircraft:cw:p-40-kittyhawk-iii"
+    },
+    {
+     "count": 15,
+     "aircraft": "Spitfire VC",
+     "aircraft_id": "aircraft:cw:spitfire-mk-vc"
+    },
+    {
+     "count": 15,
+     "aircraft": "Blenheim IV",
+     "aircraft_id": "aircraft:cw:blenheim-mk-iv"
+    },
+    {
+     "count": 8,
+     "aircraft": "Wellington IV",
+     "aircraft_id": "aircraft:cw:wellington-mk-iv"
+    }
+   ],
+   "withdrawals": [],
+   "sources": [
+    "CNA1979:34.84",
+    "scan:p142"
+   ]
+  }
+ ]
+}

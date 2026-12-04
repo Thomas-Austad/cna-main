@@ -1,0 +1,198 @@
+{
+  "archive_org": {
+    "identifier": "campaign-for-north-africa",
+    "url": "https://archive.org/details/campaign-for-north-africa",
+    "page_url_template": "https://archive.org/download/campaign-for-north-africa/The%20Campaign%20for%20North%20Africa_jp2.zip/The%20Campaign%20for%20North%20Africa_jp2%2FThe%20Campaign%20for%20North%20Africa_{page}.jp2&ext=jpg",
+    "page_index": "0-based jp2 index, zero-padded to 4 digits; XML page n == jp2 n-1",
+    "files": {
+      "The Campaign for North Africa_jp2.zip": {
+        "size": 348269545,
+        "sha1": "b0991809c422bfee99aa24e6ac73163b2ab96f56",
+        "sha256": "2ded9f846865fc5d913899408e071966c5a434f72ee889d5f4801e95e9d9dcc4"
+      },
+      "The Campaign for North Africa_djvu.xml": {
+        "size": 14019396,
+        "sha1": "721aa3c794a0a4625de8031518526dbef12b972f",
+        "sha256": null
+      },
+      "The Campaign for North Africa.pdf": {
+        "size": 134328922,
+        "sha1": "7e82d39c6af2d1dead48f2dc7d238d56b299a487",
+        "sha256": null
+      }
+    },
+    "djvu_xml_url": "https://archive.org/download/campaign-for-north-africa/The%20Campaign%20for%20North%20Africa_djvu.xml",
+    "chart_pages": {
+      "terrain-effects (8.37) — rulebook page, not the chart sheet": 69,
+      "off-map-distances (8.89), allied-off-map-air-facilities (36.53), air-distance (37.4), road-distance (56.26) — rulebook page": 70,
+      "cp-costs (6.3), assault-size-shifts (15.53), patrol-survival (16.6)": 95,
+      "initiative-ratings (7.2), stacking-point-values (9.4), land-combat-summary (11.4), barrage-results (12.6)": 96,
+      "anti-armour-results (14.6), prisoners-captured (15.89), patrol-reconnaissance (16.7), objective-loss (16.8), sas-raid (27.93)": 97,
+      "close-assault-results (15.79)": 98,
+      "morale-modifier (17.4), training (17.6), strafing (40.8), poison-wells (52.8)": 99,
+      "maximum-attachment (19.5), aircraft-mission-summary (39.5), weather (29.61)": 100,
+      "breakdown (21.38), vehicle-repair-supply-costs (22.15), replacement-conversion (20.3)": 101,
+      "destroyed-tanks-repair (22.44), broken-down-vehicle-repair (22.8), desert-raider-raids (27.91), foul-weather-location (29.7)": 102,
+      "construction (24.17)": 103,
+      "demolition (24.18), squadron-capacity (35.23), aircraft-refit (38.31), pilot-recovery (45.6)": 104,
+      "shared chart sheet index": 110,
+      "cw-production (20.78A/B/C), raid-on-rommel (27.92, headed 27.54) — Commonwealth chart set": 140,
+      "axis-replacement-pool (20.66, 20.66a; truck, German and Italian production) — Axis chart set": 175,
+      "chariot-raid (30.46), simplified-supply-availability (32.46), axis-convoy-bombing (32.66), axis-airplane-reinforcement (34.85) — Axis chart set": 176,
+      "cw-fleet-schedule (30.6 / 30.59), cw-simplified-supply-availability (32.47), cw-pilot-arrival (34.86), air-recon-of-axis-convoys (42.53) — Commonwealth chart set": 141,
+      "anti-aircraft-results (46.3), ammunition-consumption (50.2), motorisation-losses (32.59, headed 58.5)": 107,
+      "formation-organisation: 19.31 Commonwealth (jp2 134, Commonwealth chart set)": 134,
+      "formation-organisation: 19.32 Italian (jp2 173, Axis chart set)": 173,
+      "formation-organisation: 19.33 German (jp2 174, Axis chart set)": 174
+    },
+    "chart_pages_note": "chart title(s) -> jp2 page index (0-based). The shared chart sheet ('Charts & Tables Common to Both Players', 16 pp) is jp2 95-110; 98 and 103 are printed sideways. The Terrain Effects Chart (8.37) is a page of the rulebook (jp2 69), not the chart sheet; the player-specific chart sets follow the shared sheet (Commonwealth from about jp2 111, Axis from about jp2 150). Titles located by searching the djvu XML (cached as ~/.cache/cna-scans/djvu.xml) and confirmed against the community scans' contact sheets.",
+    "map_pages": {
+      "note": "jp2 index of the scan page that shows each map sheet; scan_grid is the printed hex grid measured on that page (pixel centre of ref_hex, column and row pitch) so tools/map_sample.py can crop a hex. Malta is the inset at the top-left of Map A's page.",
+      "A": {
+        "page": 187,
+        "scan_grid": {
+          "ref_hex": "A1613",
+          "x": 2562,
+          "y": 7737,
+          "col_w": 188.5,
+          "row_h": 162.0
+        }
+      },
+      "B": {
+        "page": 188,
+        "scan_grid": {
+          "ref_hex": "B3018",
+          "x": 1702,
+          "y": 2730,
+          "col_w": 93.5,
+          "row_h": 80.5
+        }
+      },
+      "C": {
+        "page": 189,
+        "scan_grid": {
+          "ref_hex": "C4023",
+          "x": 2136,
+          "y": 1910,
+          "col_w": 94.0,
+          "row_h": 81.0
+        }
+      },
+      "D": {
+        "page": 190,
+        "scan_grid": {
+          "ref_hex": "D1719",
+          "x": 1750,
+          "y": 3800,
+          "col_w": 94.0,
+          "row_h": 81.0
+        }
+      },
+      "E": {
+        "page": 191,
+        "scan_grid": {
+          "ref_hex": "E2217",
+          "x": 1600,
+          "y": 3365,
+          "col_w": 94.5,
+          "row_h": 81.0
+        }
+      },
+      "M": {
+        "page": 187
+      }
+    }
+  },
+  "source_text": {
+    "repo": "tonicebrian/TheCampaignForNorthAfrica",
+    "commit": "75a037f27346a7cd920a765a2f3cae965b1e07a3",
+    "raw_url_template": "https://raw.githubusercontent.com/tonicebrian/TheCampaignForNorthAfrica/{commit}/sections/section-{nn}.adoc",
+    "sections": [
+      1,
+      65
+    ],
+    "anchor_format": "[#<section>_<case>] on its own line; case 0 == the section itself"
+  },
+  "errata": {
+    "pdf": "https://www.spigames.net/db_pages/ERR_CampaignforNorthAfrica.pdf",
+    "html": "http://www.wargameacademy.org/CNA/CNA_errata.html",
+    "as_of": "1979-09"
+  },
+  "discord_files": {
+    "note": "Files shared on the CNA Discord (invite discord.com/invite/ABMwpGEkHS); SPI charts and text, so cache only — never commit, never quote. Local path under ~/.cache/cna-scans/discord/. Page numbers cite as scan:discord:<file>:p<n> (1-based).",
+    "files": {
+      "Shared Charts.pdf": {
+        "what": "Charts & Tables Common to Both Players, 16 pp, 300 dpi scan (index on p16)",
+        "by": "layam, 2020-03",
+        "sha256": "f8dbe3e1b11b05c08c70d8e805b442efd2092fa2e53d63a8973662c3d3280369"
+      },
+      "Axis Charts.pdf": {
+        "what": "Axis Exclusive Charts & Tables, 36 pp, 300 dpi scan",
+        "by": "layam, 2020-03",
+        "sha256": "6bc896e81b1c3aafad1daa4744e91cc740219b976502c4546dbfa0b0c6b49651"
+      },
+      "Commonwealth Charts.pdf": {
+        "what": "Commonwealth Exclusive Charts & Tables, 32 pp, 300 dpi scan",
+        "by": "layam, 2020-03",
+        "sha256": "d6a6ae3abb88c30a7380acf33cfa310b0e68a7e32e0d8e7fe1d77a47ebdd429b"
+      },
+      "Errata.pdf": {
+        "what": "September 1979 addenda, 10 pp scan (same text as the errata entry above)",
+        "by": "layam, 2020-03",
+        "sha256": "f3fb9032c35879258af3b5a069383423130883c9768f6ce98b9b836b858c3427"
+      },
+      "CampaignNorthAfrica - converted.pdf": {
+        "what": "1979 rulebook, 100 pp OCR conversion; duplicates the archive.org scan",
+        "by": "Online2PDF, 2024-04",
+        "sha256": "0ba905df1e142b802c27707588ce19e23c9ab7ab93c694a9c5a6b00d07f5b0a5"
+      },
+      "Sequence_of_play_1.pdf": {
+        "what": "typed sequence of play from A&L pp. 19-20, 6 pp; low value",
+        "sha256": "5e1008761d6e2caf427d8bfcaa845481c77354c826e946bbdccd6434f9a9bfc7"
+      }
+    }
+  },
+  "vassal": {
+    "module": "CNAv2.1.0.vmod",
+    "credits": "v2.1 Norman Harman 2024-09; v2 Mitch Guthrie 2021-09; map Mitch Guthrie 2021; original Pete Phillipps 2020-03",
+    "note": "Map, counters, charts and rules have all known errata applied (playnotes.txt). Bundles the 2021 integrated-errata rulebooks; the copies circulated on Discord are byte-identical. Local copy: ~/.cache/cna-vassal/CNAv2.1.0.vmod; tools/map_extract.py extracts the PNG and buildFile.xml beside it on first run and afterwards runs from the cache alone (--cache-only).",
+    "sha256": "94a4c686840e31d76dc4408382aceb8724092d60554e75f92a03936552cc626a",
+    "bundled_rules": {
+      "Rules_Land_07-2021.pdf": {
+        "what": "Land rules with integrated addenda & errata, 48 pp, July 2021; produced by Clay Stone, copyedited by Michael Kirk; text-selectable",
+        "sha256": "78256d7dd4327216d75aaae0ce8b6980c052ceb81e04706bf1036f6d6546e270"
+      },
+      "Rules_Air&Logistics_11-2021.pdf": {
+        "what": "Air & Logistics rules with integrated addenda & errata, 28 pp, Nov 2021 (module file name says 07-2021)",
+        "sha256": "af662fee906210c04c8b41a3d47f10139848b7b13f464b976c5ce74d9563959f"
+      },
+      "Rules_Scenarios_07-2021.pdf": {
+        "what": "Scenarios booklet with notes and corrections consolidated, 18 pp, July 2021",
+        "sha256": "bf805da22221f10dcdb89cbbe9dda5ff862ccafdfe291f3a6bdb43b9d26940f6"
+      }
+    },
+    "saves": {
+      "path": "~/.cache/cna-vassal/saves/",
+      "what": "Nine .vsav/.vlog files from a private multiplayer game (room 'Bombe su Londra'), game turn 3 op-stage II, saved 2026-09-12. Full counter positions plus move/dice logs; candidate engine fixtures and a check of the hex-grid convention. Private game data, not redistributed: never commit. See tools/sources.private.json for details not fit for a public repo.",
+      "decode": "zip member savedGame is Vassal-obfuscated: '!VCSK' + 2 hex key chars, then hex pairs XOR key"
+    }
+  },
+  "njharman_src": {
+    "what": "Norman Harman's private CfNA code drop (cna_src.tgz, 8.6 MB), received via private correspondence with a contributor in reply to our house-rules/hex-database question; not redistributed. Local copy under ~/.cache/cna-njharman/ (tarball + extracted tree).",
+    "sha256": "6917a17e549631ea27b5e6246e5392d33c6bcf8bf7d659e4f7543c8a168d7ec9",
+    "licence": "PRIVATE. Shared on the promise it stays private; not published elsewhere by its author. The CC-BY-SA grant in the same thread covers friendorfoe.com content only, not this drop. Never commit any file from it, never quote its data files verbatim; use it as an independent cross-check for our own extractions and cite as src:njharman:<path> in EXTRACTION.md. Ask before deriving any committed artifact from it. See tools/sources.private.json for details not fit for a public repo.",
+    "contents": {
+      "src/core/cna/data/mapterrain.py": "Hand-entered hex database: terrain for 6,144 hexes (sheets A-E, Malta, two offmap), 176 named static features (137 bir, 18 feature, 13 city, 8 oasis; 12 with port capacity), 40 coast hexes, plus hexside dicts: slopes 607, escarpments 135, wadis 679, minor rivers 219, major rivers 119, roads 370, tracks 1651, future roads 80, rails 164, future rails 55. Terrain codes in data/codes.py (0 clear .. 10 major city). Class totals land within a few % of tools/map_extract.py's colour read of the Vassal map, so this is the second cross-check the map spike asked for.",
+      "src/core/cna/data/hexsides.py": "Same hexside data re-keyed hex -> {feature code -> [neighbours]} (by_code) and hex -> direction (by_direction).",
+      "src/core/cna/data/": "Also crt.py (air CRTs only), unittypes.py, toe.py, slots.py, alliedformations.py, axisformations.py, landreinforcements.py, airreinforcements.py, planes.py, pilots.py, replacements.py.",
+      "src/core/cna/scenario/grandcampaign.py": "Grand campaign set-up as python structs.",
+      "src/core/cna/sop/": "His sequence-of-play state machine; README.rst has his annotated SoP with proposed CHANGE lines and two [] rule-ambiguity notes (40.24 vs 41.63 CAP; 39.5 Malta CAP).",
+      "src/README.rst": "Django API + web front end run notes; four Berg Consimworld post references; a block of third-party house rules (solo AAR of unknown origin, and boardgamegeek.com/thread/583410/air-war) with his commentary; random design notes.",
+      "src/api, src/web": "Django REST API and Phaser-style JS client; engine design reference only.",
+      "archive/src2.xish": "Older Python tree with the same data in earlier form.",
+      "gsheets_code/CfNA-Sheets.txt": "Google Apps Script + manual v0.9 (Aug 2024) for his logistics/formation tracking spreadsheets.",
+      "rules/": "Empty in the tarball as received (he said it should hold his rules folder)."
+    },
+    "email": "private correspondence with a contributor, thread 'Can I reference your house rules and do you have the hex database?', not redistributed."
+  }
+}

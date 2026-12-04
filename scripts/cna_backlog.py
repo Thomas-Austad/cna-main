@@ -120,11 +120,20 @@ def main():
     p=argparse.ArgumentParser(description=__doc__); sub=p.add_subparsers(dest='command',required=True)
     for cmd in ('prepare','validate'):sub.add_parser(cmd)
     for cmd in ('status','publish'):sub.add_parser(cmd).add_argument('--repo',required=True)
-    sub.add_parser('check-inputs').add_argument('path');a=p.parse_args()
+    sub.add_parser('check-inputs').add_argument('path')
+    sub.add_parser('verify-source')
+    sub.add_parser('import-source').add_argument('path')
+    a=p.parse_args()
     try:
         if a.command=='prepare':prepare()
         elif a.command=='validate':validate()
         elif a.command=='check-inputs':check_inputs(a.path)
+        elif a.command=='verify-source':
+            from cna_source_import import verify_source_tree
+            print(verify_source_tree(ROOT))
+        elif a.command=='import-source':
+            from cna_source_import import import_source
+            print(import_source(a.path,ROOT))
         elif a.command=='status':status(a.repo)
         elif a.command=='publish':publish(a.repo)
     except (ValueError,RuntimeError,OSError,AssertionError) as e:print(str(e),file=sys.stderr);return 1

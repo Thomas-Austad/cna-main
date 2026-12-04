@@ -1,0 +1,2093 @@
+{
+ "id": "scenario:rommels-arrival",
+ "name": "The Desert Fox: the Race for Tobruk",
+ "group": 2,
+ "sources": [
+  "CNA1979:61.0",
+  "CNA1979:61.2",
+  "CNA1979:61.31",
+  "CNA1979:61.38",
+  "CNA1979:61.41",
+  "CNA1979:61.5",
+  "CNA1979:61.6",
+  "CNA1979:61.8",
+  "scan:p79",
+  "scan:p80",
+  "scan:p81"
+ ],
+ "notes": [
+  "Read from the archive.org scan, jp2 79-81 (printed pages 29-31).",
+  "61.1 says a second scenario, a full campaign, may be played from the same set-up; Section 61 gives it no length, victory conditions or other rules (see desert-fox-campaign.json)."
+ ],
+ "start": {
+  "game_turn": 26,
+  "opstage": 3
+ },
+ "end": {
+  "game_turn": 38,
+  "opstage": 3
+ },
+ "initiative": {
+  "side": "axis",
+  "through": {
+   "game_turn": 27,
+   "opstage": 3
+  }
+ },
+ "construction": {
+  "railroad_ends": "D3714",
+  "ports": [
+   {
+    "place": "tobruk",
+    "efficiency": 2,
+    "notes": [
+     "The San Giorgio wreck is still there. The scenario prints 7; ruling R-027 sets 2."
+    ]
+   },
+   {
+    "place": "benghazi",
+    "efficiency": 0
+   }
+  ],
+  "fortifications": [
+   {
+    "placement": {
+     "within": {
+      "of": "C4807",
+      "hexes": 2
+     },
+     "constraint": "Commonwealth places up to four of them (R-161)"
+    },
+    "level": 1,
+    "count": 4,
+    "side": "cw",
+    "up_to": true
+   }
+  ],
+  "roads_built": [
+   "The unfinished road between Sollum (C4021) and Sidi Barrani (C4131).",
+   "The whole unfinished road network around Tobruk."
+  ],
+  "road_hexsides_built": [
+   "C3822|C3823",
+   "C3822|C3922",
+   "C3823|C3824",
+   "C3824|C3825",
+   "C3825|C3926",
+   "C3922|C4021",
+   "C3926|C3927",
+   "C3927|C4027",
+   "C4027|C4028",
+   "C4028|C4029",
+   "C4029|C4130",
+   "C4506|C4507",
+   "C4506|C4605",
+   "C4507|C4508",
+   "C4507|C4607",
+   "C4508|C4509",
+   "C4509|C4510",
+   "C4510|C4610",
+   "C4605|C4705",
+   "C4607|C4707",
+   "C4704|C4705",
+   "C4704|C4803",
+   "C4707|C4807",
+   "C4803|C4904"
+  ],
+  "notes": [
+   "No minefields; no pipeline beyond the railroad's (61.6). Every other port is at full listed efficiency.",
+   "road_hexsides_built is the unfinished road from Sollum (C4021) to Sidi Barrani's road (C4130) and the one unfinished network touching Tobruk, out through El Adem to C4610 and C4904."
+  ]
+ },
+ "victory": {
+  "kind": "levels",
+  "levels": [
+   {
+    "side": "axis",
+    "level": "tactical",
+    "all_of": [
+     {
+      "hold": {
+       "place": "tobruk"
+      }
+     }
+    ]
+   },
+   {
+    "side": "axis",
+    "level": "decisive",
+    "all_of": [
+     {
+      "hold": {
+       "place": "tobruk"
+      }
+     },
+     {
+      "hold": {
+       "place": "bardia"
+      }
+     }
+    ]
+   },
+   {
+    "side": "axis",
+    "level": "strategic",
+    "all_of": [
+     {
+      "hold": {
+       "place": "benghazi"
+      }
+     },
+     {
+      "hold": {
+       "place": "tobruk"
+      }
+     },
+     {
+      "hold": {
+       "place": "bardia"
+      }
+     },
+     {
+      "hold": {
+       "region": "egypt"
+      },
+      "count": 2,
+      "place_kinds": [
+       "village",
+       "major-city"
+      ],
+      "counted_once": [
+       [
+        "alexandria-east",
+        "alexandria-west"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "side": "cw",
+    "level": "tactical",
+    "all_of": [
+     {
+      "hold": {
+       "place": "tobruk"
+      }
+     }
+    ]
+   },
+   {
+    "side": "cw",
+    "level": "strategic",
+    "all_of": [
+     {
+      "hold": {
+       "place": "tobruk"
+      }
+     },
+     {
+      "hold": {
+       "place": "bardia"
+      }
+     },
+     {
+      "hold": {
+       "place": "benghazi"
+      }
+     }
+    ]
+   }
+  ],
+  "notes": [
+   "Judged at the end of the scenario. SPI names no levels except Decisive and Strategic (Axis) and 'Smashing' (Commonwealth); holding Tobruk alone is recorded as tactical for whichever side holds it. The Commonwealth 'Smashing Victory' is recorded as strategic (the schema has no 'smashing'); its 'all the above' is read as Tobruk, Bardia and Benghazi (the Egyptian villages are already Commonwealth). R-101: the levels are a ladder; an Axis player not holding Tobruk has lost, whoever holds it; no supply condition is printed or added.",
+   "R-187: the two Egyptian places are any two of kind village or major city (not oases), each held whole; Alexandria's two hexes count as one city, held if either is."
+  ]
+ },
+ "sides": {
+  "axis": {
+   "deployments": [
+    {
+     "placement": {
+      "within": {
+       "of": "A1816",
+       "hexes": 1
+      },
+      "constraint": "not east of El Agheila; any formation the player likes, battle groups allowed"
+     },
+     "units": [
+      {
+       "unit": "unit:de:dak-hq",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:rommel"
+      },
+      {
+       "unit": "unit:de:3-aufkl-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:39-pzjg-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:200-pi-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:5le-div-hq",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:5-pz-regt-hq",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:i-5-pz-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:606-flak-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:605-sp-pzjg-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:i-33-flak-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:i-75-arty-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:ii-5-pz-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:529-coastal-arty-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:532-coastal-arty-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:33-pzjg-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:528-arty-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:523-coastal-arty-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:3-oasis-koy",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:2-mg-bn",
+       "alone": true
+      },
+      {
+       "unit": "unit:de:8-mg-bn",
+       "alone": true
+      }
+     ],
+     "notes": [
+      "Every German counter the Axis schedule brings before Game-Turn 26 OpStage 3 (data/tables/reinforcement-schedule.json), each on its own as the schedule lists it, less the two oasis companies placed below."
+     ]
+    },
+    {
+     "placement": {
+      "within": {
+       "of": "A1816",
+       "hexes": 2
+      },
+      "constraint": "not east of El Agheila"
+     },
+     "units": [
+      {
+       "unit": "unit:it:ariete-132nd-div-hq"
+      }
+     ]
+    },
+    {
+     "placement": {
+      "hexes": [
+       "A2006",
+       "A2007",
+       "A2008",
+       "A2009",
+       "A2010",
+       "A2106",
+       "A2107",
+       "A2108",
+       "A2109",
+       "A2110",
+       "A2205",
+       "A2206",
+       "A2207",
+       "A2208",
+       "A2305",
+       "A2306",
+       "A2307",
+       "A2308",
+       "A2404",
+       "A2405",
+       "A2406",
+       "A2504",
+       "A2505",
+       "A2506",
+       "A2603",
+       "A2604",
+       "A2605",
+       "A2703",
+       "A2704"
+      ],
+      "apart": 2
+     },
+     "units": [
+      {
+       "unit": "unit:it:17th-pavia-div-hq"
+      },
+      {
+       "unit": "unit:it:25th-bologna-div-hq"
+      },
+      {
+       "unit": "unit:it:27-brescia-div-hq"
+      },
+      {
+       "unit": "unit:it:55th-savona-div-hq",
+       "notes": [
+        "Printed 'Savonna'."
+       ]
+      }
+     ],
+     "notes": [
+      "61.41: every land hex between Ras el Ali (A2010) and Nofilia (A2703) by R-136; each division at least two hexes from the others."
+     ]
+    },
+    {
+     "placement": {
+      "box": "tripoli"
+     },
+     "units": [
+      {
+       "unit": "unit:it:102nd-trento-div-hq"
+      },
+      {
+       "unit": "unit:it:xxi-corps-artillery-regt"
+      },
+      {
+       "unit": "unit:it:350th-gaf-s-di-c-arty-regt"
+      },
+      {
+       "unit": "unit:it:1st-bn-2-arty-rgppmnto"
+      },
+      {
+       "unit": "unit:it:2nd-bn-2-arty-rgppmnto"
+      },
+      {
+       "unit": "unit:it:3rd-bn-2-arty-rgppmnto"
+      },
+      {
+       "unit": "unit:it:4th-bn-2-arty-rgppmnto"
+      },
+      {
+       "unit": "unit:it:60th-sabratha-div-hq",
+       "less": [
+        "unit:it:i-85-infantry-bn",
+        "unit:it:ii-85-infantry-bn",
+        "unit:it:iii-85-infantry-bn",
+        "unit:it:i-86-infantry-bn",
+        "unit:it:ii-86-infantry-bn",
+        "unit:it:iii-86-infantry-bn"
+       ],
+       "notes": [
+        "The 85th and 86th regiment HQs remain. Its MG battalion (60th) and artillery regiment (42nd) start at 1 TOE strength point each; the six battalions and those two units may be rebuilt with replacements."
+       ]
+      }
+     ],
+     "notes": [
+      "'2nd Artillery Ragruppament' read as the four battalions of 2 Arty Rgppmnto, which has no HQ counter; unconfirmed."
+     ]
+    },
+    {
+     "placement": {
+      "hexes": [
+       "A1318"
+      ]
+     },
+     "units": [
+      {
+       "unit": "unit:de:1-oasis-koy",
+       "notes": [
+        "The scenario names no company; the 1st and 2nd (both due before the start) are used, unconfirmed."
+       ]
+      }
+     ]
+    },
+    {
+     "placement": {
+      "hexes": [
+       "A0817"
+      ]
+     },
+     "units": [
+      {
+       "unit": "unit:de:2-oasis-koy",
+       "notes": [
+        "The scenario names no company; the 1st and 2nd (both due before the start) are used, unconfirmed."
+       ]
+      }
+     ]
+    }
+   ],
+   "trucks": [
+    {
+     "placement": {
+      "region": "libya",
+      "constraint": "given to Italian units as the player likes (first-line)"
+     },
+     "trucks": {
+      "light": 45,
+      "medium": 220,
+      "heavy": 50
+     },
+     "use": "any",
+     "notes": [
+      "Italian first-line trucks, not tied to a hex in the set-up; recorded here because the deployment blocks cannot hold unplaced trucks."
+     ]
+    },
+    {
+     "placement": {
+      "region": "libya"
+     },
+     "trucks": {
+      "light": 95,
+      "medium": 280,
+      "heavy": 50
+     },
+     "use": "any",
+     "notes": [
+      "Second/third line, any purpose; SPI urges using them for supply. No location printed."
+     ]
+    },
+    {
+     "placement": {
+      "air_facility": true
+     },
+     "trucks": {
+      "medium": 10
+     },
+     "use": "air-facility"
+    }
+   ],
+   "supply": [
+    {
+     "placement": {
+      "hexes": [
+       "A1807",
+       "A1808",
+       "A1809",
+       "A1810",
+       "A1811",
+       "A1812",
+       "A1813",
+       "A1814",
+       "A1816",
+       "A1907",
+       "A1908",
+       "A1909",
+       "A1910",
+       "A1911",
+       "A1912",
+       "A2006",
+       "A2007",
+       "A2008",
+       "A2009",
+       "A2010",
+       "A2106",
+       "A2107",
+       "A2108",
+       "A2109",
+       "A2110",
+       "A2205",
+       "A2206",
+       "A2207",
+       "A2208",
+       "A2305",
+       "A2306",
+       "A2307",
+       "A2308",
+       "A2404",
+       "A2405",
+       "A2406",
+       "A2504",
+       "A2505",
+       "A2506",
+       "A2603",
+       "A2604",
+       "A2605",
+       "A2703",
+       "A2704"
+      ],
+      "constraint": "the side shares out 2500 ammo, 9600 fuel, 950 stores and 1100 water among the three real dumps; no dump may hold more than 50% of any one item"
+     },
+     "kind": "dump",
+     "count": 3,
+     "pooled": true,
+     "ammo": 2500,
+     "fuel": 9600,
+     "stores": 950,
+     "water": 1100,
+     "notes": [
+      "61.44: every land hex between El Agheila (A1816) and Nofilia (A2703) by R-136.",
+      "Figures are the pool for all three, not each."
+     ]
+    },
+    {
+     "placement": {
+      "hexes": [
+       "A1807",
+       "A1808",
+       "A1809",
+       "A1810",
+       "A1811",
+       "A1812",
+       "A1813",
+       "A1814",
+       "A1816",
+       "A1907",
+       "A1908",
+       "A1909",
+       "A1910",
+       "A1911",
+       "A1912",
+       "A2006",
+       "A2007",
+       "A2008",
+       "A2009",
+       "A2010",
+       "A2106",
+       "A2107",
+       "A2108",
+       "A2109",
+       "A2110",
+       "A2205",
+       "A2206",
+       "A2207",
+       "A2208",
+       "A2305",
+       "A2306",
+       "A2307",
+       "A2308",
+       "A2404",
+       "A2405",
+       "A2406",
+       "A2504",
+       "A2505",
+       "A2506",
+       "A2603",
+       "A2604",
+       "A2605",
+       "A2703",
+       "A2704"
+      ]
+     },
+     "kind": "dummy-dump",
+     "count": 2,
+     "notes": [
+      "61.44: every land hex between El Agheila (A1816) and Nofilia (A2703) by R-136."
+     ]
+    },
+    {
+     "placement": {
+      "box": "tripoli"
+     },
+     "kind": "dump",
+     "ammo": 1500,
+     "fuel": 3000,
+     "stores": 500
+    },
+    {
+     "placement": {
+      "air_facility": true
+     },
+     "kind": "air-facilities",
+     "ammo": 50,
+     "fuel": 50,
+     "notes": [
+      "The Tripoli and Tunisia boxes' air facilities never run short of fuel or ammunition."
+     ]
+    }
+   ],
+   "air": {
+    "sources": [
+     "CNA1979:61.42",
+     "scan:p80"
+    ],
+    "facilities": [
+     {
+      "kind": "airfield",
+      "count": 1,
+      "placement": {
+       "west_of": "A1816"
+      }
+     },
+     {
+      "kind": "landing-strip",
+      "count": 1,
+      "placement": {
+       "west_of": "A1816"
+      }
+     },
+     {
+      "fixed": "tunis"
+     },
+     {
+      "fixed": "gabes"
+     },
+     {
+      "fixed": "tripoli"
+     },
+     {
+      "fixed": "tripolitania"
+     },
+     {
+      "fixed": "italy"
+     },
+     {
+      "fixed": "sicily"
+     }
+    ],
+    "german": "Every German plane due on the Axis Airplane Reinforcement Chart before Game-Turn 26 OpStage 3, all refitted.",
+    "planes": [
+     {
+      "type": "C.R. 42",
+      "aircraft_id": "aircraft:it:c-r-42-falco",
+      "available": 61,
+      "refitted": 27
+     },
+     {
+      "type": "G. 50",
+      "aircraft_id": "aircraft:it:g-50-freccia",
+      "available": 62,
+      "refitted": 33
+     },
+     {
+      "type": "B.R. 20",
+      "aircraft_id": "aircraft:it:b-r-20-cicogna",
+      "available": 1,
+      "refitted": 0
+     },
+     {
+      "type": "SM 79",
+      "aircraft_id": "aircraft:it:s-m-79-sparviero",
+      "available": 30,
+      "refitted": 14
+     },
+     {
+      "type": "Z 1007bis",
+      "aircraft_id": "aircraft:it:cant-z-1007bis-alcione",
+      "available": 1,
+      "refitted": 1
+     }
+    ],
+    "pilots": {
+     "3": 3,
+     "2": 11,
+     "1": 12
+    },
+    "german_pilots": "one roll, as for March 1941, for the number of rated ONE to FOUR pilots",
+    "sgsu": 13,
+    "german_sgsu": "as the Air Game rules allow",
+    "placement": "any portion may base in Italy/Sicily within the German minimum of 43.1; Crete is British"
+   },
+   "reinforcements": [
+    "All Axis reinforcements are taken as they appear on the track (61.45)."
+   ],
+   "special": [
+    "German first-line trucks that the schedule attaches to arrived German units may be shared among those units freely (61.43).",
+    "No Axis convoy comes in the opening Game-Turn; the next two Game-Turns' convoys are planned before play (61.44).",
+    "Every Italian unit except the Sabratha starts as its OA sheet shows, tanks included (61.41)."
+   ]
+  },
+  "cw": {
+   "deployments": [
+    {
+     "placement": {
+      "hexes": [
+       "A2022"
+      ]
+     },
+     "units": [
+      {
+       "unit": "unit:cw:3-armd-bde-hq",
+       "assigned": [
+        "unit:cw:6-rtr",
+        "unit:cw:3-hus",
+        "unit:cw:5-rtr"
+       ]
+      },
+      {
+       "unit": "unit:cw:2-armd-div-hq",
+       "alone": true
+      }
+     ],
+     "trucks": {
+      "medium": 20
+     }
+    },
+    {
+     "placement": {
+      "hexes": [
+       "A2021"
+      ]
+     },
+     "units": [
+      {
+       "unit": "unit:cw:2-spt"
+      }
+     ],
+     "trucks": {
+      "medium": 25,
+      "heavy": 5
+     }
+    },
+    {
+     "placement": {
+      "place": "el-adem"
+     },
+     "units": [
+      {
+       "unit": "unit:cw:3-in"
+      }
+     ],
+     "trucks": {
+      "light": 5,
+      "medium": 25
+     },
+     "notes": [
+      "Printed as C4507 with no name; places.json has el-adem there."
+     ]
+    },
+    {
+     "placement": {
+      "hexes": [
+       "B4004"
+      ]
+     },
+     "units": [
+      {
+       "unit": "unit:cw:1-fr-mtr-marine"
+      }
+     ],
+     "trucks": {
+      "medium": 3
+     },
+     "notes": [
+      "Printed as Msus (B4004); Msus is not in places.json."
+     ]
+    },
+    {
+     "placement": {
+      "hexes": [
+       "A4827",
+       "A4828",
+       "A4829",
+       "A4830",
+       "A4929",
+       "A4930",
+       "A4931",
+       "A5029",
+       "A5030",
+       "A5031",
+       "A5131",
+       "A5132",
+       "A5231",
+       "A5232",
+       "A5333",
+       "A5433",
+       "B5501"
+      ]
+     },
+     "units": [
+      {
+       "unit": "unit:cw:24-aus",
+       "less": [
+        "unit:cw:2-32-aus"
+       ]
+      },
+      {
+       "unit": "unit:cw:20-aus"
+      },
+      {
+       "unit": "unit:cw:2-3-aus-at"
+      },
+      {
+       "unit": "unit:cw:51-fld"
+      }
+     ],
+     "trucks": {
+      "light": 5,
+      "medium": 35
+     },
+     "notes": [
+      "61.31: every land hex inside the triangle Tocra (B5501), Er Regima (A4830), Benghazi (A4827), by R-136."
+     ]
+    },
+    {
+     "placement": {
+      "place": "jalo"
+     },
+     "units": [
+      {
+       "unit": "unit:cw:lrdg-1"
+      }
+     ],
+     "notes": [
+      "Printed as Jalo (B0513).",
+      "One Long Range Desert Group unit: LRDG 1, placed formed, at no TOE cost (R-147)."
+     ]
+    },
+    {
+     "placement": {
+      "place": "tobruk"
+     },
+     "units": [
+      {
+       "unit": "unit:cw:9-aus",
+       "alone": true
+      },
+      {
+       "unit": "unit:cw:26-aus"
+      },
+      {
+       "unit": "unit:cw:1-rha"
+      },
+      {
+       "unit": "unit:cw:8-fld"
+      },
+      {
+       "unit": "unit:cw:104-rha"
+      },
+      {
+       "unit": "unit:cw:65th-anti-tank-regt"
+      },
+      {
+       "unit": "unit:cw:2-haa"
+      },
+      {
+       "unit": "unit:cw:9-haa"
+      },
+      {
+       "unit": "unit:cw:15-laa"
+      },
+      {
+       "unit": "unit:cw:57-laa"
+      }
+     ],
+     "trucks": {
+      "light": 5,
+      "medium": 5
+     },
+     "notes": [
+      "Printed as Tobruk (C4807)."
+     ]
+    },
+    {
+     "placement": {
+      "within": {
+       "of": "E3613",
+       "hexes": 1
+      },
+      "constraint": "within one hex of either Alexandria hex (E3613 or E3714)"
+     },
+     "units": [
+      {
+       "unit": "unit:cw:7th-armored-div-hq",
+       "notes": [
+        "Whole division; all its tanks start broken down at maximum TOE and it is released under the 61.38 schedule. 61.38 lists it as 4th Armd Bde (6 RTR reassigned, 'ARTR' assigned), 7th Armd Bde and 7th Support Group."
+       ]
+      },
+      {
+       "unit": "unit:cw:70th-infantry-div-hq",
+       "alone": true
+      },
+      {
+       "unit": "unit:cw:22-gds",
+       "attached": [
+        "unit:cw:1-buffs",
+        "unit:cw:2-sctgds",
+        "unit:cw:3-cldgds"
+       ],
+       "notes": [
+        "Counts as one battalion for the release schedule (61.38)."
+       ]
+      },
+      {
+       "unit": "unit:cw:107-rha"
+      },
+      {
+       "unit": "unit:cw:149th-anti-tank-regt"
+      },
+      {
+       "unit": "unit:cw:13-laa"
+      }
+     ],
+     "notes": [
+      "Printed under 'Anywhere within one hex of: Alexandria'.",
+      "\"Layforce\" (infantry); the OA sheets print no Layforce counter."
+     ]
+    },
+    {
+     "placement": {
+      "within": {
+       "of": "D3714",
+       "hexes": 1
+      }
+     },
+     "units": [
+      {
+       "unit": "unit:cw:1-rnf"
+      },
+      {
+       "unit": "unit:cw:7-med"
+      }
+     ],
+     "notes": [
+      "Printed as Mersa Matruh (D3714), under 'Anywhere within one hex of'."
+     ]
+    },
+    {
+     "placement": {
+      "place": "cairo",
+      "constraint": "any hex of Cairo"
+     },
+     "units": [
+      {
+       "unit": "unit:cw:polish-hq",
+       "notes": [
+        "Printed: Polish Bde."
+       ]
+      },
+      {
+       "unit": "unit:cw:11-czech"
+      },
+      {
+       "unit": "unit:cw:1-ches"
+      },
+      {
+       "unit": "unit:cw:1-sostff"
+      },
+      {
+       "unit": "unit:cw:2-kor"
+      },
+      {
+       "unit": "unit:cw:8-med",
+       "notes": [
+        "Printed: 8th Medium Field Arty."
+       ]
+      },
+      {
+       "unit": "unit:cw:64-med",
+       "notes": [
+        "Printed: 64th Medium Field Arty."
+       ]
+      },
+      {
+       "unit": "unit:cw:106-rha",
+       "notes": [
+        "Printed: 106th AT Regt; the only 106th on the sheets is the 106th RHA, listed among the anti-tank regiments."
+       ]
+      },
+      {
+       "unit": "unit:cw:74-haa"
+      },
+      {
+       "unit": "unit:cw:52-laa"
+      },
+      {
+       "unit": "unit:cw:1-essex",
+       "notes": [
+        "Printed: 1st Essex (23/70)."
+       ]
+      }
+     ],
+     "notes": [
+      "Printed as 'Any hex in Cairo'."
+     ]
+    }
+   ],
+   "trucks": [
+    {
+     "placement": {
+      "sheets": [
+       "A",
+       "B",
+       "C",
+       "D"
+      ]
+     },
+     "trucks": {
+      "light": 45,
+      "medium": 100,
+      "heavy": 25
+     },
+     "use": "any",
+     "notes": [
+      "Includes the trucks for dumps and air facilities; not on sheet E."
+     ]
+    },
+    {
+     "placement": {
+      "hexes": [
+       "E3613",
+       "E3714",
+       "E1730",
+       "E1829",
+       "E1830",
+       "E1930",
+       "E1931"
+      ],
+      "constraint": "Alexandria or Cairo"
+     },
+     "trucks": {
+      "light": 25,
+      "medium": 175,
+      "heavy": 35
+     },
+     "use": "any"
+    }
+   ],
+   "supply": [
+    {
+     "placement": {
+      "place": "tobruk"
+     },
+     "kind": "dump",
+     "ammo": 1500,
+     "fuel": 500,
+     "stores": 1000
+    },
+    {
+     "placement": {
+      "place": "benghazi"
+     },
+     "kind": "dump",
+     "ammo": 50,
+     "fuel": 100,
+     "stores": 150,
+     "notes": [
+      "Also at Benghazi: 10 points of Italian prisoners with their camp and a single Commonwealth guard."
+     ]
+    },
+    {
+     "placement": {
+      "hexes": [
+       "B4004",
+       "B5407",
+       "B5526",
+       "B4921",
+       "B5229",
+       "A3729",
+       "B5504",
+       "A2021",
+       "B5925",
+       "A2629",
+       "B5501",
+       "A3933"
+      ],
+      "constraint": "each dump on one of the listed locations (Msus, Tecnis, Martuba, Mechili, Timimi, El Magrun, Barce, Mersa Brega, Derna, Agedabia, Tocra, Sceledima); the side shares out 1700 ammo, 2550 fuel and 1600 stores among the nine real dumps; no dump may get more than 25% of the total of any one item, and every real dump gets at least 50 of each"
+     },
+     "kind": "dump",
+     "count": 9,
+     "pooled": true,
+     "ammo": 1700,
+     "fuel": 2550,
+     "stores": 1600,
+     "notes": [
+      "Figures are one pool shared by the nine dumps. Every dump is used; the first nine sites listed were the historical ones."
+     ]
+    },
+    {
+     "placement": {
+      "hexes": [
+       "B4004",
+       "B5407",
+       "B5526",
+       "B4921",
+       "B5229",
+       "A3729",
+       "B5504",
+       "A2021",
+       "B5925",
+       "A2629",
+       "B5501",
+       "A3933"
+      ],
+      "constraint": "same list of locations as the real dumps"
+     },
+     "kind": "dummy-dump",
+     "count": 3
+    },
+    {
+     "placement": {
+      "air_facility": true
+     },
+     "kind": "air-facilities",
+     "ammo": 250,
+     "fuel": 180,
+     "stores": 50
+    }
+   ],
+   "repair": [
+    {
+     "placement": {
+      "place": "tobruk"
+     },
+     "kind": "temporary"
+    },
+    {
+     "placement": {
+      "place": "mersa-matruh"
+     },
+     "kind": "temporary"
+    },
+    {
+     "placement": {
+      "hexes": [
+       "E3613",
+       "E3714"
+      ],
+      "constraint": "either Alexandria hex"
+     },
+     "kind": "major"
+    },
+    {
+     "placement": {
+      "place": "cairo"
+     },
+     "kind": "major"
+    }
+   ],
+   "air": {
+    "sources": [
+     "CNA1979:61.33",
+     "CNA1979:61.34",
+     "scan:p79"
+    ],
+    "facilities": [
+     {
+      "kind": "flying-boat-basin",
+      "hex": "E3614",
+      "name": "Alexandria"
+     },
+     {
+      "fixed": "port-said"
+     },
+     {
+      "kind": "airfield",
+      "hex": "A4829",
+      "name": "Benina"
+     },
+     {
+      "kind": "airfield",
+      "hex": "B5504",
+      "name": "Barce"
+     },
+     {
+      "kind": "airfield",
+      "hex": "B5925",
+      "name": "Derna"
+     },
+     {
+      "kind": "airfield",
+      "hex": "B5526",
+      "name": "Martuba"
+     },
+     {
+      "kind": "airfield",
+      "hex": "C4507",
+      "name": "El Adem"
+     },
+     {
+      "kind": "airfield",
+      "hex": "D3714",
+      "name": "Mersa Matruh"
+     },
+     {
+      "kind": "airfield",
+      "hex": "E3212",
+      "name": "Amiriya"
+     },
+     {
+      "kind": "airfield",
+      "hex": "E3512",
+      "name": "Dekheila"
+     },
+     {
+      "kind": "airfield",
+      "hex": "E3613",
+      "name": "Alexandria"
+     },
+     {
+      "kind": "airfield",
+      "hex": "E3714",
+      "name": "Alexandria"
+     },
+     {
+      "kind": "airfield",
+      "hex": "E2132",
+      "name": "Abbassia"
+     },
+     {
+      "kind": "airfield",
+      "hex": "E3815",
+      "name": "Aboukir"
+     },
+     {
+      "kind": "airfield",
+      "hex": "E2133",
+      "name": "Almaza"
+     },
+     {
+      "fixed": "abu-seier",
+      "notes": [
+       "61.33 says 'the four off-map fields to the east' and then 'all except Ethiopia'; 36.53 has five such airfields, and all five are listed."
+      ]
+     },
+     {
+      "fixed": "ismailia"
+     },
+     {
+      "fixed": "fayid"
+     },
+     {
+      "fixed": "deversoir"
+     },
+     {
+      "fixed": "kabrit"
+     },
+     {
+      "kind": "landing-strip",
+      "hex": "A2629",
+      "name": "Agedabia"
+     },
+     {
+      "kind": "landing-strip",
+      "hex": "A3233",
+      "name": "Antelat"
+     },
+     {
+      "kind": "landing-strip",
+      "hex": "B4004",
+      "name": "Msus"
+     },
+     {
+      "kind": "landing-strip",
+      "hex": "B4901",
+      "name": "El Abiar"
+     },
+     {
+      "kind": "landing-strip",
+      "hex": "B5410",
+      "name": "Maraua"
+     },
+     {
+      "kind": "landing-strip",
+      "hex": "B4933",
+      "name": "Gazala"
+     },
+     {
+      "kind": "landing-strip",
+      "hex": "C4807",
+      "name": "Tobruk"
+     },
+     {
+      "kind": "landing-strip",
+      "hex": "C4414",
+      "name": "Gambut"
+     },
+     {
+      "kind": "landing-strip",
+      "hex": "C4131",
+      "name": "Sidi Barrani"
+     },
+     {
+      "kind": "landing-strip",
+      "hex": "D3516",
+      "name": "Gerawla"
+     },
+     {
+      "kind": "landing-strip",
+      "hex": "D3418",
+      "name": "Sidi Haneish"
+     },
+     {
+      "kind": "landing-strip",
+      "hex": "D3520",
+      "name": "Maaten Baggush"
+     },
+     {
+      "kind": "landing-strip",
+      "hex": "D3323",
+      "name": "Fuka"
+     },
+     {
+      "kind": "landing-strip",
+      "count": 3,
+      "placement": {
+       "sheets": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+       ]
+      }
+     }
+    ],
+    "north_africa": {
+     "all_refitted": true,
+     "one_sgsu_per_squadron": true,
+     "squadrons": [
+      {
+       "place": "benina",
+       "type": "Hurricane I",
+       "aircraft_id": "aircraft:cw:hurricane-mk-i",
+       "available": 15
+      },
+      {
+       "hex": "A2629",
+       "name": "Agedabia",
+       "type": "Lysander",
+       "aircraft_id": "aircraft:cw:lysander-mk-i",
+       "available": 3
+      },
+      {
+       "hex": "B5410",
+       "name": "Maraua",
+       "type": "Blenheim IV",
+       "aircraft_id": "aircraft:cw:blenheim-mk-iv",
+       "available": 15
+      },
+      {
+       "hex": "B5504",
+       "name": "Barce",
+       "type": "Lysander",
+       "aircraft_id": "aircraft:cw:lysander-mk-i",
+       "available": 9
+      },
+      {
+       "hex": "C4907",
+       "name": "Tobruk",
+       "type": "Hurricane I",
+       "aircraft_id": "aircraft:cw:hurricane-mk-i",
+       "available": 16,
+       "notes": [
+        "Printed C 4907; Tobruk is C4807 everywhere else."
+       ]
+      }
+     ],
+     "pilots": {
+      "2": 1,
+      "1": 4
+     }
+    },
+    "malta": {
+     "facility_levels": 8,
+     "aa_points": 26,
+     "pilots": {
+      "2": 2,
+      "1": 4
+     },
+     "planes": [
+      {
+       "type": "Hurricane I",
+       "aircraft_id": "aircraft:cw:hurricane-mk-i",
+       "count": 24
+      },
+      {
+       "type": "Wellington I",
+       "aircraft_id": "aircraft:cw:wellington-mk-i",
+       "count": 12
+      },
+      {
+       "type": "Swordfish",
+       "aircraft_id": "aircraft:cw:swordfish-mk-i",
+       "count": 10
+      },
+      {
+       "type": "Sunderland",
+       "aircraft_id": "aircraft:cw:sunderland",
+       "count": 5
+      },
+      {
+       "type": "Maryland",
+       "aircraft_id": "aircraft:cw:167-maryland",
+       "count": 4
+      }
+     ],
+     "all_refitted": true,
+     "construction_from": "second Game-Turn of the scenario"
+    }
+   },
+   "fleet": {
+    "sources": [
+     "CNA1979:61.37",
+     "scan:p80"
+    ],
+    "first_sail": {
+     "game_turn": 27,
+     "opstage": 1
+    },
+    "alexandria": "all Commonwealth fleet counters",
+    "movement": "None may leave Alexandria before Game-Turn 27 OpStage 1; all start armed and undamaged."
+   },
+   "reinforcements": [
+    "Commonwealth reinforcements arrive from the Reinforcement Track as usual except as 61.38 says (61.38).",
+    "Replacement points arrive normally, but none may be pre-planned: planning starts in the ordinary course of play, and no replacements at all are allowed for March 1941 (61.38).",
+    "The 18th Australian Brigade arrives in Alexandria in the first OpStage of April 1941 and may move by rail, sea or land from the next April OpStage, outside the release limit below (61.38)."
+   ],
+   "special": [
+    "Tank TOE (61.32): the 3rd Hussars have 3 points of Mk VI light; 5 RTR (3rd Armoured Bde) has 1 point of A9 and 4 of A13; 6 RTR (3rd Armoured Bde) has 5 points of captured M13/40. All start assigned to the 3rd Armoured Brigade.",
+    "Release schedule (61.38): nothing in Cairo or Alexandria may move in Game-Turn 26 OpStage 3. From then on only one battalion from there is released each OpStage; a brigade is freed one battalion at a time.",
+    "7th Armoured (61.38): its tank battalions are released only once at least 75% repaired, at most one per OpStage, and one non-tank battalion may also be released westward each OpStage; both begin with the first OpStage of April 1941. Its HQs may be released whenever the player likes.",
+    "The 22nd Guards Brigade counts as a single battalion for the release schedule (61.38).",
+    "Cairo and Alexandria hold unlimited supply, as the standard rules give (61.36).",
+    "First-line trucks not carrying men or equipment may start loaded with fuel, ammo, stores and water, in addition to the listed supply (61.36)."
+   ],
+   "broken_down": [
+    {
+     "units": [
+      "unit:cw:7th-armored-div-hq"
+     ],
+     "all_tanks": true,
+     "repair_from": null,
+     "notes": [
+      "61.38: every tank TOE point of the 7th Armoured Division (its OA maximum) starts broken down with its unit, near Alexandria where the division is placed; repair may begin at once."
+     ]
+    }
+   ],
+   "release": {
+    "from": {
+     "place": [
+      "cairo",
+      "alexandria-east",
+      "alexandria-west"
+     ]
+    },
+    "first": {
+     "game_turn": 27,
+     "opstage": 1
+    },
+    "per_opstage": 1,
+    "counts_as_one": [
+     "unit:cw:22-gds"
+    ],
+    "free": [
+     {
+      "unit": "unit:cw:18-aus",
+      "from": {
+       "game_turn": 27,
+       "opstage": 2
+      }
+     }
+    ],
+    "formations": [
+     {
+      "unit": "unit:cw:7th-armored-div-hq",
+      "from": {
+       "game_turn": 27,
+       "opstage": 1
+      },
+      "tank_battalions": {
+       "per_opstage": 1,
+       "min_repaired": 0.75
+      },
+      "other_battalions": {
+       "per_opstage": 1
+      }
+     }
+    ],
+    "notes": [
+     "61.38 by R-159: no unit in a Cairo or Alexandria hex leaves it in the opening OpStage (Game-Turn 26 OpStage 3). From first on, per_opstage battalions a stage may leave; every land counter other than an HQ counts as one, a counts_as_one unit together with everything attached to it counts as one, and HQs leave freely.",
+     "free: the 18th Australian Brigade lands at Alexandria on Game-Turn 27 OpStage 1 and may move from the next stage outside the limit.",
+     "formations: the 7th Armoured Division has its own allowance on top of per_opstage: one tank battalion a stage once at least 75 % of its tank TOE points are repaired, and one other battalion a stage; its HQs leave freely.",
+     "The limit applies to units in Cairo or Alexandria at the start; units arriving later by the schedule move normally (61.38: reinforcements are taken as they arrive)."
+    ]
+   },
+   "arrivals": [
+    {
+     "at": {
+      "game_turn": 27,
+      "opstage": 1
+     },
+     "units": [
+      "unit:cw:18-aus"
+     ],
+     "placement": {
+      "place": [
+       "alexandria-east",
+       "alexandria-west"
+      ]
+     },
+     "trucks": {
+      "light": 12,
+      "medium": 30,
+      "heavy": 10
+     },
+     "notes": [
+      "61.38 by R-181: the brigade lands in Alexandria in the first OpStage of April 1941 instead of on its schedule turn (Game-Turn 14 OpStage 3, before this scenario starts), with the trucks its schedule row lists; release.free lets it move from the next OpStage."
+     ]
+    }
+   ]
+  }
+ },
+ "abstractions": {
+  "air": {
+   "sources": [
+    "CNA1979:61.71",
+    "scan:p80"
+   ],
+   "replaces": {
+    "axis": {
+     "trucks": [
+      {
+       "placement": {
+        "region": "libya"
+       },
+       "trucks": {
+        "light": 90,
+        "medium": 270,
+        "heavy": 40
+       },
+       "use": "any"
+      }
+     ]
+    },
+    "cw": {
+     "trucks": [
+      {
+       "placement": {
+        "sheets": [
+         "A",
+         "B",
+         "C",
+         "D"
+        ]
+       },
+       "trucks": {
+        "light": 40,
+        "medium": 90,
+        "heavy": 20
+       },
+       "use": "any"
+      },
+      {
+       "placement": {
+        "hexes": [
+         "E3613",
+         "E3714",
+         "E1730",
+         "E1829",
+         "E1830",
+         "E1930",
+         "E1931"
+        ],
+        "constraint": "Alexandria or Cairo"
+       },
+       "trucks": {
+        "light": 25,
+        "medium": 150,
+        "heavy": 25
+       },
+       "use": "any"
+      }
+     ]
+    }
+   },
+   "notes": [
+    "Applies on top of 59.6. The 10 Axis air-facility trucks are dropped by 59.6 anyway."
+   ]
+  },
+  "air_and_logistics": {
+   "sources": [
+    "CNA1979:61.72",
+    "scan:p80",
+    "scan:p81"
+   ],
+   "motorisation": {
+    "from": [
+     "medium"
+    ],
+    "unattached": [
+     {
+      "side": "axis",
+      "count": 290,
+      "placement": {
+       "hexes": [
+        "A1816",
+        "A1716",
+        "A1715",
+        "A1714",
+        "A1813",
+        "A1913",
+        "A1912",
+        "A1911",
+        "A2010",
+        "A2110",
+        "A2109",
+        "A2208",
+        "A2308",
+        "A2307",
+        "A2406",
+        "A2405",
+        "A2505",
+        "A2604",
+        "A2704",
+        "A2703"
+       ]
+      },
+      "notes": [
+       "Placement not printed. R-160: the owner divides them freely among the hexes its Axis supply units start in, the coast road from El Agheila to Nofilia (61.44 as 61.72 replaces it)."
+      ]
+     },
+     {
+      "side": "cw",
+      "count": 150,
+      "placement": {
+       "place": [
+        "alexandria-east",
+        "alexandria-west",
+        "cairo"
+       ]
+      }
+     },
+     {
+      "side": "cw",
+      "count": 90,
+      "placement": {
+       "hexes": [
+        "A4827",
+        "C4807",
+        "A2021",
+        "A2629",
+        "A3933",
+        "A3729",
+        "B4004",
+        "B5407",
+        "B5504",
+        "B5501",
+        "B5526",
+        "B4921",
+        "B5229",
+        "B5925"
+       ]
+      },
+      "notes": [
+       "Printed as \"other locations\". R-160: the owner divides them freely among the hexes its Commonwealth supply units start in outside Alexandria and Cairo: Benghazi, Tobruk and the dump sites."
+      ]
+     }
+    ]
+   },
+   "replaces": {
+    "axis": {
+     "supply": [
+      {
+       "placement": {
+        "hexes": [
+         "A1816",
+         "A1716",
+         "A1715",
+         "A1714",
+         "A1813",
+         "A1913",
+         "A1912",
+         "A1911",
+         "A2010",
+         "A2110",
+         "A2109",
+         "A2208",
+         "A2308",
+         "A2307",
+         "A2406",
+         "A2405",
+         "A2505",
+         "A2604",
+         "A2704",
+         "A2703"
+        ],
+        "constraint": "the coast road from El Agheila (A1816) to Nofilia (A2703) inclusive, listed in hexes; the road from A1716 to Maaten Groter (A1318) and the road south from A1816 are left out; within stacking limits"
+       },
+       "kind": "supply-unit",
+       "count": 10,
+       "ammo": 40,
+       "fuel": 60
+      },
+      {
+       "placement": {
+        "hexes": [
+         "A1816",
+         "A1716",
+         "A1715",
+         "A1714",
+         "A1813",
+         "A1913",
+         "A1912",
+         "A1911",
+         "A2010",
+         "A2110",
+         "A2109",
+         "A2208",
+         "A2308",
+         "A2307",
+         "A2406",
+         "A2405",
+         "A2505",
+         "A2604",
+         "A2704",
+         "A2703"
+        ],
+        "constraint": "the coast road from El Agheila (A1816) to Nofilia (A2703) inclusive, listed in hexes; the road from A1716 to Maaten Groter (A1318) and the road south from A1816 are left out; within stacking limits"
+       },
+       "kind": "dummy-supply-unit",
+       "count": 3
+      },
+      {
+       "placement": {
+        "box": "tripoli"
+       },
+       "kind": "supply-unit",
+       "count": 8,
+       "ammo": 40,
+       "fuel": 25
+      }
+     ]
+    },
+    "cw": {
+     "supply": [
+      {
+       "placement": {
+        "place": "benghazi"
+       },
+       "kind": "supply-unit",
+       "count": 1,
+       "ammo": 20,
+       "fuel": 30
+      },
+      {
+       "placement": {
+        "place": "tobruk"
+       },
+       "kind": "supply-unit",
+       "count": 5,
+       "ammo": 40,
+       "fuel": 15
+      },
+      {
+       "placement": {
+        "hexes": [
+         "A2021",
+         "A2629",
+         "A3933",
+         "A3729",
+         "B4004",
+         "B5407",
+         "B5504",
+         "B5501",
+         "B5526",
+         "B4921",
+         "B5229",
+         "B5925"
+        ],
+        "constraint": "at most two regular supply units on any one location"
+       },
+       "kind": "supply-unit",
+       "count": 9,
+       "ammo": 40,
+       "fuel": 25
+      },
+      {
+       "placement": {
+        "hexes": [
+         "A2021",
+         "A2629",
+         "A3933",
+         "A3729",
+         "B4004",
+         "B5407",
+         "B5504",
+         "B5501",
+         "B5526",
+         "B4921",
+         "B5229",
+         "B5925"
+        ]
+       },
+       "kind": "dummy-supply-unit",
+       "count": 4
+      }
+     ]
+    }
+   },
+   "adds": {
+    "cw": {
+     "supply": [
+      {
+       "placement": {
+        "hexes": [
+         "E3613",
+         "E3714"
+        ]
+       },
+       "kind": "supply-unit",
+       "count": 2,
+       "ammo": 40,
+       "fuel": 60,
+       "notes": [
+        "Alexandria."
+       ]
+      },
+      {
+       "placement": {
+        "place": "cairo"
+       },
+       "kind": "supply-unit",
+       "count": 2,
+       "ammo": 40,
+       "fuel": 60,
+       "notes": [
+        "Cairo."
+       ]
+      }
+     ]
+    }
+   },
+   "notes": [
+    "Printed C says it replaces 61.43 (Axis trucks) and D says it replaces 61.35 (CW trucks); both clearly mean the supply cases 61.44 and 61.36, and are encoded as replacing the supply blocks. Printed 'E 1716' read as A1716."
+   ]
+  },
+  "logistics": {
+   "sources": [
+    "CNA1979:61.73",
+    "scan:p81"
+   ],
+   "motorisation": {
+    "from": [
+     "medium",
+     "heavy"
+    ]
+   },
+   "replaces": {
+    "axis": {
+     "supply": [
+      {
+       "placement": {
+        "hexes": [
+         "A1816",
+         "A1716",
+         "A1715",
+         "A1714",
+         "A1813",
+         "A1913",
+         "A1912",
+         "A1911",
+         "A2010",
+         "A2110",
+         "A2109",
+         "A2208",
+         "A2308",
+         "A2307",
+         "A2406",
+         "A2405",
+         "A2505",
+         "A2604",
+         "A2704",
+         "A2703"
+        ],
+        "constraint": "the coast road from El Agheila (A1816) to Nofilia (A2703) inclusive, listed in hexes; the road from A1716 to Maaten Groter (A1318) and the road south from A1816 are left out; within stacking limits"
+       },
+       "kind": "supply-unit",
+       "count": 10,
+       "ammo": 40,
+       "fuel": 60
+      },
+      {
+       "placement": {
+        "hexes": [
+         "A1816",
+         "A1716",
+         "A1715",
+         "A1714",
+         "A1813",
+         "A1913",
+         "A1912",
+         "A1911",
+         "A2010",
+         "A2110",
+         "A2109",
+         "A2208",
+         "A2308",
+         "A2307",
+         "A2406",
+         "A2405",
+         "A2505",
+         "A2604",
+         "A2704",
+         "A2703"
+        ],
+        "constraint": "the coast road from El Agheila (A1816) to Nofilia (A2703) inclusive, listed in hexes; the road from A1716 to Maaten Groter (A1318) and the road south from A1816 are left out; within stacking limits"
+       },
+       "kind": "dummy-supply-unit",
+       "count": 3
+      },
+      {
+       "placement": {
+        "box": "tripoli"
+       },
+       "kind": "supply-unit",
+       "count": 8,
+       "ammo": 40,
+       "fuel": 25
+      }
+     ]
+    },
+    "cw": {
+     "supply": [
+      {
+       "placement": {
+        "place": "benghazi"
+       },
+       "kind": "supply-unit",
+       "count": 1,
+       "ammo": 20,
+       "fuel": 30
+      },
+      {
+       "placement": {
+        "place": "tobruk"
+       },
+       "kind": "supply-unit",
+       "count": 5,
+       "ammo": 40,
+       "fuel": 15
+      },
+      {
+       "placement": {
+        "hexes": [
+         "A2021",
+         "A2629",
+         "A3933",
+         "A3729",
+         "B4004",
+         "B5407",
+         "B5504",
+         "B5501",
+         "B5526",
+         "B4921",
+         "B5229",
+         "B5925"
+        ],
+        "constraint": "at most two regular supply units on any one location"
+       },
+       "kind": "supply-unit",
+       "count": 9,
+       "ammo": 40,
+       "fuel": 25
+      },
+      {
+       "placement": {
+        "hexes": [
+         "A2021",
+         "A2629",
+         "A3933",
+         "A3729",
+         "B4004",
+         "B5407",
+         "B5504",
+         "B5501",
+         "B5526",
+         "B4921",
+         "B5229",
+         "B5925"
+        ]
+       },
+       "kind": "dummy-supply-unit",
+       "count": 4
+      }
+     ]
+    }
+   },
+   "adds": {
+    "axis": {
+     "supply": [
+      {
+       "placement": {
+        "air_facility": true,
+        "constraint": "one Axis air facility"
+       },
+       "kind": "supply-unit",
+       "count": 1,
+       "ammo": 20,
+       "fuel": 30
+      }
+     ]
+    },
+    "cw": {
+     "supply": [
+      {
+       "placement": {
+        "hexes": [
+         "E3613",
+         "E3714"
+        ]
+       },
+       "kind": "supply-unit",
+       "count": 2,
+       "ammo": 40,
+       "fuel": 60,
+       "notes": [
+        "Alexandria."
+       ]
+      },
+      {
+       "placement": {
+        "place": "cairo"
+       },
+       "kind": "supply-unit",
+       "count": 2,
+       "ammo": 40,
+       "fuel": 60,
+       "notes": [
+        "Cairo."
+       ]
+      },
+      {
+       "placement": {
+        "air_facility": true,
+        "constraint": "one Commonwealth air facility"
+       },
+       "kind": "supply-unit",
+       "count": 1,
+       "ammo": 40,
+       "fuel": 60
+      }
+     ]
+    }
+   },
+   "notes": [
+    "B prints 'As in 61.62 \"C\"'; read as 61.72 C (61.62 does not exist). 61.73 gives no initial motorisation-point figures; R-102: they are counted from the listed trucks by 59.63, air-facility trucks included."
+   ]
+  }
+ }
+}

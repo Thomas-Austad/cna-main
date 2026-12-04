@@ -1,5 +1,16 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-04
+
+- Scope: P00-02 (#2) source verification and the technical updates needed in P00-05 (#5). No later roadmap issue was started. Issue #2 and issue #5 are both still open.
+- Remote baseline: private `Thomas-Austad/cna-main`, default `main`, `62988154abe9286c84666825f932080d1c1f1dfa`; the clean local clone matched `origin/main`. The GitHub branch endpoint reports `protected: false`; repository ruleset listing is unavailable on this private-repository plan. Push and default-branch state will be rechecked immediately before delivery.
+- Both Library archives were freshly materialized outside the checkout and independently matched the manifest SHA-256 pins. The source ZIP was imported from the clean baseline using the real `python scripts/cna_backlog.py import-source PATH_TO_INPUTS` entry point. `vendor/cna` contains 1,587 files / 10,021,050 bytes matching upstream commit `c8769224721feb252cef530a2099cb44efbd6f28` and tree `56bfb4f6a5a89e1452e89a640347029765749c4a`. The import is staged locally; no ZIP or print PDF is staged.
+- Verified local gates: focused importer tests 10 passed; full root `scripts/` suite 41 passed; the exact CI test selection passed 36 tests; upstream source tests 408 passed, 1 skipped because the VASSAL cache is absent; source data validation 0 errors; coverage 1,736/1,736; map build/render checks passed; rights inventory 24 components and 7 SVGs passed. Root lint and formatting passed.
+- Safe failures: missing source ZIP and one-byte-tampered source ZIP both exited 1 before creating `vendor/`. Fixture tests cover missing/tampered print input, per-file tampering, path traversal, existing destination and preservation of altered local files.
+- CI for the eventual implementation commit is pending. Keep #2 open until required Actions checks pass on the exact pushed SHA. #5 stays open for human rights/title review and the unresolved notice for 14 WOFF2 files from an earlier unrelated build; no legal clearance or distribution approval is claimed.
+
+## Historical status (superseded by this checkpoint)
+
 - Status: all 145 detailed task issues are published and reconciled. P00-01 is pushed at `5e3a95f2246ea6094efd28ea93cd200dda42643e`; P00-03 audit at `b34539c17a4135ce57fbf660121aafe6f2848ee7`; P00-04 is closed after audit/evidence commit `8abe2fbc2811ce91cd98eb5228a5ec8aa061e59d` and progress commit `83a7f92a752169bbd17244318e4e6e4ac482ec84` passed their exact-SHA matrix runs 46015098704 and 46015520426. P00-05 inventory follow-up `cbacc5a94515b8d34f855cb663f48975f93c5ce1` passed run [46021680950](https://github.com/Thomas-Austad/cna-main/actions/runs/46021680950) on both platforms; #5 remains open for source provenance and rights review. P00-06 is closed after exact-SHA CI passed for implementation `9de61f714a96cf7f06ddccf89f08de21956aeaae` and evidence follow-up `a7065eb25720c17439e4d743561c7aae07027fc8`; see issue #6 for run links.
 - Repository/branch: `Thomas-Austad/cna-main`, private, default branch `main`. Local and remote `main` matched `cbacc5a94515b8d34f855cb663f48975f93c5ce1` before this progress checkpoint. The latest recorded branch check reported `main` unprotected; no security or branch-protection settings have been changed. Recheck remote alignment before the next issue.
 - P00-06 exact-SHA CI: [run 45946111443](https://github.com/Thomas-Austad/cna-main/actions/runs/45946111443) passed both matrix jobs on `9de61f714a96cf7f06ddccf89f08de21956aeaae`; [run 45956151024](https://github.com/Thomas-Austad/cna-main/actions/runs/45956151024) passed both on `a7065eb25720c17439e4d743561c7aae07027fc8`.
@@ -9,7 +20,7 @@
 - Human gates: source interpretation approval, rights/title review before public distribution, experienced-player acceptance, and actual multi-session campaign playtests remain open.
 - Recovery: keep local extracted `vendor/` untracked until its archive hash is verified. `scripts/__pycache__/` is generated local output and must not be staged.
 
-## Audit and source evidence
+## Earlier audit and source evidence
 
 - Baseline `git status --short --branch`: `main...origin/main`, with `.agents/`, `.github/`, `AGENTS.md`, `PLANS.md`, `docs/`, `scripts/`, and `vendor/` untracked. No user files were discarded. Those kickoff files are now tracked in `57c64b0`; the vendor source tree remains excluded pending archive-hash verification.
 - GitHub repo is private, default branch `main`; branch endpoint reports `protected: false`, connected permission is admin/push, and repository commit search confirmed remote `main` still equals local `de0b0b629083012f0cd4f476654504a235e9bfb4` before P00-01 work. The initial open/closed issue searches were empty. The mandated `publish --repo Thomas-Austad/cna-main` command created issues #1–#145; its idempotent rerun reconciled 145/145 open issues with no duplicates.
@@ -51,7 +62,7 @@
 - `python scripts/cna_backlog.py check-inputs .` stops at missing `cna-main.zip`; no ZIP archives are present in this checkout. `cargo` and `rustc` are not installed. The existing `vendor/` extraction and `scripts/__pycache__/` remain untracked and were preserved; the vendor tree is not treated as a verified source pin.
 - No task is currently eligible. P00-01 (#1) still needs project-owner scope sign-off; P00-02 (#2) needs both exact archives; P00-03 (#3) still lacks a resolvable candidate source pin and local Rust build; P00-05 (#5) needs archive-backed source/license/asset reconciliation plus font and human rights/title review; P00-07 (#7) depends on unfinished G0 work and target-PC measurements. No game code, rule defaults, or issue states were changed in this audit.
 
-## Bounded P00-02 / P00-05 verification (2026-12-04)
+## Prior bounded archive verification before importer implementation (2026-12-04)
 
 - Remote baseline: private `Thomas-Austad/cna-main`, default branch `main`, head `eaedbe1092c87313722003b42015b89540120aa7`; the branch API reported `protected: false`. This workspace had no local cna-main checkout, so the audit used exact remote files and preserved all existing state.
 - Verified both Library archives against `docs/planning/Audit_Manifest.json`: `cna-main.zip` SHA-256 `f0a25bd6f2f5228184ecfe3571e914daeae97a33708199a9bc57722c6a6c931e` (2,246,159 bytes) and print ZIP SHA-256 `395f02643aac28e1973946356000829e695a2d749adf9b70baef3617c764a10e` (3,922,754 bytes). The print archive was extracted separately as reference only; all 23 members are PDFs and no PDF content was copied into the repository.
@@ -60,7 +71,7 @@
 - Verified: archive hashes, source commit/tree identity, every source file content and mode, retained source license/attribution notices, and technical coverage of source snapshot assets.
 - Pending: the 1,587-file vendor tree remains only in workspace scratch and is not in remote `vendor/cna`; no fresh-checkout import or source-dependent upstream tests were run. P00-02 (#2) stays open pending a separately reviewed vendor import and its exact-SHA CI. P00-05 (#5) stays open for human rights/title review and the unresolved notice for 14 WOFF2 files observed in a separate earlier local build. No legal clearance or distribution approval is claimed.
 
-## Next actions
+## Next actions from the pre-import checkpoint (superseded)
 
 1. P00-02 (#2) remains open. Review and import the exact, verified source snapshot into `vendor/cna` with the retained notices and per-file hashes; run the fresh-checkout import and source-dependent checks, then verify CI on that exact commit. Keep both ZIP archives and the print PDFs out of Git.
 2. P00-05 (#5) remains open for human rights/title review and the outstanding Inter font notice. The technical component inventory now reflects archive-backed source facts; it is not legal clearance.

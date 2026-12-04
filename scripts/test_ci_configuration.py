@@ -51,10 +51,11 @@ def test_P00_06_ci_dependency_is_pinned() -> None:
     assert requirements.splitlines() == ["pytest==9.1.1", "ruff==0.17.3"]
 
 
-def test_P00_06_workflow_runs_every_source_independent_test_file() -> None:
+def test_P00_06_workflow_runs_every_repository_test_file() -> None:
     content = WORKFLOW.read_text(encoding="utf-8")
     for path in (
         "scripts/test_cna_backlog.py",
+        "scripts/test_cna_source_import.py",
         "scripts/test_issue_traceability.py",
         "scripts/test_rights_inventory.py",
         "scripts/test_ci_configuration.py",
@@ -62,11 +63,19 @@ def test_P00_06_workflow_runs_every_source_independent_test_file() -> None:
         assert path in content
 
 
+def test_P00_02_workflow_verifies_the_pinned_vendor_tree() -> None:
+    content = WORKFLOW.read_text(encoding="utf-8")
+    assert "python scripts/cna_backlog.py verify-source" in content
+    assert "scripts/test_cna_source_import.py" in content
+
+
 def test_P00_06_workflow_lints_and_formats_the_audit_tools() -> None:
     content = WORKFLOW.read_text(encoding="utf-8")
     assert "python -m ruff check --isolated" in content
     assert "python -m ruff format --isolated --check" in content
     for path in (
+        "scripts/cna_source_import.py",
+        "scripts/test_cna_source_import.py",
         "scripts/rights_inventory.py",
         "scripts/test_rights_inventory.py",
         "scripts/traceability.py",

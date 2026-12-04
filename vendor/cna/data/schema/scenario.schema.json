@@ -1,0 +1,352 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scenario.schema.json",
+  "title": "A scenario: everything needed to set up and judge one game",
+  "description": "data/scenarios/<slug>.json, id scenario:<slug>. Blocks follow 59.12 (a-h). A scenario that extends another takes every block it does not give. Abstraction blocks (59.6 and each group's x.9 / x.7 cases) replace the named side blocks when that module is abstracted.",
+  "type": "object",
+  "required": ["id", "name", "group", "sources", "start", "end"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {"$ref": "common.schema.json#/$defs/scenarioId"},
+    "name": {"type": "string", "minLength": 1},
+    "group": {"type": "integer", "minimum": 1, "maximum": 5},
+    "extends": {"$ref": "common.schema.json#/$defs/scenarioId"},
+    "sources": {"$ref": "common.schema.json#/$defs/sources"},
+    "notes": {"type": "array", "items": {"type": "string"}},
+    "start": {"$ref": "common.schema.json#/$defs/gameTime"},
+    "end": {"$ref": "common.schema.json#/$defs/gameTime"},
+    "initiative": {
+      "type": "object", "required": ["side", "through"], "additionalProperties": false,
+      "properties": {
+        "side": {"$ref": "common.schema.json#/$defs/side"},
+        "through": {"$ref": "common.schema.json#/$defs/gameTime", "description": "The named side holds the Initiative until the end of this OpStage; from the next, the normal rule (7.0)"}
+      }
+    },
+    "construction": {"$ref": "#/$defs/construction"},
+    "victory": {"$ref": "#/$defs/victory"},
+    "sides": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"axis": {"$ref": "#/$defs/side"}, "cw": {"$ref": "#/$defs/side"}}
+    },
+    "abstractions": {
+      "type": "object", "additionalProperties": false,
+      "description": "Keyed by which modules are abstracted: air (Land and Logistics Games), air_and_logistics (Land Game only), logistics (Land and Air Games)",
+      "properties": {
+        "air": {"$ref": "#/$defs/abstraction"},
+        "air_and_logistics": {"$ref": "#/$defs/abstraction"},
+        "logistics": {"$ref": "#/$defs/abstraction"}
+      }
+    }
+  },
+  "$defs": {
+    "placement": {
+      "description": "Where a block may be placed. At least one locator (hexes, place, box, within, region, sheets, west_of, air_facility, stacked_with); where several are given, a hex must satisfy every one (region with sheets is that country's part of those sheets). A list inside a locator is a choice: any of its hexes, places or sheets. not_within, apart, together and constraint narrow it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hexes": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/hexId"}, "description": "Any of these hexes, divided as the owner likes (59.2)"},
+        "place": {"oneOf": [{"$ref": "#/$defs/placeId"}, {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/placeId"}}],
+                  "description": "A data/map/places.json id, every hex of it; a list is every hex of any of them, divided as the owner likes"},
+        "box": {"enum": ["tripoli", "tunisia", "tripolitania", "malta", "italy-sicily", "crete"]},
+        "within": {"type": "object", "required": ["of", "hexes"], "additionalProperties": false,
+                   "properties": {"of": {"$ref": "common.schema.json#/$defs/hexId"}, "hexes": {"type": "integer", "minimum": 0}}},
+        "region": {"enum": ["libya", "egypt"]},
+        "sheets": {"type": "array", "minItems": 1, "items": {"enum": ["A", "B", "C", "D", "E"]}},
+        "west_of": {"$ref": "common.schema.json#/$defs/hexId", "description": "Hexes west of this one: on an earlier sheet (A-E run west to east), or on its sheet with a lower column CC. A column bound, so a hex in the same column is not west of it"},
+        "apart": {"type": "integer", "minimum": 1, "description": "Each entry of the block (a listed unit with everything it brings) at least this many hexes from every other entry (R-136, 61.41)"},
+        "together": {"type": "boolean", "description": "Every unit, dump or supply unit of the block goes into one hex, chosen by the owner within the placement"},
+        "air_facility": {"type": "boolean", "description": "Any friendly air facility"},
+        "stacked_with": {"enum": ["german-unit"], "description": "Any hex holding a unit of this kind once the rest of the side's set-up is placed (R-135, Rommel)"},
+        "not_within": {"type": "object", "required": ["of", "hexes"], "additionalProperties": false,
+                       "properties": {"of": {"enum": ["enemy-unit"]}, "hexes": {"type": "integer", "minimum": 0}}},
+        "constraint": {"type": "string", "description": "Our sentence for what the grammar cannot say; a ruling should follow"}
+      },
+      "anyOf": [
+        {"required": ["hexes"]}, {"required": ["place"]}, {"required": ["box"]}, {"required": ["within"]},
+        {"required": ["region"]}, {"required": ["sheets"]}, {"required": ["west_of"]}, {"required": ["air_facility"]}, {"required": ["stacked_with"]}
+      ]
+    },
+    "placeId": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "motorisation": {
+      "type": "object", "required": ["from"], "additionalProperties": false,
+      "description": "How truck points become motorisation points (32.5, 59.63)",
+      "properties": {
+        "from": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["light", "medium", "heavy"]},
+                 "description": "Each truck point of these classes is one motorisation point: in reinforcements and replacements, and in the starting trucks (first- and second-line blocks alike) unless unattached is given"},
+        "unattached": {"type": "array", "description": "Starting unattached motorisation points where the scenario prints them; these replace the second-line truck blocks",
+                       "items": {"type": "object", "required": ["side", "count", "placement"], "additionalProperties": false,
+                                 "properties": {"side": {"$ref": "common.schema.json#/$defs/side"}, "count": {"type": "integer", "minimum": 1},
+                                                "placement": {"$ref": "#/$defs/placement"}, "notes": {"type": "array", "items": {"type": "string"}}}}},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "unitEntry": {
+      "type": "object", "additionalProperties": false,
+      "description": "A listed unit stands for itself and everything assigned to it on its OA sheet, adjusted by the 59.2 indicators. A formation entry stands for every counter on that OA sheet (garrisons, which have no single HQ)",
+      "oneOf": [{"required": ["unit"]}, {"required": ["formation"]}],
+      "properties": {
+        "unit": {"$ref": "common.schema.json#/$defs/unitId"},
+        "formation": {"type": "string", "pattern": "^(cw|it|de):[a-z0-9][a-z0-9-]*$", "description": "<nation>:<formation id> in data/oa/"},
+        "less": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/unitId"}},
+        "assigned": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/unitId"}},
+        "detached": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/unitId"}},
+        "attached": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/unitId"}},
+        "consists_of": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/unitId"}},
+        "under": {"$ref": "common.schema.json#/$defs/unitId", "description": "The unit this entry's head starts under, where that is not its OA sheet's parent: a brigade that a Consists of roster puts in another division, given a roster of its own"},
+        "alone": {"type": "boolean", "description": "Only this counter (e.g. 'HQ only'), not its subordinates"},
+        "status": {"enum": ["in-training", "broken-down"]},
+        "toe": {"$ref": "common.schema.json#/$defs/toe", "description": "Only where the scenario gives a TOE other than the OA sheet's"},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "deployment": {
+      "type": "object", "required": ["placement", "units"], "additionalProperties": false,
+      "properties": {
+        "placement": {"$ref": "#/$defs/placement"},
+        "units": {"type": "array", "items": {"$ref": "#/$defs/unitEntry"}},
+        "trucks": {"$ref": "common.schema.json#/$defs/trucks", "description": "First-line trucks for the units in this block (59.42)"},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "truckBlock": {
+      "type": "object", "required": ["placement", "trucks", "use"], "additionalProperties": false,
+      "properties": {
+        "placement": {"$ref": "#/$defs/placement"},
+        "trucks": {"$ref": "common.schema.json#/$defs/trucks"},
+        "use": {"enum": ["any", "supply", "air-facility"], "description": "59.41"},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "supplyBlock": {
+      "type": "object", "required": ["placement"], "additionalProperties": false,
+      "properties": {
+        "placement": {"$ref": "#/$defs/placement"},
+        "count": {"type": "integer", "minimum": 1, "description": "How many dumps or supply units this block is (default 1). Unless pooled, ammo, fuel, stores and water are per dump or supply unit, so the block holds count times each"},
+        "kind": {"enum": ["dump", "dummy-dump", "air-facilities", "supply-unit", "dummy-supply-unit"], "description": "air-facilities: a total to spread over the side's air facilities (59.52)"},
+        "pooled": {"type": "boolean", "description": "The supply figures are one pool for the whole block, shared out by the owner (the constraint gives any limits); without it they are each dump's or supply unit's own"},
+        "ammo": {"type": "integer", "minimum": 0}, "fuel": {"type": "integer", "minimum": 0},
+        "stores": {"type": "integer", "minimum": 0}, "water": {"type": "integer", "minimum": 0},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "side": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "deployments": {"type": "array", "items": {"$ref": "#/$defs/deployment"}},
+        "trucks": {"type": "array", "items": {"$ref": "#/$defs/truckBlock"}, "description": "Second-third line trucks (59.43-59.44)"},
+        "supply": {"type": "array", "items": {"$ref": "#/$defs/supplyBlock"}},
+        "repair": {"type": "array", "items": {"type": "object", "required": ["placement", "kind"], "additionalProperties": false,
+                   "properties": {"placement": {"$ref": "#/$defs/placement"}, "kind": {"enum": ["major", "temporary"]}}}},
+        "air": {"type": "object", "description": "Planes, pilots, SGSUs and air facilities (59.3); typed with the Air Game (Mission 7). Each plane entry (a list item with a type) carries aircraft_id, its tables/aircraft-characteristics.json row; check_data.py resolves it",
+                "properties": {
+                  "facilities": {"type": "array", "items": {"$ref": "#/$defs/airFacility"},
+                                 "description": "Every air facility the side has at the start outside Malta: on the map, in its off-map boxes, and the ones it places"},
+                  "malta": {"type": "object", "properties": {
+                    "facility_levels": {"oneOf": [{"type": "integer", "minimum": 0}, {"const": "standard"}],
+                                        "description": "Malta's starting capacity in levels of 18 aircraft (44.14, R-165): a total the Commonwealth divides among the Maltese facilities (none above its standard level), or every facility at its standard level"},
+                    "planes": {"type": "array", "items": {"type": "object", "properties": {
+                      "levels": {"type": "integer", "minimum": 1, "description": "Facility levels this group fills, as printed in Graziani's SGSU column (R-165)"}}}}}}}},
+        "fleet": {"type": "object", "description": "Naval units and where they start (30.0)",
+                  "properties": {"first_sail": {"oneOf": [{"$ref": "common.schema.json#/$defs/gameTime"}, {"type": "null"}],
+                                                "description": "No warship of this side moves before this OpStage; null: the scenario sets no limit. On every Commonwealth fleet block"}}},
+        "reinforcements": {"type": "array", "items": {"type": "string"}, "description": "Our sentences: how the schedule is used in this scenario"},
+        "special": {"type": "array", "items": {"type": "string"}, "description": "Our sentences: special rules (59.12 h)"},
+        "broken_down": {"type": "array", "items": {"$ref": "#/$defs/brokenDown"},
+                        "description": "Tank TOE points that start the scenario broken down (21.x), as rows"},
+        "release": {"$ref": "#/$defs/release"},
+        "arrivals": {"type": "array", "items": {"$ref": "#/$defs/arrival"},
+                     "description": "Arrivals this scenario sets in place of the Reinforcement Schedule's (R-181): a unit named here comes by this row, and its schedule arrives rows do not apply in this scenario"}
+      }
+    },
+    "arrival": {
+      "type": "object", "required": ["at", "units", "placement"], "additionalProperties": false,
+      "description": "Units that enter play at an OpStage in the placement's hexes, each with its OA sheet as in a set-up (59.2), in the arrival phase like a schedule row",
+      "properties": {
+        "at": {"$ref": "common.schema.json#/$defs/gameTime"},
+        "units": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/unitId"}},
+        "placement": {"$ref": "#/$defs/placement"},
+        "trucks": {"$ref": "common.schema.json#/$defs/trucks", "description": "First-line trucks that come with them"},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "airFacility": {
+      "type": "object", "additionalProperties": false,
+      "description": "One air facility (§36): a kind at a hex, a fixed facility by id, or so many of a kind the owner places within a placement",
+      "oneOf": [{"required": ["kind", "hex"]}, {"required": ["fixed"]}, {"required": ["kind", "count", "placement"]}],
+      "properties": {
+        "kind": {"enum": ["airfield", "landing-strip", "flying-boat-basin", "flying-boat-alighting-area"]},
+        "hex": {"$ref": "common.schema.json#/$defs/hexId"},
+        "fixed": {"type": "string", "pattern": "^[a-z][a-z-]*$", "description": "A tables/fixed-air-facilities.json id or a commonwealth_bases id of tables/air-off-map-distances.json"},
+        "count": {"type": "integer", "minimum": 1},
+        "placement": {"$ref": "#/$defs/placement"},
+        "name": {"type": "string"},
+        "capacity": {"type": "integer", "minimum": 0, "description": "Starting capacity in squadrons when below the facility's maximum (36.0: airfield 6, strip 1, basin 3, alighting area 1; a fixed facility's printed maximum)"},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "brokenDown": {
+      "type": "object", "required": ["repair_from"], "additionalProperties": false,
+      "description": "Either loose points in a repair facility (placement, weapon, points) or every tank point of the listed units and what is assigned to them (units, all_tanks)",
+      "oneOf": [{"required": ["placement", "weapon", "points"]}, {"required": ["units", "all_tanks"]}],
+      "properties": {
+        "placement": {"$ref": "#/$defs/placement"},
+        "weapon": {"type": "string", "pattern": "^weapon:(cw|it|de):[a-z0-9][a-z0-9-]*$", "description": "A tables/weapon-systems.json id"},
+        "points": {"type": "integer", "minimum": 1, "description": "TOE strength points, belonging to no unit"},
+        "units": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/unitId"}},
+        "all_tanks": {"const": true, "description": "Every tank TOE point the units start with (their OA maximum unless the scenario says otherwise) is broken down, with its unit"},
+        "repair_from": {"oneOf": [{"$ref": "common.schema.json#/$defs/gameTime"}, {"type": "null"}],
+                        "description": "The first OpStage repair of these points may begin; null: at once"},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "release": {
+      "type": "object", "required": ["from", "first", "per_opstage"], "additionalProperties": false,
+      "description": "A release schedule (61.38, R-159): units that start in the from hexes may not leave them before first, and from then on at most per_opstage battalions a stage leave; an HQ leaves freely and every other land counter counts as one",
+      "properties": {
+        "from": {"$ref": "#/$defs/placement"},
+        "first": {"$ref": "common.schema.json#/$defs/gameTime", "description": "The first OpStage any unit may leave"},
+        "per_opstage": {"type": "integer", "minimum": 1},
+        "counts_as_one": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/unitId"}, "description": "Each of these, with everything attached or assigned to it, counts as one battalion"},
+        "free": {"type": "array", "description": "Units outside the limit, free to leave from an OpStage",
+                 "items": {"type": "object", "required": ["unit", "from"], "additionalProperties": false,
+                           "properties": {"unit": {"$ref": "common.schema.json#/$defs/unitId"}, "from": {"$ref": "common.schema.json#/$defs/gameTime"}}}},
+        "formations": {"type": "array", "description": "A formation with its own allowance, over and above per_opstage; its HQs leave freely",
+                       "items": {"type": "object", "required": ["unit", "from"], "additionalProperties": false,
+                                 "properties": {
+                                   "unit": {"$ref": "common.schema.json#/$defs/unitId"},
+                                   "from": {"$ref": "common.schema.json#/$defs/gameTime"},
+                                   "tank_battalions": {"type": "object", "required": ["per_opstage"], "additionalProperties": false,
+                                                       "properties": {"per_opstage": {"type": "integer", "minimum": 1},
+                                                                      "min_repaired": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "Share of the battalion's tank TOE points that must be repaired before it leaves"}}},
+                                   "other_battalions": {"type": "object", "required": ["per_opstage"], "additionalProperties": false,
+                                                        "properties": {"per_opstage": {"type": "integer", "minimum": 1}}}}}},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "construction": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "railroad_ends": {"$ref": "common.schema.json#/$defs/hexId"},
+        "ports": {"type": "array", "items": {"type": "object", "required": ["place", "efficiency"], "additionalProperties": false,
+                  "properties": {"place": {"type": "string"}, "efficiency": {"type": "integer", "minimum": 0}, "notes": {"type": "array", "items": {"type": "string"}}}},
+                  "description": "Ports not at their listed efficiency"},
+        "minefields": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/hexId"}, "description": "Every printed minefield hex; minefield_sets says whose"},
+        "minefield_sets": {"type": "array", "description": "Each side's set-up minefields: the listed hexes plus more's count of the owner's choice in its placement (or, with no hexes, sites in the set's own placement); real and dummy are counts over the whole set, the owner choosing which site is which. All start unrevealed",
+                           "items": {"type": "object", "required": ["side", "real", "dummy"], "additionalProperties": false,
+                                     "anyOf": [{"required": ["hexes"]}, {"required": ["placement"]}],
+                                     "properties": {
+                                       "side": {"$ref": "common.schema.json#/$defs/side"},
+                                       "hexes": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/hexId"}},
+                                       "more": {"type": "object", "required": ["count", "placement"], "additionalProperties": false,
+                                                "properties": {"count": {"type": "integer", "minimum": 1}, "placement": {"$ref": "#/$defs/placement"}}},
+                                       "placement": {"$ref": "#/$defs/placement", "description": "With no hexes: where the set's fields go, in hexes a minefield could be built in (24.3x)"},
+                                       "beyond": {"type": "object", "required": ["of", "hexes"], "additionalProperties": false,
+                                                  "properties": {"of": {"$ref": "common.schema.json#/$defs/hexId"}, "hexes": {"type": "integer", "minimum": 0}},
+                                                  "description": "Only hexes more than this many hexes from of"},
+                                       "real": {"type": "integer", "minimum": 0}, "dummy": {"type": "integer", "minimum": 0},
+                                       "up_to": {"type": "boolean", "description": "real and dummy are maximums: the owner may lay fewer, or none"},
+                                       "notes": {"type": "array", "items": {"type": "string"}}}}},
+        "fortifications": {"type": "array", "items": {"type": "object", "required": ["placement", "level", "count"], "additionalProperties": false,
+                           "properties": {"placement": {"$ref": "#/$defs/placement"}, "level": {"type": "integer", "minimum": 1}, "count": {"type": "integer", "minimum": 1},
+                                          "side": {"$ref": "common.schema.json#/$defs/side", "description": "The player who chooses the hexes, on every row that leaves them to a player; absent where the row fills every hex it names"},
+                                          "up_to": {"type": "boolean", "description": "count is a maximum: the side may place fewer, or none (R-161). Absent: exactly count"}}}},
+        "roads_built": {"type": "array", "items": {"type": "string"}, "description": "Our sentences naming the unfinished roads/railways already built"},
+        "road_hexsides_built": {"type": "array", "uniqueItems": true, "items": {"$ref": "common.schema.json#/$defs/hexsideId"},
+                                "description": "Every unfinished-road hexside record (map/hexsides.json key) that starts the scenario as road; a seam hexside is both its edge records. Absent: none"},
+        "railroad_hexsides_built": {"type": "array", "uniqueItems": true, "items": {"$ref": "common.schema.json#/$defs/hexsideId"},
+                                    "description": "Every unfinished-railroad hexside record that starts the scenario as railroad, in order from the built line outward; a seam hexside is both its edge records. Absent: none"},
+        "railroad_destroyed": {"type": "array", "uniqueItems": true, "items": {"$ref": "common.schema.json#/$defs/hexId"},
+                               "description": "Railroad hexes that start the scenario destroyed (24.6x)"},
+        "pipeline_hexes_built": {"type": "array", "uniqueItems": true, "items": {"$ref": "common.schema.json#/$defs/hexId"},
+                                 "description": "Water pipeline hexes (52.2x) on the map at set-up, in order outward from the source; railroad hexes acting as pipeline are not listed. Absent: none"},
+        "railroad_pipeline_sources": {"type": "object", "additionalProperties": false, "minProperties": 1,
+                                      "properties": {"axis": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "common.schema.json#/$defs/hexId"}},
+                                                     "cw": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "common.schema.json#/$defs/hexId"}}},
+                                      "description": "Sides whose railroad hexes act as pipeline, each with the railroad hexes its water enters from; a side's railroad pipeline is the railroad hexes joined along the line to one of them. Absent: 52.22, every operating railroad hex is Commonwealth pipeline"},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "objective": {
+      "type": "object", "required": ["hold"], "additionalProperties": false,
+      "properties": {
+        "hold": {"$ref": "#/$defs/placement"},
+        "any_hex": {"type": "boolean", "description": "Holding any one hex of the place is enough"},
+        "count": {"type": "integer", "minimum": 1, "description": "Hold at least this many whole places of place_kinds inside hold (R-187)"},
+        "place_kinds": {"type": "array", "minItems": 1, "items": {"enum": ["village", "major-city", "oasis", "bir", "feature"]},
+                        "description": "The data/map/places.json kinds that count toward count"},
+        "counted_once": {"type": "array", "items": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/placeId"}},
+                         "description": "Places in one list count once toward count, held if any of them is"}
+      },
+      "dependentRequired": {"count": ["place_kinds"], "place_kinds": ["count"], "counted_once": ["count"]}
+    },
+    "supplyTrace": {"type": "object", "additionalProperties": false, "minProperties": 1,
+                    "description": "Land-only reading of a supply line (R-110): a route of any length a medium truck could follow from the unit's hex to any one of these, free of enemy units and of enemy ZOC unless a friendly unit is in the hex",
+                    "properties": {"places": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+                                   "hexes": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/hexId"}},
+                                   "sheet": {"enum": ["A", "B", "C", "D", "E"]}}},
+    "victory": {
+      "type": "object", "required": ["kind"], "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["levels", "points"]},
+        "levels": {"type": "array", "items": {"type": "object", "required": ["side", "level", "all_of"], "additionalProperties": false,
+                   "properties": {
+                     "side": {"$ref": "common.schema.json#/$defs/side"},
+                     "level": {"enum": ["tactical", "decisive", "strategic"]},
+                     "all_of": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/objective"}},
+                     "any_of": {"type": "array", "items": {"$ref": "#/$defs/objective"}, "description": "At least one of these as well"},
+                     "supply": {"type": "string", "description": "Our sentence: the supply condition the holding units must meet"},
+                     "supply_trace": {"$ref": "#/$defs/supplyTrace"}}}},
+        "points": {"type": "array", "items": {"type": "object", "required": ["axis", "cw"], "additionalProperties": false,
+                   "oneOf": [{"required": ["place"]}, {"required": ["hexes"]}],
+                   "properties": {"place": {"type": "string"}, "hexes": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/hexId"}},
+                                  "axis": {"type": "integer"}, "cw": {"type": "integer"}}}},
+        "margins": {"type": "array", "description": "Points victory: the level won by the side ahead, by margin of points",
+                    "items": {"type": "object", "required": ["min", "level"], "additionalProperties": false,
+                              "properties": {"min": {"type": "integer", "minimum": 0}, "level": {"enum": ["draw", "tactical", "decisive", "strategic"]},
+                                             "side": {"$ref": "common.schema.json#/$defs/side", "description": "This side wins the band's level whoever is ahead (R-184: The Long Retreat's zero band)"}}}},
+        "ratios": {"type": "array", "description": "Points victory by ratio (64.76): the side ahead wins the first row, top down, whose over its total divided by the other's exceeds; a total against zero takes the first row, equal totals the draw row",
+                   "items": {"type": "object", "required": ["over", "level"], "additionalProperties": false,
+                             "properties": {"over": {"type": "number", "minimum": 0}, "level": {"enum": ["draw", "tactical", "decisive", "strategic"]},
+                                            "printed": {"type": "string", "description": "The level's printed name"}}}},
+        "cut_off": {"type": "object", "required": ["side", "winner", "level", "trace"], "additionalProperties": false,
+                    "description": "Judged at the end, before the points: if no combat unit of side on the map has this trace, winner wins this level (R-185, 60.82)",
+                    "properties": {"side": {"$ref": "common.schema.json#/$defs/side"}, "winner": {"$ref": "common.schema.json#/$defs/side"},
+                                   "level": {"enum": ["tactical", "decisive", "strategic"]}, "trace": {"$ref": "#/$defs/supplyTrace"}}},
+        "points_supply": {"type": "object", "additionalProperties": false, "minProperties": 1,
+                          "description": "Under abstract supply (§32), the test each scoring side's holding units meet at the end (R-186); with the Logistics Game the printed condition stands",
+                          "properties": {"axis": {"type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1,
+                                         "properties": {"draw": {"const": true, "description": "Each holding combat unit is within 32.16 reach of a friendly supply unit at the end"},
+                                                        "trace": {"$ref": "#/$defs/supplyTrace"}}},
+                                         "cw": {"type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1,
+                                         "properties": {"draw": {"const": true, "description": "Each holding combat unit is within 32.16 reach of a friendly supply unit at the end"},
+                                                        "trace": {"$ref": "#/$defs/supplyTrace"}}}}},
+        "toe_on_sheet": {"type": "object", "required": ["level", "sheets"], "additionalProperties": false,
+                         "description": "Failing every levels row, each side totals the TOE strength points of its land units in hexes of its named sheet at the end; the larger total wins this level (R-183, 63.91)",
+                         "properties": {
+                           "level": {"enum": ["tactical", "decisive", "strategic"]},
+                           "sheets": {"type": "object", "required": ["axis", "cw"], "additionalProperties": false,
+                                      "properties": {"axis": {"enum": ["A", "B", "C", "D", "E"]}, "cw": {"enum": ["A", "B", "C", "D", "E"]}}},
+                           "exclude": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/unitId"}, "description": "OA units whose points are not counted"},
+                           "hq": {"type": "boolean", "description": "An HQ's own TOE points count"},
+                           "guns": {"type": "boolean", "description": "Gun TOE points (artillery, anti-tank, anti-aircraft) count beside infantry and armour"},
+                           "broken_down": {"type": "boolean", "description": "Broken-down tank points on the sheet, assigned to no unit, count for their owner"},
+                           "tie": {"enum": ["draw", "axis", "cw"], "description": "Equal totals: no victory (draw), or this side wins the level"}}},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "abstraction": {
+      "type": "object", "required": ["sources"], "additionalProperties": false,
+      "properties": {
+        "sources": {"$ref": "common.schema.json#/$defs/sources"},
+        "replaces": {"type": "object", "additionalProperties": false,
+                     "properties": {"axis": {"$ref": "#/$defs/side"}, "cw": {"$ref": "#/$defs/side"}},
+                     "description": "Each block given here replaces the same block of that side"},
+        "adds": {"type": "object", "additionalProperties": false,
+                 "properties": {"axis": {"$ref": "#/$defs/side"}, "cw": {"$ref": "#/$defs/side"}},
+                 "description": "Blocks given here are added to that side's (SPI says 'in addition')"},
+        "motorisation": {"$ref": "#/$defs/motorisation"},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

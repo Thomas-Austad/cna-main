@@ -61,7 +61,14 @@ This checkpoint supersedes the earlier missing-archive status for current source
 - The retained source notices state CC-BY-SA-4.0 for rules/rulings/text, CC0-1.0 for data, and MIT for tools/site/tests. SHA-256 values for `LICENSE`, `LICENSE-CODE`, `LICENSE-DATA`, `LICENSE-TEXT`, `ATTRIBUTION.md`, and `data/README.md` are recorded in the P00-02 source evidence. The print ZIP was unpacked only into a separate workspace reference directory; all 23 members are PDFs, and no page content was copied into Git.
 - The existing 24-component inventory covers all seven source SVG paths when checked with the project validator's `--asset` inputs. Its technical records are updated in `docs/planning/Rights_Inventory.csv`. The exact per-file SHA-256 ledger is `docs/evidence/P00-02-source-file-hashes.csv`.
 
-### Still pending
+### Still pending at the time of that earlier checkpoint
 
 - The source tree is preserved in workspace scratch but has not been added to remote `vendor/cna`; fresh-machine import and source-dependent checks remain unverified. P00-02 (#2) stays open.
 - The font license for 14 WOFF2 files seen in a separate previous local build remains unresolved; none is present in the exact source ZIP. Human rights/title review remains required before public-facing use. P00-05 (#5) stays open. This inventory does not determine legal rights or approve distribution.
+
+## Technical inventory after source import (2026-12-04)
+
+- The pinned upstream snapshot is now imported unchanged in this workspace at `vendor/cna`: 1,587 files / 10,021,050 bytes, source commit `c8769224721feb252cef530a2099cb44efbd6f28`, Git tree SHA-1 `56bfb4f6a5a89e1452e89a640347029765749c4a`. `scripts/cna_backlog.py verify-source` checks the complete tree against the manifest and per-file ledger. The archive ZIPs and print PDFs remain outside Git.
+- `docs/planning/Rights_Inventory.csv` now maps the imported rule/ruling text, docs/specs, data, tools/site/tests, dependency manifests and seven SVGs to their upstream paths and notices. The recorded upstream license statements and hashes are provenance facts only; no legal determination is made.
+- `scripts/rights_inventory.py validate` passed with 24 component records and 7 tracked SVG assets. The 14 WOFF2 files observed in a separate previous build are absent from this source archive; their license/notice remains unresolved.
+- Human rights/title review is still required before public-facing use or distribution. P00-05 (#5) remains open; this source inventory is not clearance or approval.

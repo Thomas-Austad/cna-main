@@ -1,0 +1,2 @@
+# Preserve the upstream snapshot byte-for-byte across clean checkouts.
+vendor/cna/** -text

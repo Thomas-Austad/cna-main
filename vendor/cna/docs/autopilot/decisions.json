@@ -1,0 +1,173 @@
+{
+  "_comment": "Open questions that are not rulings. Items in group 'copy' need Brian's printed copy and stay as read until he answers; the autopilot decides the rest (AUTOPILOT.md, Mission 4). tools/decisions_page.py merges these with every proposed rulings/R-nnn.md into build/decisions.html. Remove an item once its answer has landed.",
+  "groups": {
+    "copy": "Needs your printed copy (optional)",
+    "map": "The map",
+    "charts": "Charts and errata",
+    "site": "The site"
+  },
+  "items": [
+    {
+      "id": "map-river-classes",
+      "group": "copy",
+      "title": "Map E: which Delta channels are major rivers?",
+      "context": "The Delta branches and canals are printed at a middle width. We disagree with the second database on 72 hexsides (38 major→minor, 34 minor→major). Another 62 rows are the Fayum lake shore, the Nile running through a hex, or a channel the second database puts on the next hexside. All are left as read.",
+      "options": [
+        "My Terrain Key says which channels are major (see note)",
+        "Take the second database's classes for the 72 disputed hexsides",
+        "Leave them as read"
+      ]
+    },
+    {
+      "id": "map-hill-bands",
+      "group": "copy",
+      "title": "Hill bands: ridge or slope?",
+      "context": "Map E recorded 42 hill bands on rough ground as ridge, because the band lies on both sides of the hexside (the extractor's ridge rule). Measured the same way, 9 of Map D's 16 open hill-band rows are ridges (D2408|D2508, D2531|D2631, D2532|D2631, D2631|D2632, D2729|D2829, D2811|D2812, D2827|D2928, D2828|D2829, D2812|D2912; D3115|D3214 borderline).",
+      "options": [
+        "Two-sided bands are ridges: set Map D's 9 to match Map E",
+        "Bands are slopes: revert Map E's 42 to slope",
+        "My Terrain Key says something else (see note)"
+      ]
+    },
+    {
+      "id": "map-blue-railways",
+      "group": "copy",
+      "title": "Blue railways: finished or unfinished in 1940?",
+      "context": "#64 made the blue Matruh–Capuzzo–Tobruk line on Map C an unfinished railroad. The Benghazi–Barce line (Map A) and the coast line east of Matruh (Map D: Fuka, Baggush) are also blue on the scan but kept as railroad.",
+      "options": [
+        "Blue means unfinished everywhere: make A and D match C",
+        "Blue is just print colour: all three are railroad",
+        "Per line (see note)"
+      ]
+    },
+    {
+      "id": "map-c0323-up",
+      "group": "copy",
+      "title": "Which side is higher at C0323|C0423?",
+      "context": "Our band-side convention says C0323 is higher; the second database says C0423, a rough hill ringed by hachures. If the database is right, the convention needs a second look at depressions.",
+      "options": [
+        "C0323 is higher (our convention)",
+        "C0423 is higher: revisit the convention",
+        "Can't tell from my copy either"
+      ]
+    },
+    {
+      "id": "map-rows-as-read",
+      "group": "copy",
+      "title": "Rows the scan cannot settle",
+      "context": "A 33, B 112, C 22, D 50, E 207 rows are left as the extractor read them. Every key is in its sheet's EXTRACTION.md entry; only a physical copy can settle them.",
+      "options": [
+        "Leave them as read",
+        "I'll check my copy for a sheet (see note)"
+      ]
+    },
+    {
+      "id": "chart-2067",
+      "group": "copy",
+      "title": "SPI 20.67: where is the Axis replacement-type chart?",
+      "context": "It is not printed on either player chart set or the shared sheet in the archive.org scan (every chart heading on jp2 111–178 checked).",
+      "options": [
+        "My copy has it (see note for where)",
+        "Not in my copy either: record it as a known gap"
+      ]
+    },
+    {
+      "id": "chart-formations",
+      "group": "copy",
+      "title": "Formation charts 19.31–19.33: two low-confidence reads",
+      "context": "The symbol grids were read with less confidence in two spots (noted in data/tables/formation-organisation.json): the 5th Light's second infantry battalion, and which Ramcke battalion is the heavy-weapons one.",
+      "options": [
+        "Both reads are right",
+        "One or both are wrong (see note)"
+      ]
+    },
+    {
+      "id": "uc-german-cd-cpa",
+      "group": "copy",
+      "title": "German unit characteristics, ID codes c and d: CPA 30† or 30**?",
+      "context": "The German chart set (and the community scan) print the CPA of ID codes c and d as 30 with a dagger, which the 4.46c key never defines; the copy of the chart on the Commonwealth side prints 30 with a double asterisk (keeps its CPA whatever is assigned). Recorded as 30†. Same chart: ID code v prints a lone asterisk in the close-assault column, recorded as offence '*', defence blank.",
+      "options": [
+        "My copy prints 30** (or explains the dagger)",
+        "Leave as read"
+      ]
+    },
+    {
+      "id": "s60-el-grein",
+      "group": "copy",
+      "title": "Group One: which counter is the el Grein garrison?",
+      "context": "60.31 places an 'el Grein Garrison' at C1715. The Italian Minor Garrison sheet has no counter by that name; the only one not named for another place is EGUG, and the scenario data uses it. Unconfirmed.",
+      "options": [
+        "EGUG is el Grein",
+        "Another counter (say which)",
+        "Leave as read"
+      ]
+    },
+    {
+      "id": "ws-german-misaligned",
+      "group": "copy",
+      "title": "German Tank and Gun chart (4.49): three misaligned rows",
+      "context": "Both scans print Pz III E as 25, 1, -, 4, 3, 4/4, 3, 4/4, 3 across CPA to BAR, and 7.62cm Pak(R) and Marder III one cell short. Read as: Pz III E vulnerability -, armour 3, Off/Def 4/4, fuel 3, BAR 0; Pak(R) CPA 15 (like every towed gun), anti-armour 9, vul 2, Off/Def 1/1, fuel 1; Marder III CPA unknown, anti-armour 9, vul 2, armour 2, Off/Def 3/2, fuel 2, BAR 0. 5cm Pak 38 Off/Def printed 1½1, read 1/1.",
+      "options": [
+        "My copy agrees with the realignment",
+        "My copy differs (say how), or gives the Marder's CPA",
+        "Leave as read"
+      ]
+    },
+    {
+      "id": "oa-coastal-ship-tonnage",
+      "group": "copy",
+      "title": "Axis coastal ship counters: three of 1,000 tons and one of 2,000?",
+      "context": "56.31 puts each coastal ship's tonnage on its counter. We have no scan of the counter sheet; the VASSAL module (errata applied) has four: A, B and C at 1,000 tons, D at 2,000. Recorded so in data/tables/axis-coastal-ships.json.",
+      "options": [
+        "My counters agree",
+        "My counters differ (say how)",
+        "Leave as read"
+      ]
+    },
+    {
+      "id": "oa-warship-ratings",
+      "group": "copy",
+      "title": "Warship counters: gun and AA ratings",
+      "context": "30.12 prints each warship's gun and AA ratings on its counter. We have no scan of the counter sheet; the VASSAL module gives BB 6/12, CA 4/8, CL 3/6 (Ajax, Arethusa), CLAA 2/6 (Dido, Euryalus, Naiad), DD 1/2, except Airedale 1/1 and Bedouin and Marne 1/3, and the San Giorgio CL 2/6. Recorded so in data/tables/cw-fleet-schedule.json and data/oa/it.json.",
+      "options": [
+        "My counters agree",
+        "My counters differ (say how)",
+        "Leave as read"
+      ]
+    },
+    {
+      "id": "air-axis-br20-january-1942",
+      "group": "copy",
+      "title": "Axis air reinforcements, January 1942: how many BR20s?",
+      "context": "The Axis Airplane Reinforcement Chart (printed as 34.85 on the Axis chart sheet; now data/tables/axis-air-reinforcement-schedule.json) prints the January 1942 Italian BR20 count as the letter B on both scans. It is probably an 8 or a 6. Until answered the engine delivers none.",
+      "options": [
+        "My copy says 8",
+        "My copy says 6",
+        "My copy says something else (say what)",
+        "Leave as none"
+      ]
+    },
+    {
+      "id": "printed-flak-boxes",
+      "group": "copy",
+      "title": "Flak printed in the Tunis, Gabes, Tripoli and Tripolitania boxes",
+      "context": "41.85 says each west-edge box prints its own constant AA points. No scan of the SPI map is in hand, so data/tables/printed-flak.json reads them from the VASSAL redraw: Tunis 15, Gabes 10, Tripoli 25, Tripolitania 10. One community database has Tripoli at 26. Until answered the engine uses the redraw's values.",
+      "options": [
+        "My copy matches (15, 10, 25, 10)",
+        "My copy has Tripoli at 26, the rest match",
+        "My copy differs elsewhere (say which)"
+      ]
+    },
+    {
+      "id": "oa-40-9-heavy-weapons",
+      "group": "copy",
+      "title": "Is the 40/9 Bersaglieri battalion a heavy-weapons unit?",
+      "context": "R-179 types machine-gun and heavy-weapons units by their counter symbol, read from the VASSAL art. The Italian 40/9 Bersaglieri battalion is named a heavy-weapons battalion on the OA sheet and has ID code p (like III/65 and the 101st heavy-weapons battalions), but its VASSAL counter shows motorised infantry. It is recorded as heavy weapons.",
+      "options": [
+        "My counter shows heavy weapons: keep it",
+        "My counter shows motorised infantry: drop its infantry_type",
+        "Something else (see note)"
+      ]
+    }
+  ]
+}

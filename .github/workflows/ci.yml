@@ -42,12 +42,17 @@ jobs:
       - name: Validate rights inventory
         run: python scripts/rights_inventory.py validate
 
+      - name: Verify pinned vendor source tree
+        run: python scripts/cna_backlog.py verify-source
+
       - name: Validate all issue drafts
         run: python scripts/cna_backlog.py validate
 
       - name: Lint Python audit tools
         run: >-
           python -m ruff check --isolated
+          scripts/cna_source_import.py
+          scripts/test_cna_source_import.py
           scripts/rights_inventory.py
           scripts/test_rights_inventory.py
           scripts/traceability.py
@@ -57,16 +62,19 @@ jobs:
       - name: Check Python formatting
         run: >-
           python -m ruff format --isolated --check
+          scripts/cna_source_import.py
+          scripts/test_cna_source_import.py
           scripts/rights_inventory.py
           scripts/test_rights_inventory.py
           scripts/traceability.py
           scripts/test_issue_traceability.py
           scripts/test_ci_configuration.py
 
-      - name: Test source-independent repository checks
+      - name: Test repository checks
         run: >-
           python -m pytest
           scripts/test_cna_backlog.py
+          scripts/test_cna_source_import.py
           scripts/test_issue_traceability.py
           scripts/test_rights_inventory.py
           scripts/test_ci_configuration.py

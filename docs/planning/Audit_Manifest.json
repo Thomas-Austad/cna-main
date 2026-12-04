@@ -4,6 +4,19 @@
     "Campaign_for_North_Africa_Print_and_Play.zip": "395f02643aac28e1973946356000829e695a2d749adf9b70baef3617c764a10e"
   },
   "source_commit": "c8769224721feb252cef530a2099cb44efbd6f28",
+  "source_tree_sha1": "56bfb4f6a5a89e1452e89a640347029765749c4a",
+  "source_archive_root": "cna-main",
+  "source_file_hashes_sha256": "8baab6d6a31d4a5dfe7bfa501813272e8f1ba5a364436768d3ba2e266a41f786",
+  "source_file_count": 1587,
+  "source_total_bytes": 10021050,
+  "source_required_notices": [
+    "LICENSE",
+    "LICENSE-CODE",
+    "LICENSE-DATA",
+    "LICENSE-TEXT",
+    "ATTRIBUTION.md",
+    "data/README.md"
+  ],
   "pdf_count": 23,
   "pdf_pages": 988,
   "table_count": 78,

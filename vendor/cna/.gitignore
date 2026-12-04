@@ -1,0 +1,13 @@
+reference/
+node_modules/
+site/.vitepress/cache/
+site/.vitepress/dist/
+docs/learn/
+.venv
+__pycache__/
+.pytest_cache/
+/coverage.md
+.claude/worktrees/
+docs/outreach/
+build/
+tools/sources.private.json

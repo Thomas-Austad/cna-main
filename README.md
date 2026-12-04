@@ -18,33 +18,35 @@ The first playable milestone is a Land-only alpha of **Graziani's Offensive**, G
 
 ## Repository contents
 
-- `vendor/cna/` — local source extraction, currently untracked and not verified against the archive hashes; do not treat it as a pinned snapshot until P00-02 passes.
+- `vendor/cna/` — unmodified source snapshot at upstream commit `c8769224721feb252cef530a2099cb44efbd6f28`, verified against the archive pins, per-file ledger and Git tree hash. This records provenance and does not grant rights clearance.
 - `docs/planning/` — product scope, roadmap, backlog, source manifest, and rule traceability.
 - `docs/agent/` — engineering workflow, progress, issue drafts, and evidence.
-- `scripts/cna_backlog.py` — prepare, validate, reconcile, and publish the canonical task issue inventory.
+- `scripts/cna_backlog.py` — prepare, validate, reconcile, publish the canonical task issue inventory, import the pinned source archives, and verify `vendor/cna`.
 - `scripts/traceability.py` — verify all 145 task-to-issue links and the 1,736 source-case register against the source manifest.
-- `.github/workflows/ci.yml` — run the source-independent planning, traceability and rights checks on Windows and Linux.
+- `.github/workflows/ci.yml` — verify the pinned source tree and run planning, traceability, rights and importer checks on Windows and Linux.
 
-Source archive verification, final engine reuse/stack selection, and target hardware selection are tracked roadmap work. The current CI job does not include `test_product_scope.py` or `test_engine_reuse_audit.py`: both require `vendor/cna`, which is absent from a clean checkout until P00-02 restores and verifies the source. Their omission is a blocker, not a passing test result. Do not infer that source coverage or an upstream validator means game mechanics have been implemented.
+The CI source-tree check verifies the pinned files and notices; it does not run every upstream test or prove game behavior. Final engine reuse/stack selection and target hardware selection remain tracked roadmap work. Do not infer that source coverage or an upstream validator means game mechanics have been implemented.
 
 ## Local repository checks
 
-Install the pinned CI tools and run the same source-independent checks used by CI:
+Install the pinned CI tools and run the same repository checks used by CI:
 
 ```powershell
 python -m pip install --disable-pip-version-check --no-input -r requirements-ci.txt
+python scripts/cna_backlog.py import-source PATH_TO_INPUTS
+python scripts/cna_backlog.py verify-source
 python scripts/traceability.py validate
 python scripts/rights_inventory.py validate
 python scripts/cna_backlog.py validate
-python -m ruff check --isolated scripts/rights_inventory.py scripts/test_rights_inventory.py scripts/traceability.py scripts/test_issue_traceability.py scripts/test_ci_configuration.py
-python -m ruff format --isolated --check scripts/rights_inventory.py scripts/test_rights_inventory.py scripts/traceability.py scripts/test_issue_traceability.py scripts/test_ci_configuration.py
-python -m pytest scripts/test_cna_backlog.py scripts/test_issue_traceability.py scripts/test_rights_inventory.py scripts/test_ci_configuration.py
+python -m ruff check --isolated scripts/cna_source_import.py scripts/test_cna_source_import.py scripts/rights_inventory.py scripts/test_rights_inventory.py scripts/traceability.py scripts/test_issue_traceability.py scripts/test_ci_configuration.py
+python -m ruff format --isolated --check scripts/cna_source_import.py scripts/test_cna_source_import.py scripts/rights_inventory.py scripts/test_rights_inventory.py scripts/traceability.py scripts/test_issue_traceability.py scripts/test_ci_configuration.py
+python -m pytest scripts/test_cna_backlog.py scripts/test_cna_source_import.py scripts/test_issue_traceability.py scripts/test_rights_inventory.py scripts/test_ci_configuration.py
 ```
 
 ## Contribution and status
 
 Work proceeds through the ordered roadmap issues. Every change must cite its source cases/tables, use independent expected-value fixtures, preserve deterministic replay and hidden-information boundaries, and record checks and evidence. Do not close an issue or mark a gate passed until its acceptance criteria and any required human review are complete.
 
-The current `main` branch is unprotected. The solo delivery gate is to review the staged diff, run the applicable local checks, commit with the task ID, push normally, verify the Actions results for that exact pushed SHA, and leave the issue open if CI is red or pending. No branch-protection or security settings were changed. CI currently validates repository planning and traceability; it does not certify game rules or replace the source-dependent suite blocked on P00-02.
+The current `main` branch is unprotected. The solo delivery gate is to review the staged diff, run the applicable local checks, commit with the task ID, push normally, verify the Actions results for that exact pushed SHA, and leave the issue open if CI is red or pending. No branch-protection or security settings were changed. `import-source PATH_TO_INPUTS` requires the two pinned ZIPs outside the checkout; the print ZIP is checked as a reference archive and never extracted.
 
 Current environment, verified checks, blockers, next issue, and last pushed commit are recorded in [docs/agent/PROGRESS.md](docs/agent/PROGRESS.md). The project owner must sign off the product scope matrix before G0 is marked passed.

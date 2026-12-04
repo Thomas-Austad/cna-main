@@ -1,0 +1,32 @@
+{
+ "id": "M-019",
+ "target": "hexside",
+ "key": "M1105|M1205",
+ "before": {
+  "key": "M1105|M1205",
+  "a": "M1105",
+  "b": "M1205",
+  "side": null,
+  "features": [
+   "track"
+  ],
+  "up": null
+ },
+ "patches": [
+  {
+   "op": "remove",
+   "path": ""
+  }
+ ],
+ "seen": {
+  "scan": "scan:p187",
+  "crop": [
+   1100,
+   400,
+   250,
+   500
+  ],
+  "note": "under the printed 'Malta' title over open sea; no track or coast is printed there"
+ },
+ "superseded": false
+}
