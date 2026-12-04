@@ -1,5 +1,13 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-04 (P01-03 errata overlay implementation in progress)
+
+- Verified clean starting point was private default `main` at `6fd352bd6017a1c4b0dffe3cd857c5639b45685e`, matching `origin/main`. P01-02 (#9) had exact-SHA cross-platform CI and is closed. P01-03 (#10) is open and its prerequisites were reconciled to the approved private/release split.
+- Implemented a schema-validated RFC 6902 add/remove/replace overlay path from pristine source tables, deterministic effective-table JSON bundled into the client at build time (no runtime fetch), independent golden/test oracle, negative behavior, a local table viewer and CI wiring. No upstream file or original archive/PDF/font/art asset changed or was added.
+- `docs/evidence/P01-03-overlay-validation.md` captures source pin, exact errata mapping, cloud UI smoke, and test outputs. Seven relevant rule-source rows link to the overlay evidence, with all 1,736 rule cases still `unassessed`. Local checks pass; reviewed diff, commit and exact-SHA CI remain pending before any issue closure.
+- User-approved scope remains private/noncommercial. P00-05 (#5) human external rights/title/distribution review is a mandatory pre-release gate, not a blocker to verified private engineering; P00-07 target-PC benchmark is deferred to P11-10/G11 and remains unverified. No owner PC access or execution is authorized or sought.
+- Current next action: review and commit the passing implementation to the verified unprotected default `main` only if remote SHA remains `6fd352b…`. After exact-SHA cross-platform CI and evidence are recorded, reconcile #10; then continue to the next eligible roadmap issue.
+
 ## Current checkpoint — 2026-12-04 (P01-02 table manifest and schema readers)
 
 - Remote main was `4bfc37a39a02433f65f22f0931c8ed926c109fed` when P01-02 began. P01-01 (#8) was closed after exact-SHA [Actions run 47267006282](https://github.com/Thomas-Austad/cna-main/actions/runs/47267006282) passed on Ubuntu and Windows. Issue #9 is open with its dependency text reconciled to the approved private/release split; prerequisite issues #1–4 and #6 are closed. #5 remains the human pre-release rights/title gate; #7 remains open for owner-deferred target-PC measurements.

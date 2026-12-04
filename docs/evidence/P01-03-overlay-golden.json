@@ -1,0 +1,50 @@
+{
+  "base_sha256_by_table": {
+    "axis-replacement-pool": "019ea828b59fe7180a262eeab774b5ecb9457c93724d90e3cd422187896247c3",
+    "close-assault-results": "dabc80308f8ce680d369642bcfa4371244053a7af21ff0bc67e165562339d064",
+    "reinforcement-schedule": "7b7a2a055babb0d6efe81730e0bba8a79a1c75aa4822a09d68bbe24fc90285a4",
+    "replacement-conversion": "793b26bd2dd645db7c5288205ff03ac10a12a531f6c8ef86e9ee2d73130482ee",
+    "supply-dump-demolition": "fb8f0dcb10b7b28e0780750b2f4d76f4c1b21581c1979ef8d3896148e09716b8",
+    "terrain-effects": "854cbd7b73a3001be1baa0cfb0bcdcdb749898f5bfd1cfee02803307f68e9a25",
+    "weather": "1b9e46b7de161dc6f95b28f123918b10b9581b6f84389957fe13105f3e7b049a"
+  },
+  "effective_sha256_by_table": {
+    "axis-replacement-pool": "c444b9327783233152c294066ecd9c5b0efc97652fe45e29e0931e7b0cbaab4c",
+    "close-assault-results": "5f0809350a0bccb3c4100c8ac7397f221cf9a0d400913f8d8d2fca2f135dcb20",
+    "reinforcement-schedule": "973ccf03fc52021ac9165dd7bad05d83d8de7424bfdb36120d18f45df5a604dc",
+    "replacement-conversion": "c765bfe359864a8dd5d103fee5e23655670f678d399dac9a840daeb5ca61acb7",
+    "supply-dump-demolition": "2b8934ace05d7cc862c51bbf0063b73f3784f5fb9eb9e3148b78ef77b4823dcd",
+    "terrain-effects": "fe09e43e2a0a102c753762faa90b3ee205852f7e7b997b712b2d96517b469cb2",
+    "weather": "8fefec550b60fb4cee1d036ae8636ff723386a82c23cb170612cf1fc9fd1b83a"
+  },
+  "errata_ids_by_table": {
+    "axis-replacement-pool": [
+      "E-014"
+    ],
+    "close-assault-results": [
+      "E-008"
+    ],
+    "reinforcement-schedule": [
+      "E-035"
+    ],
+    "replacement-conversion": [
+      "E-012"
+    ],
+    "supply-dump-demolition": [
+      "E-032"
+    ],
+    "terrain-effects": [
+      "E-031"
+    ],
+    "weather": [
+      "E-025"
+    ]
+  },
+  "generation_method": "Independent RFC 6902 add/remove/replace interpreter over pristine source JSON and pinned errata documents; no production overlay code used.",
+  "operation_count": 16,
+  "source_pin": {
+    "commit": "c8769224721feb252cef530a2099cb44efbd6f28",
+    "git_tree": "56bfb4f6a5a89e1452e89a640347029765749c4a"
+  },
+  "table_count": 7
+}

@@ -70,6 +70,7 @@ def test_P00_06_workflow_runs_every_repository_test_file() -> None:
         "scripts/test_upstream_data_gate.py",
         "scripts/test_run_upstream_tests.py",
         "scripts/test_table_manifest.py",
+        "scripts/test_errata_overlays.py",
     ):
         assert path in content
 
@@ -101,6 +102,8 @@ def test_P00_06_workflow_lints_and_formats_the_audit_tools() -> None:
         "scripts/test_run_upstream_tests.py",
         "scripts/table_manifest.py",
         "scripts/test_table_manifest.py",
+        "scripts/errata_overlays.py",
+        "scripts/test_errata_overlays.py",
     ):
         assert path in content
 
@@ -126,3 +129,11 @@ def test_P01_02_workflow_checks_generated_manifest_and_strict_table_loaders() ->
     content = WORKFLOW.read_text(encoding="utf-8")
     assert "scripts/table_manifest.py --check" in content
     assert "../../scripts/test_table_manifest.py" in content
+
+
+def test_P01_03_workflow_checks_errata_overlay_artifact_and_application() -> None:
+    content = WORKFLOW.read_text(encoding="utf-8")
+    assert "scripts/errata_overlays.py --check" in content
+    assert "../../scripts/test_errata_overlays.py" in content
+    assert "scripts/errata_overlays.py" in content
+    assert "scripts/test_errata_overlays.py" in content

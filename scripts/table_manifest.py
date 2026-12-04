@@ -73,6 +73,34 @@ def _pointer(parts: tuple[object, ...]) -> str:
     )
 
 
+def validate_table_document(
+    table_id: str,
+    document: JSONValue,
+    schema_dir: pathlib.Path = SCHEMA_DIR,
+) -> None:
+    """Check a parsed document against its pinned table schema."""
+    schema_dir = pathlib.Path(schema_dir)
+    schema_path = schema_dir / f"{table_id}.schema.json"
+    if not schema_path.is_file():
+        raise TableLoadError(f"schema/{schema_path.name}: table schema is missing")
+    try:
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise TableLoadError(f"schema/{schema_path.name}: invalid JSON: {exc}") from exc
+    validator = Draft202012Validator(schema, registry=_registry(schema_dir))
+    errors = sorted(
+        validator.iter_errors(document),
+        key=lambda error: (tuple(map(str, error.absolute_path)), error.message),
+    )
+    if errors:
+        detail = "; ".join(
+            f"{_pointer(tuple(error.absolute_path))}: {error.message}"
+            for error in errors[:20]
+        )
+        more = f"; and {len(errors) - 20} more" if len(errors) > 20 else ""
+        raise TableLoadError(f"tables/{table_id}.json: {detail}{more}")
+
+
 def load_table(
     table_id: str,
     data_dir: pathlib.Path = DATA,
@@ -98,22 +126,7 @@ def load_table(
     if not isinstance(document, dict):
         raise TableLoadError(f"tables/{table_path.name} /: expected an object")
 
-    try:
-        schema = json.loads(schema_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise TableLoadError(f"schema/{schema_path.name}: invalid JSON: {exc}") from exc
-    validator = Draft202012Validator(schema, registry=_registry(schema_dir))
-    errors = sorted(
-        validator.iter_errors(document),
-        key=lambda error: (tuple(map(str, error.absolute_path)), error.message),
-    )
-    if errors:
-        detail = "; ".join(
-            f"{_pointer(tuple(error.absolute_path))}: {error.message}"
-            for error in errors[:20]
-        )
-        more = f"; and {len(errors) - 20} more" if len(errors) > 20 else ""
-        raise TableLoadError(f"tables/{table_path.name}: {detail}{more}")
+    validate_table_document(table_id, document, schema_dir)
 
     return ValidatedTable(
         table_id=table_id,

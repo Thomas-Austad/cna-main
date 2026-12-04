@@ -33,7 +33,7 @@
 4.26,restated,rules/50-stacking-and-zoc.md,49,Stacking points,,unassessed,,,,,
 4.41,omitted,rules/00-overview.md,39,How to read this edition,"rules/00-overview.md:39: subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",unassessed,,,,,
 4.42,restated,rules/70-organisation.md,314,Reinforcements,,unassessed,,,,,
-4.43,omitted,rules/00-overview.md,39,How to read this edition,"rules/00-overview.md:39: subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: reinforcement-schedule
+4.43,omitted,rules/00-overview.md,39,How to read this edition,"rules/00-overview.md:39: subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: reinforcement-schedule; docs/evidence/P01-03-overlay-validation.md
 4.44,omitted,rules/00-overview.md,39,How to read this edition,"rules/00-overview.md:39: subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",unassessed,,,,,
 4.45,omitted,rules/00-overview.md,39,How to read this edition,"rules/00-overview.md:39: subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",unassessed,,,,,
 4.46,omitted,rules/00-overview.md,39,How to read this edition,"rules/00-overview.md:39: subsection heading and descriptions of the arrival charts (Reinforcement Schedules, O/A and characteristics charts); the arrival procedure itself is in [Organisation](70-organisation.md#reinforcements)",unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: unit-characteristics
@@ -107,7 +107,7 @@
 8.34,restated,rules/40-movement.md,99,Terrain,,unassessed,,,,,
 8.35,restated,rules/40-movement.md,99,Terrain,,unassessed,,,,,
 8.36,restated,rules/40-movement.md,99,Terrain,,unassessed,,,,,
-8.37,restated,rules/40-movement.md,117,Terrain,,unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: terrain-effects
+8.37,restated,rules/40-movement.md,117,Terrain,,unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: terrain-effects; docs/evidence/P01-03-overlay-validation.md
 8.41,restated,rules/40-movement.md,164,Special terrain,,unassessed,,,,,
 8.42,restated,rules/40-movement.md,164,Special terrain,,unassessed,,,,,
 8.43,restated,rules/40-movement.md,164,Special terrain,,unassessed,,,,,
@@ -366,7 +366,7 @@
 15.76,restated,rules/60-combat.md,675,Reading the CRT,,unassessed,,,,,
 15.77,restated,rules/60-combat.md,675,Reading the CRT,,unassessed,,,,,
 15.78,restated,rules/60-combat.md,675,Reading the CRT,,unassessed,,,,,
-15.79,restated,rules/60-combat.md,696,Reading the CRT,,unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: close-assault-results
+15.79,restated,rules/60-combat.md,696,Reading the CRT,,unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: close-assault-results; docs/evidence/P01-03-overlay-validation.md
 15.81,restated,rules/60-combat.md,727,Casualties {#casualties},,unassessed,,,,,
 15.82,restated,rules/60-combat.md,727,Casualties {#casualties},,unassessed,,,,,
 15.83,restated,rules/60-combat.md,727,Casualties {#casualties},,unassessed,,,,,
@@ -519,7 +519,7 @@
 20.0,omitted,rules/70-organisation.md,16,Organisation,rules/70-organisation.md:16: section headings and design commentary; the rules under them are restated below,unassessed,,,,,
 20.1,omitted,rules/70-organisation.md,16,Organisation,rules/70-organisation.md:16: section headings and design commentary; the rules under them are restated below,unassessed,,,,,
 20.2,restated,rules/70-organisation.md,334,Replacement points {#replacement-points},,unassessed,,,,,
-20.3,restated,rules/70-organisation.md,345,Replacement points {#replacement-points},,unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: replacement-conversion
+20.3,restated,rules/70-organisation.md,345,Replacement points {#replacement-points},,unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: replacement-conversion; docs/evidence/P01-03-overlay-validation.md
 20.4,omitted,rules/70-organisation.md,16,Organisation,rules/70-organisation.md:16: section headings and design commentary; the rules under them are restated below,unassessed,,,,,
 20.5,omitted,rules/70-organisation.md,16,Organisation,rules/70-organisation.md:16: section headings and design commentary; the rules under them are restated below,unassessed,,,,,
 20.6,omitted,rules/70-organisation.md,16,Organisation,rules/70-organisation.md:16: section headings and design commentary; the rules under them are restated below,unassessed,,,,,
@@ -554,7 +554,7 @@
 20.63,restated,rules/70-organisation.md,410,Axis planned replacements,,unassessed,,,,,
 20.64,restated,rules/70-organisation.md,410,Axis planned replacements,,unassessed,,,,,
 20.65,restated,rules/70-organisation.md,410,Axis planned replacements,,unassessed,,,,,
-20.66,restated,rules/70-organisation.md,426,Axis planned replacements,,unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: axis-replacement-pool
+20.66,restated,rules/70-organisation.md,426,Axis planned replacements,,unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: axis-replacement-pool; docs/evidence/P01-03-overlay-validation.md
 20.67,omitted,rules/70-organisation.md,435,Axis planned replacements,"rules/70-organisation.md:435: the Axis Replacement Point Type Limitations Chart has not been located in the scan (not on the Axis Replacement Pool page, jp2 175); to `data/` when found",unassessed,,,,,
 20.71,restated,rules/70-organisation.md,441,Commonwealth production {#commonwealth-production},,unassessed,,,,,
 20.72,restated,rules/70-organisation.md,441,Commonwealth production {#commonwealth-production},,unassessed,,,,,
@@ -847,7 +847,7 @@
 29.3,restated,rules/90-special.md,456,Weather,,unassessed,,,,,
 29.4,restated,rules/90-special.md,465,Weather,,unassessed,,,,,
 29.5,restated,rules/90-special.md,473,Weather,,unassessed,,,,,
-29.6,restated,rules/90-special.md,436,Weather,,unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: weather
+29.6,restated,rules/90-special.md,436,Weather,,unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: weather; docs/evidence/P01-03-overlay-validation.md
 29.7,restated,rules/90-special.md,448,Weather,,unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: foul-weather-location
 29.31,restated,rules/90-special.md,456,Weather,,unassessed,,,,,
 29.32,restated,rules/90-special.md,456,Weather,,unassessed,,,,,
@@ -1497,7 +1497,7 @@
 54.14,restated,rules/logistics/40-trucks-and-dumps.md,226,Blowing a dump,,unassessed,,,,,
 54.15,restated,rules/logistics/40-trucks-and-dumps.md,170,Supply dumps,,unassessed,,,,,
 54.16,restated,rules/logistics/40-trucks-and-dumps.md,170,Supply dumps,,unassessed,,,,,
-54.17,restated,rules/logistics/40-trucks-and-dumps.md,226,Blowing a dump,,unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: supply-dump-demolition
+54.17,restated,rules/logistics/40-trucks-and-dumps.md,226,Blowing a dump,,unassessed,"P01-02 (#9), source catalog only",scripts/table_manifest.py::load_table,scripts/test_table_manifest.py,,docs/data/table-manifest.json; tables: supply-dump-demolition; docs/evidence/P01-03-overlay-validation.md
 54.31,restated,rules/logistics/40-trucks-and-dumps.md,282,The Commonwealth railway,,unassessed,,,,,
 54.32,restated,rules/logistics/40-trucks-and-dumps.md,282,The Commonwealth railway,,unassessed,,,,,
 54.33,restated,rules/logistics/40-trucks-and-dumps.md,282,The Commonwealth railway,,unassessed,,,,,

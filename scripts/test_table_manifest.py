@@ -212,14 +212,28 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     assert len(rows) == 1736
     assert {row["implementation_status"] for row in rows} == {"unassessed"}
     assert len(references) == 119
+    overlay_cases = {
+        "4.43": "reinforcement-schedule",
+        "8.37": "terrain-effects",
+        "15.79": "close-assault-results",
+        "20.3": "replacement-conversion",
+        "20.66": "axis-replacement-pool",
+        "29.6": "weather",
+        "54.17": "supply-dump-demolition",
+    }
+    overlay_evidence = "docs/evidence/P01-03-overlay-validation.md"
     for case, table_ids in references.items():
         row = by_case[case]
         assert row["owner_or_issue"] == "P01-02 (#9), source catalog only"
         assert row["code_path"] == "scripts/table_manifest.py::load_table"
         assert row["tests"] == "scripts/test_table_manifest.py"
-        assert row["review_evidence"] == (
-            "docs/data/table-manifest.json; tables: " + ", ".join(sorted(table_ids))
+        expected_evidence = "docs/data/table-manifest.json; tables: " + ", ".join(
+            sorted(table_ids)
         )
+        if case in overlay_cases:
+            assert overlay_cases[case] in table_ids
+            expected_evidence += "; " + overlay_evidence
+        assert row["review_evidence"] == expected_evidence
 
 
 def _load_mutated(

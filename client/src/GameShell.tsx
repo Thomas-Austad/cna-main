@@ -1,4 +1,5 @@
 import { HexMap } from "./HexMap";
+import { TableViewer } from "./TableViewer";
 
 export function GameShell() {
   return (
@@ -19,8 +20,8 @@ export function GameShell() {
           <p className="eyebrow">Campaign workspace</p>
           <h1 id="workspace-title">A system built for the long game.</h1>
           <p className="intro">
-            This private shell establishes the local interface and rendering path.
-            No scenario data or rules are loaded yet.
+            This private shell now previews schema-validated source tables with
+            errata applied. No scenario or game rules are loaded yet.
           </p>
 
           <div className="status-card" aria-label="Current session status">
@@ -62,12 +63,14 @@ export function GameShell() {
             arrive through later verified work.
           </p>
         </section>
+
+        <TableViewer />
       </section>
 
       <footer className="footer-bar">
         <span>LOCAL SESSION</span>
         <span className="footer-divider" aria-hidden="true" />
-        <span>RULE ENGINE NOT CONNECTED</span>
+        <span>SOURCE DATA PREVIEW · RULE ENGINE NOT CONNECTED</span>
         <span className="footer-spacer" />
         <span>BUILD 0.1.0</span>
       </footer>
