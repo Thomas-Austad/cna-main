@@ -73,6 +73,8 @@ def test_P00_06_workflow_runs_every_repository_test_file() -> None:
         "scripts/test_errata_overlays.py",
         "scripts/test_map_pipeline.py",
         "scripts/test_oa_manifest.py",
+        "scripts/scenario_manifest.py",
+        "scripts/test_scenario_manifest.py",
     ):
         assert path in content
 
@@ -109,6 +111,8 @@ def test_P00_06_workflow_lints_and_formats_the_audit_tools() -> None:
         "scripts/test_map_pipeline.py",
         "scripts/oa_manifest.py",
         "scripts/test_oa_manifest.py",
+        "scripts/scenario_manifest.py",
+        "scripts/test_scenario_manifest.py",
     ):
         assert path in content
 
@@ -153,4 +157,13 @@ def test_P01_05_workflow_checks_the_generated_oa_catalog_after_sync() -> None:
     assert "../../scripts/test_oa_manifest.py -q -p no:cacheprovider" in content
     assert content.index("uv sync --locked --all-groups") < content.index(
         "../../scripts/test_oa_manifest.py -q -p no:cacheprovider"
+    )
+
+
+def test_P01_06_workflow_checks_scenario_catalog_after_sync() -> None:
+    content = WORKFLOW.read_text(encoding="utf-8")
+    assert "scenario_manifest.py --check" in content
+    assert "../../scripts/test_scenario_manifest.py -q -p no:cacheprovider" in content
+    assert content.index("uv sync --locked --all-groups") < content.index(
+        "../../scripts/test_scenario_manifest.py -q -p no:cacheprovider"
     )

@@ -1,0 +1,745 @@
+{
+  "schema_version": 1,
+  "source_pin": {
+    "commit": "c8769224721feb252cef530a2099cb44efbd6f28",
+    "tree": "56bfb4f6a5a89e1452e89a640347029765749c4a"
+  },
+  "merge_contract": {
+    "metadata": "Each scenario supplies its own id/name/group/sources/start/end and optional notes; parent metadata does not flow into a child.",
+    "top_level_blocks": "initiative, construction, victory and abstractions are whole-block replacements; missing blocks inherit as whole values.",
+    "sides": "Merge the axis/cw side maps, then replace each named side-level block as a whole. Do not recursively merge or concatenate values inside a block."
+  },
+  "input_sha256": {
+    "data/map/hexes.json": "ea99a78ccbee220bf318c9fd6ccab631fa96c118df7d9d0b9e94904e0978a568",
+    "data/map/hexsides.json": "124e6f943930f4fa718eb04fa1dc86b6089582aebfaff8fcb83f98ab30d98e6c",
+    "data/map/places.json": "87b000f6c57d276698ce31ea8346c674333a330df50d9c7496ab8b73eff0ce95",
+    "data/oa/cw.json": "456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2",
+    "data/oa/de.json": "fba90dad2f36f29aae58f099ad7596ecd007d3e04725d222d3b5388d16ae7b73",
+    "data/oa/it.json": "04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c",
+    "data/scenarios/campaign-game.json": "0cd3a0b599001600e295e151963f469443ef51254dd7a839d5e1e64e1656e60e",
+    "data/scenarios/desert-fox-campaign.json": "7f906c58f924b1c5c16c9282ad62ec49aef0fbafb9d46d82e3bc1e5cf61a3664",
+    "data/scenarios/grazianis-offensive.json": "2058f8b5bb6aa007439648704dce54737519ccf6e2f1ece2613ef762835271b7",
+    "data/scenarios/italian-campaign.json": "686058bce868d95826266972444c6f27d0067082738d054f74026d4ed9b80c42",
+    "data/scenarios/operation-crusader.json": "4b992cec9042e90fde42b4d449ee47e037f9fa20679ad01a882a616405a71cf2",
+    "data/scenarios/rommels-arrival.json": "13a15663bc2d78ddeace45870e140ab63de5d2f7e36029d67f00d08860de1b2a",
+    "data/scenarios/short-campaign-game.json": "6f5e316bd966851fcde809885035352bfcbbc72d358b2ba202bdbc8b27b3bbb6",
+    "data/scenarios/the-last-chance.json": "a2ef110ace9b074c09819ec6f1765c876a5fe70a30e9825ad4e8a8da8778582b",
+    "data/scenarios/the-long-retreat.json": "3a89a2e0b45be775b9ec75c9badc52a4db5266911253df31453898f6ee4b3e7e",
+    "data/schema/common.schema.json": "87fa08d921c1dcc65e03d7c0e7ba6f98de67303c1170ea07cf5117be5f78fe69",
+    "data/schema/oa.schema.json": "ee26d412d0331040052d69bf848d65f4c28ca6a400f840286737453e305608b1",
+    "data/schema/scenario.schema.json": "6b20d5a153fb2864a285afc7afcfc4fa53a5d0340124fd0dd86eb02956144702",
+    "data/tables/air-off-map-distances.json": "fe18d5101eefa96c8216ad029479b8aad36ff7f4106e5c2933dee7931a107862",
+    "data/tables/aircraft-characteristics.json": "3481bebf0d1ae866c9666acd65ef50ad91e050440bf01259d6298bc21414dfc3",
+    "data/tables/fixed-air-facilities.json": "a56f77c5dc07bdf506f21213f3ea29034f5c589b4244bc6745c31dcaa7da030d",
+    "data/tables/weapon-systems.json": "1d42754e43dba22328753ef449a895236fcbf08210a0fbc9646ee2b56e600dbe"
+  },
+  "scenario_ids": [
+    "scenario:campaign-game",
+    "scenario:desert-fox-campaign",
+    "scenario:grazianis-offensive",
+    "scenario:italian-campaign",
+    "scenario:operation-crusader",
+    "scenario:rommels-arrival",
+    "scenario:short-campaign-game",
+    "scenario:the-last-chance",
+    "scenario:the-long-retreat"
+  ],
+  "scenarios": {
+    "scenario:campaign-game": {
+      "extends": "scenario:grazianis-offensive",
+      "group": 5,
+      "start": {
+        "game_turn": 1,
+        "opstage": 1
+      },
+      "end": {
+        "game_turn": 111,
+        "opstage": 3
+      },
+      "source_sha256": "0cd3a0b599001600e295e151963f469443ef51254dd7a839d5e1e64e1656e60e",
+      "source_top_level_keys": [
+        "end",
+        "extends",
+        "group",
+        "id",
+        "name",
+        "notes",
+        "sources",
+        "start",
+        "victory"
+      ],
+      "resolved_sha256": "84c34770d4dcc4614551a2fdb616022ec699acfcecce32b6e00089cb59be924f",
+      "deployment_blocks_by_side": {
+        "axis": 26,
+        "cw": 16
+      },
+      "unit_entry_count": 80,
+      "unit_reference_count": 74,
+      "inheritance_chain": [
+        "scenario:grazianis-offensive",
+        "scenario:campaign-game"
+      ],
+      "block_provenance": {
+        "initiative": "scenario:grazianis-offensive",
+        "construction": "scenario:grazianis-offensive",
+        "victory": "scenario:campaign-game",
+        "abstractions": "scenario:grazianis-offensive",
+        "sides": {
+          "axis": {
+            "deployments": "scenario:grazianis-offensive",
+            "trucks": "scenario:grazianis-offensive",
+            "supply": "scenario:grazianis-offensive",
+            "repair": "scenario:grazianis-offensive",
+            "air": "scenario:grazianis-offensive",
+            "reinforcements": "scenario:grazianis-offensive",
+            "special": "scenario:grazianis-offensive"
+          },
+          "cw": {
+            "deployments": "scenario:grazianis-offensive",
+            "trucks": "scenario:grazianis-offensive",
+            "supply": "scenario:grazianis-offensive",
+            "repair": "scenario:grazianis-offensive",
+            "fleet": "scenario:grazianis-offensive",
+            "air": "scenario:grazianis-offensive",
+            "reinforcements": "scenario:grazianis-offensive",
+            "special": "scenario:grazianis-offensive"
+          }
+        }
+      },
+      "provided_blocks": [
+        "victory"
+      ],
+      "formation_reference_count": 6
+    },
+    "scenario:desert-fox-campaign": {
+      "extends": "scenario:rommels-arrival",
+      "group": 2,
+      "start": {
+        "game_turn": 26,
+        "opstage": 3
+      },
+      "end": {
+        "game_turn": 111,
+        "opstage": 3
+      },
+      "source_sha256": "7f906c58f924b1c5c16c9282ad62ec49aef0fbafb9d46d82e3bc1e5cf61a3664",
+      "source_top_level_keys": [
+        "end",
+        "extends",
+        "group",
+        "id",
+        "name",
+        "notes",
+        "sources",
+        "start",
+        "victory"
+      ],
+      "resolved_sha256": "319c29c73bd054a003f71020ea80208e44f6e183661d488eba9d10f80ffb7509",
+      "deployment_blocks_by_side": {
+        "axis": 6,
+        "cw": 10
+      },
+      "unit_entry_count": 75,
+      "unit_reference_count": 75,
+      "inheritance_chain": [
+        "scenario:rommels-arrival",
+        "scenario:desert-fox-campaign"
+      ],
+      "block_provenance": {
+        "initiative": "scenario:rommels-arrival",
+        "construction": "scenario:rommels-arrival",
+        "victory": "scenario:desert-fox-campaign",
+        "abstractions": "scenario:rommels-arrival",
+        "sides": {
+          "axis": {
+            "deployments": "scenario:rommels-arrival",
+            "trucks": "scenario:rommels-arrival",
+            "supply": "scenario:rommels-arrival",
+            "air": "scenario:rommels-arrival",
+            "reinforcements": "scenario:rommels-arrival",
+            "special": "scenario:rommels-arrival"
+          },
+          "cw": {
+            "deployments": "scenario:rommels-arrival",
+            "trucks": "scenario:rommels-arrival",
+            "supply": "scenario:rommels-arrival",
+            "repair": "scenario:rommels-arrival",
+            "air": "scenario:rommels-arrival",
+            "fleet": "scenario:rommels-arrival",
+            "reinforcements": "scenario:rommels-arrival",
+            "special": "scenario:rommels-arrival",
+            "broken_down": "scenario:rommels-arrival",
+            "release": "scenario:rommels-arrival",
+            "arrivals": "scenario:rommels-arrival"
+          }
+        }
+      },
+      "provided_blocks": [
+        "victory"
+      ],
+      "formation_reference_count": 0
+    },
+    "scenario:grazianis-offensive": {
+      "extends": null,
+      "group": 1,
+      "start": {
+        "game_turn": 1,
+        "opstage": 1
+      },
+      "end": {
+        "game_turn": 6,
+        "opstage": 3
+      },
+      "source_sha256": "2058f8b5bb6aa007439648704dce54737519ccf6e2f1ece2613ef762835271b7",
+      "source_top_level_keys": [
+        "abstractions",
+        "construction",
+        "end",
+        "group",
+        "id",
+        "initiative",
+        "name",
+        "notes",
+        "sides",
+        "sources",
+        "start",
+        "victory"
+      ],
+      "resolved_sha256": "859c1fd46078521a9c39aee7c01510c9fa73bc026ccfad7b8673a228929e0484",
+      "deployment_blocks_by_side": {
+        "axis": 26,
+        "cw": 16
+      },
+      "unit_entry_count": 80,
+      "unit_reference_count": 74,
+      "inheritance_chain": [
+        "scenario:grazianis-offensive"
+      ],
+      "block_provenance": {
+        "initiative": "scenario:grazianis-offensive",
+        "construction": "scenario:grazianis-offensive",
+        "victory": "scenario:grazianis-offensive",
+        "abstractions": "scenario:grazianis-offensive",
+        "sides": {
+          "axis": {
+            "deployments": "scenario:grazianis-offensive",
+            "trucks": "scenario:grazianis-offensive",
+            "supply": "scenario:grazianis-offensive",
+            "repair": "scenario:grazianis-offensive",
+            "air": "scenario:grazianis-offensive",
+            "reinforcements": "scenario:grazianis-offensive",
+            "special": "scenario:grazianis-offensive"
+          },
+          "cw": {
+            "deployments": "scenario:grazianis-offensive",
+            "trucks": "scenario:grazianis-offensive",
+            "supply": "scenario:grazianis-offensive",
+            "repair": "scenario:grazianis-offensive",
+            "fleet": "scenario:grazianis-offensive",
+            "air": "scenario:grazianis-offensive",
+            "reinforcements": "scenario:grazianis-offensive",
+            "special": "scenario:grazianis-offensive"
+          }
+        }
+      },
+      "provided_blocks": [
+        "abstractions",
+        "construction",
+        "initiative",
+        "sides.axis.air",
+        "sides.axis.deployments",
+        "sides.axis.reinforcements",
+        "sides.axis.repair",
+        "sides.axis.special",
+        "sides.axis.supply",
+        "sides.axis.trucks",
+        "sides.cw.air",
+        "sides.cw.deployments",
+        "sides.cw.fleet",
+        "sides.cw.reinforcements",
+        "sides.cw.repair",
+        "sides.cw.special",
+        "sides.cw.supply",
+        "sides.cw.trucks",
+        "victory"
+      ],
+      "formation_reference_count": 6
+    },
+    "scenario:italian-campaign": {
+      "extends": "scenario:grazianis-offensive",
+      "group": 1,
+      "start": {
+        "game_turn": 1,
+        "opstage": 1
+      },
+      "end": {
+        "game_turn": 20,
+        "opstage": 3
+      },
+      "source_sha256": "686058bce868d95826266972444c6f27d0067082738d054f74026d4ed9b80c42",
+      "source_top_level_keys": [
+        "end",
+        "extends",
+        "group",
+        "id",
+        "name",
+        "notes",
+        "sources",
+        "start",
+        "victory"
+      ],
+      "resolved_sha256": "f1c58499cc361ca623e064d6dc4f3c9b69d605390254e7bcbab45b62d334fc5d",
+      "deployment_blocks_by_side": {
+        "axis": 26,
+        "cw": 16
+      },
+      "unit_entry_count": 80,
+      "unit_reference_count": 74,
+      "inheritance_chain": [
+        "scenario:grazianis-offensive",
+        "scenario:italian-campaign"
+      ],
+      "block_provenance": {
+        "initiative": "scenario:grazianis-offensive",
+        "construction": "scenario:grazianis-offensive",
+        "victory": "scenario:italian-campaign",
+        "abstractions": "scenario:grazianis-offensive",
+        "sides": {
+          "axis": {
+            "deployments": "scenario:grazianis-offensive",
+            "trucks": "scenario:grazianis-offensive",
+            "supply": "scenario:grazianis-offensive",
+            "repair": "scenario:grazianis-offensive",
+            "air": "scenario:grazianis-offensive",
+            "reinforcements": "scenario:grazianis-offensive",
+            "special": "scenario:grazianis-offensive"
+          },
+          "cw": {
+            "deployments": "scenario:grazianis-offensive",
+            "trucks": "scenario:grazianis-offensive",
+            "supply": "scenario:grazianis-offensive",
+            "repair": "scenario:grazianis-offensive",
+            "fleet": "scenario:grazianis-offensive",
+            "air": "scenario:grazianis-offensive",
+            "reinforcements": "scenario:grazianis-offensive",
+            "special": "scenario:grazianis-offensive"
+          }
+        }
+      },
+      "provided_blocks": [
+        "victory"
+      ],
+      "formation_reference_count": 6
+    },
+    "scenario:operation-crusader": {
+      "extends": null,
+      "group": 3,
+      "start": {
+        "game_turn": 57,
+        "opstage": 3
+      },
+      "end": {
+        "game_turn": 65,
+        "opstage": 1
+      },
+      "source_sha256": "4b992cec9042e90fde42b4d449ee47e037f9fa20679ad01a882a616405a71cf2",
+      "source_top_level_keys": [
+        "abstractions",
+        "construction",
+        "end",
+        "group",
+        "id",
+        "initiative",
+        "name",
+        "notes",
+        "sides",
+        "sources",
+        "start",
+        "victory"
+      ],
+      "resolved_sha256": "d9ead7c73af25342ee7da926c74c5ee68f2d438001417e3fecec1c303e4f08d9",
+      "deployment_blocks_by_side": {
+        "axis": 20,
+        "cw": 24
+      },
+      "unit_entry_count": 82,
+      "unit_reference_count": 82,
+      "inheritance_chain": [
+        "scenario:operation-crusader"
+      ],
+      "block_provenance": {
+        "initiative": "scenario:operation-crusader",
+        "construction": "scenario:operation-crusader",
+        "victory": "scenario:operation-crusader",
+        "abstractions": "scenario:operation-crusader",
+        "sides": {
+          "axis": {
+            "deployments": "scenario:operation-crusader",
+            "trucks": "scenario:operation-crusader",
+            "supply": "scenario:operation-crusader",
+            "repair": "scenario:operation-crusader",
+            "air": "scenario:operation-crusader",
+            "fleet": "scenario:operation-crusader",
+            "reinforcements": "scenario:operation-crusader",
+            "special": "scenario:operation-crusader"
+          },
+          "cw": {
+            "deployments": "scenario:operation-crusader",
+            "trucks": "scenario:operation-crusader",
+            "supply": "scenario:operation-crusader",
+            "repair": "scenario:operation-crusader",
+            "air": "scenario:operation-crusader",
+            "fleet": "scenario:operation-crusader",
+            "reinforcements": "scenario:operation-crusader",
+            "special": "scenario:operation-crusader",
+            "broken_down": "scenario:operation-crusader"
+          }
+        }
+      },
+      "provided_blocks": [
+        "abstractions",
+        "construction",
+        "initiative",
+        "sides.axis.air",
+        "sides.axis.deployments",
+        "sides.axis.fleet",
+        "sides.axis.reinforcements",
+        "sides.axis.repair",
+        "sides.axis.special",
+        "sides.axis.supply",
+        "sides.axis.trucks",
+        "sides.cw.air",
+        "sides.cw.broken_down",
+        "sides.cw.deployments",
+        "sides.cw.fleet",
+        "sides.cw.reinforcements",
+        "sides.cw.repair",
+        "sides.cw.special",
+        "sides.cw.supply",
+        "sides.cw.trucks",
+        "victory"
+      ],
+      "formation_reference_count": 0
+    },
+    "scenario:rommels-arrival": {
+      "extends": null,
+      "group": 2,
+      "start": {
+        "game_turn": 26,
+        "opstage": 3
+      },
+      "end": {
+        "game_turn": 38,
+        "opstage": 3
+      },
+      "source_sha256": "13a15663bc2d78ddeace45870e140ab63de5d2f7e36029d67f00d08860de1b2a",
+      "source_top_level_keys": [
+        "abstractions",
+        "construction",
+        "end",
+        "group",
+        "id",
+        "initiative",
+        "name",
+        "notes",
+        "sides",
+        "sources",
+        "start",
+        "victory"
+      ],
+      "resolved_sha256": "7eb7da3df3a13a339afeaded4965a812ff7b1db2281c9a924de6a2adee1451a3",
+      "deployment_blocks_by_side": {
+        "axis": 6,
+        "cw": 10
+      },
+      "unit_entry_count": 75,
+      "unit_reference_count": 75,
+      "inheritance_chain": [
+        "scenario:rommels-arrival"
+      ],
+      "block_provenance": {
+        "initiative": "scenario:rommels-arrival",
+        "construction": "scenario:rommels-arrival",
+        "victory": "scenario:rommels-arrival",
+        "abstractions": "scenario:rommels-arrival",
+        "sides": {
+          "axis": {
+            "deployments": "scenario:rommels-arrival",
+            "trucks": "scenario:rommels-arrival",
+            "supply": "scenario:rommels-arrival",
+            "air": "scenario:rommels-arrival",
+            "reinforcements": "scenario:rommels-arrival",
+            "special": "scenario:rommels-arrival"
+          },
+          "cw": {
+            "deployments": "scenario:rommels-arrival",
+            "trucks": "scenario:rommels-arrival",
+            "supply": "scenario:rommels-arrival",
+            "repair": "scenario:rommels-arrival",
+            "air": "scenario:rommels-arrival",
+            "fleet": "scenario:rommels-arrival",
+            "reinforcements": "scenario:rommels-arrival",
+            "special": "scenario:rommels-arrival",
+            "broken_down": "scenario:rommels-arrival",
+            "release": "scenario:rommels-arrival",
+            "arrivals": "scenario:rommels-arrival"
+          }
+        }
+      },
+      "provided_blocks": [
+        "abstractions",
+        "construction",
+        "initiative",
+        "sides.axis.air",
+        "sides.axis.deployments",
+        "sides.axis.reinforcements",
+        "sides.axis.special",
+        "sides.axis.supply",
+        "sides.axis.trucks",
+        "sides.cw.air",
+        "sides.cw.arrivals",
+        "sides.cw.broken_down",
+        "sides.cw.deployments",
+        "sides.cw.fleet",
+        "sides.cw.reinforcements",
+        "sides.cw.release",
+        "sides.cw.repair",
+        "sides.cw.special",
+        "sides.cw.supply",
+        "sides.cw.trucks",
+        "victory"
+      ],
+      "formation_reference_count": 0
+    },
+    "scenario:short-campaign-game": {
+      "extends": "scenario:rommels-arrival",
+      "group": 5,
+      "start": {
+        "game_turn": 26,
+        "opstage": 3
+      },
+      "end": {
+        "game_turn": 111,
+        "opstage": 3
+      },
+      "source_sha256": "6f5e316bd966851fcde809885035352bfcbbc72d358b2ba202bdbc8b27b3bbb6",
+      "source_top_level_keys": [
+        "end",
+        "extends",
+        "group",
+        "id",
+        "name",
+        "notes",
+        "sources",
+        "start",
+        "victory"
+      ],
+      "resolved_sha256": "db2dabc7b652bea20514a7b2ad5c2e32217e99a4af77f21e90d4cbdffc455e9a",
+      "deployment_blocks_by_side": {
+        "axis": 6,
+        "cw": 10
+      },
+      "unit_entry_count": 75,
+      "unit_reference_count": 75,
+      "inheritance_chain": [
+        "scenario:rommels-arrival",
+        "scenario:short-campaign-game"
+      ],
+      "block_provenance": {
+        "initiative": "scenario:rommels-arrival",
+        "construction": "scenario:rommels-arrival",
+        "victory": "scenario:short-campaign-game",
+        "abstractions": "scenario:rommels-arrival",
+        "sides": {
+          "axis": {
+            "deployments": "scenario:rommels-arrival",
+            "trucks": "scenario:rommels-arrival",
+            "supply": "scenario:rommels-arrival",
+            "air": "scenario:rommels-arrival",
+            "reinforcements": "scenario:rommels-arrival",
+            "special": "scenario:rommels-arrival"
+          },
+          "cw": {
+            "deployments": "scenario:rommels-arrival",
+            "trucks": "scenario:rommels-arrival",
+            "supply": "scenario:rommels-arrival",
+            "repair": "scenario:rommels-arrival",
+            "air": "scenario:rommels-arrival",
+            "fleet": "scenario:rommels-arrival",
+            "reinforcements": "scenario:rommels-arrival",
+            "special": "scenario:rommels-arrival",
+            "broken_down": "scenario:rommels-arrival",
+            "release": "scenario:rommels-arrival",
+            "arrivals": "scenario:rommels-arrival"
+          }
+        }
+      },
+      "provided_blocks": [
+        "victory"
+      ],
+      "formation_reference_count": 0
+    },
+    "scenario:the-last-chance": {
+      "extends": null,
+      "group": 4,
+      "start": {
+        "game_turn": 102,
+        "opstage": 1
+      },
+      "end": {
+        "game_turn": 102,
+        "opstage": 3
+      },
+      "source_sha256": "a2ef110ace9b074c09819ec6f1765c876a5fe70a30e9825ad4e8a8da8778582b",
+      "source_top_level_keys": [
+        "abstractions",
+        "construction",
+        "end",
+        "group",
+        "id",
+        "initiative",
+        "name",
+        "notes",
+        "sides",
+        "sources",
+        "start",
+        "victory"
+      ],
+      "resolved_sha256": "3ce0d522af385c35114a27ed0166ff496dcd95c854099095e10d5db9a70d2aa2",
+      "deployment_blocks_by_side": {
+        "cw": 18,
+        "axis": 24
+      },
+      "unit_entry_count": 78,
+      "unit_reference_count": 77,
+      "inheritance_chain": [
+        "scenario:the-last-chance"
+      ],
+      "block_provenance": {
+        "initiative": "scenario:the-last-chance",
+        "construction": "scenario:the-last-chance",
+        "victory": "scenario:the-last-chance",
+        "abstractions": "scenario:the-last-chance",
+        "sides": {
+          "cw": {
+            "deployments": "scenario:the-last-chance",
+            "trucks": "scenario:the-last-chance",
+            "supply": "scenario:the-last-chance",
+            "repair": "scenario:the-last-chance",
+            "air": "scenario:the-last-chance",
+            "fleet": "scenario:the-last-chance",
+            "reinforcements": "scenario:the-last-chance",
+            "special": "scenario:the-last-chance"
+          },
+          "axis": {
+            "deployments": "scenario:the-last-chance",
+            "trucks": "scenario:the-last-chance",
+            "supply": "scenario:the-last-chance",
+            "repair": "scenario:the-last-chance",
+            "air": "scenario:the-last-chance",
+            "fleet": "scenario:the-last-chance",
+            "reinforcements": "scenario:the-last-chance",
+            "special": "scenario:the-last-chance",
+            "broken_down": "scenario:the-last-chance"
+          }
+        }
+      },
+      "provided_blocks": [
+        "abstractions",
+        "construction",
+        "initiative",
+        "sides.axis.air",
+        "sides.axis.broken_down",
+        "sides.axis.deployments",
+        "sides.axis.fleet",
+        "sides.axis.reinforcements",
+        "sides.axis.repair",
+        "sides.axis.special",
+        "sides.axis.supply",
+        "sides.axis.trucks",
+        "sides.cw.air",
+        "sides.cw.deployments",
+        "sides.cw.fleet",
+        "sides.cw.reinforcements",
+        "sides.cw.repair",
+        "sides.cw.special",
+        "sides.cw.supply",
+        "sides.cw.trucks",
+        "victory"
+      ],
+      "formation_reference_count": 1
+    },
+    "scenario:the-long-retreat": {
+      "extends": "scenario:the-last-chance",
+      "group": 4,
+      "start": {
+        "game_turn": 102,
+        "opstage": 1
+      },
+      "end": {
+        "game_turn": 110,
+        "opstage": 3
+      },
+      "source_sha256": "3a89a2e0b45be775b9ec75c9badc52a4db5266911253df31453898f6ee4b3e7e",
+      "source_top_level_keys": [
+        "end",
+        "extends",
+        "group",
+        "id",
+        "name",
+        "notes",
+        "sides",
+        "sources",
+        "start",
+        "victory"
+      ],
+      "resolved_sha256": "45d46a02542a4a1e51f19cd946a2db01645c6692452824f3b8fc915e6174ebb2",
+      "deployment_blocks_by_side": {
+        "cw": 18,
+        "axis": 24
+      },
+      "unit_entry_count": 78,
+      "unit_reference_count": 77,
+      "inheritance_chain": [
+        "scenario:the-last-chance",
+        "scenario:the-long-retreat"
+      ],
+      "block_provenance": {
+        "initiative": "scenario:the-last-chance",
+        "construction": "scenario:the-last-chance",
+        "victory": "scenario:the-long-retreat",
+        "abstractions": "scenario:the-last-chance",
+        "sides": {
+          "cw": {
+            "deployments": "scenario:the-last-chance",
+            "trucks": "scenario:the-last-chance",
+            "supply": "scenario:the-last-chance",
+            "repair": "scenario:the-last-chance",
+            "air": "scenario:the-last-chance",
+            "fleet": "scenario:the-last-chance",
+            "reinforcements": "scenario:the-long-retreat",
+            "special": "scenario:the-last-chance"
+          },
+          "axis": {
+            "deployments": "scenario:the-last-chance",
+            "trucks": "scenario:the-last-chance",
+            "supply": "scenario:the-last-chance",
+            "repair": "scenario:the-last-chance",
+            "air": "scenario:the-last-chance",
+            "fleet": "scenario:the-last-chance",
+            "reinforcements": "scenario:the-long-retreat",
+            "special": "scenario:the-long-retreat",
+            "broken_down": "scenario:the-last-chance"
+          }
+        }
+      },
+      "provided_blocks": [
+        "sides.axis.reinforcements",
+        "sides.axis.special",
+        "sides.cw.reinforcements",
+        "victory"
+      ],
+      "formation_reference_count": 1
+    }
+  }
+}

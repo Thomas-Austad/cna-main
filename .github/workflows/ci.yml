@@ -82,6 +82,8 @@ jobs:
           scripts/test_map_pipeline.py
           scripts/oa_manifest.py
           scripts/test_oa_manifest.py
+          scripts/scenario_manifest.py
+          scripts/test_scenario_manifest.py
 
       - name: Check Python formatting
         run: >-
@@ -107,6 +109,8 @@ jobs:
           scripts/test_map_pipeline.py
           scripts/oa_manifest.py
           scripts/test_oa_manifest.py
+          scripts/scenario_manifest.py
+          scripts/test_scenario_manifest.py
 
       - name: Test repository checks
         run: >-
@@ -147,6 +151,12 @@ jobs:
         run: |
           uv run --locked --all-groups python ../../scripts/oa_manifest.py --check
           uv run --locked --all-groups python -m pytest ../../scripts/test_oa_manifest.py -q -p no:cacheprovider
+
+      - name: Validate scenario inheritance catalog
+        working-directory: vendor/cna
+        run: |
+          uv run --locked --all-groups python ../../scripts/scenario_manifest.py --check
+          uv run --locked --all-groups python -m pytest ../../scripts/test_scenario_manifest.py -q -p no:cacheprovider
 
       - name: Check upstream maps
         working-directory: vendor/cna
