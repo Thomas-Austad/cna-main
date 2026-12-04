@@ -33,8 +33,18 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: client/.node-version
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
       - name: Install pinned CI tools
         run: python -m pip install --disable-pip-version-check --no-input -r requirements-ci.txt
+
+      - name: Install pinned upstream environment manager
+        run: python -m pip install --disable-pip-version-check --no-input uv==0.13.9
 
       - name: Validate task and source traceability
         run: python scripts/traceability.py validate
@@ -62,6 +72,7 @@ jobs:
           scripts/test_product_scope.py
           scripts/project_gates.py
           scripts/test_project_gates.py
+          scripts/test_upstream_data_gate.py
 
       - name: Check Python formatting
         run: >-
@@ -77,6 +88,7 @@ jobs:
           scripts/test_product_scope.py
           scripts/project_gates.py
           scripts/test_project_gates.py
+          scripts/test_upstream_data_gate.py
 
       - name: Test repository checks
         run: >-
@@ -88,3 +100,39 @@ jobs:
           scripts/test_rights_inventory.py
           scripts/test_ci_configuration.py
           scripts/test_product_scope.py
+          scripts/test_project_gates.py
+
+      - name: Install locked upstream source dependencies
+        working-directory: vendor/cna
+        run: uv sync --locked --all-groups
+
+      - name: Validate pinned upstream data
+        working-directory: vendor/cna
+        run: uv run --locked --all-groups python tools/check_data.py
+
+      - name: Check upstream maps
+        working-directory: vendor/cna
+        run: |
+          uv run --locked --all-groups python tools/map_build.py --check
+          uv run --locked --all-groups python tools/map_seams.py --check
+          uv run --locked --all-groups python tools/map_render.py --check
+
+      - name: Check upstream coverage snapshot
+        working-directory: vendor/cna
+        run: uv run --locked --all-groups python tools/check_coverage.py --sections 1-65
+
+      - name: Test validator tamper rejection
+        working-directory: vendor/cna
+        run: uv run --locked --all-groups python -m pytest ../../scripts/test_upstream_data_gate.py -q -p no:cacheprovider
+
+      - name: Run all locally runnable upstream tests
+        working-directory: vendor/cna
+        run: uv run --locked --all-groups python -m pytest -q -p no:cacheprovider
+
+      - name: Install locked game UI dependencies
+        working-directory: client
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build local game UI
+        working-directory: client
+        run: npm run build

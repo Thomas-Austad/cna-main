@@ -28,7 +28,7 @@ def test_P00_06_workflow_uses_read_only_permissions_and_windows_linux() -> None:
 def test_P00_06_external_actions_are_pinned_to_full_commits() -> None:
     content = WORKFLOW.read_text(encoding="utf-8")
     pins = re.findall(
-        r"^[ \t]+uses: ([^\s]+)@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)$",
+        r"^[ \t]+uses: ([^\s]+)@([0-9a-f]{40}) # (v\d+(?:\.\d+\.\d+)?)$",
         content,
         re.MULTILINE,
     )
@@ -42,6 +42,11 @@ def test_P00_06_external_actions_are_pinned_to_full_commits() -> None:
             "actions/setup-python",
             "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
             "v7.1.0",
+        ),
+        (
+            "actions/setup-node",
+            "249970729cb0ef3589644e2896645e5dc5ba9c38",
+            "v6",
         ),
     ]
 
@@ -62,6 +67,7 @@ def test_P00_06_workflow_runs_every_repository_test_file() -> None:
         "scripts/test_ci_configuration.py",
         "scripts/test_product_scope.py",
         "scripts/test_project_gates.py",
+        "scripts/test_upstream_data_gate.py",
     ):
         assert path in content
 
@@ -88,5 +94,23 @@ def test_P00_06_workflow_lints_and_formats_the_audit_tools() -> None:
         "scripts/test_product_scope.py",
         "scripts/project_gates.py",
         "scripts/test_project_gates.py",
+        "scripts/test_upstream_data_gate.py",
     ):
         assert path in content
+
+
+def test_P01_01_workflow_runs_clean_upstream_and_ui_checks() -> None:
+    content = WORKFLOW.read_text(encoding="utf-8")
+    for command in (
+        "uv sync --locked --all-groups",
+        "tools/check_data.py",
+        "tools/map_build.py --check",
+        "tools/map_seams.py --check",
+        "tools/map_render.py --check",
+        "tools/check_coverage.py --sections 1-65",
+        "scripts/test_upstream_data_gate.py",
+        "pytest -q -p no:cacheprovider",
+        "npm ci --ignore-scripts",
+        "npm run build",
+    ):
+        assert command in content

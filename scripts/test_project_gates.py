@@ -105,6 +105,9 @@ def test_canonical_policy_keeps_p00_05_review_at_release_and_allows_private_p00_
         encoding="utf-8"
     )
     draft = (ROOT / "docs/agent/issue-drafts/P00-07.md").read_text(encoding="utf-8")
+    benchmark = (ROOT / "docs/evidence/P00-07-owner-benchmark-deferral.md").read_text(
+        encoding="utf-8"
+    )
     dependencies = json.loads(
         (ROOT / "docs/agent/issue-drafts/dependencies.json").read_text(encoding="utf-8")
     )
@@ -117,11 +120,28 @@ def test_canonical_policy_keeps_p00_05_review_at_release_and_allows_private_p00_
     assert "pre-release gate" in roadmap
     assert "external rights/title and distribution review" in draft
     assert dependencies["P00-07"] == ["P00-03", "P00-04"]
+    assert "Bypass the benchmark and resume the autonomous development" in benchmark
+    assert "no longer a prerequisite for private work" in benchmark
+    assert "explicitly unverified" in benchmark
+    for task_id, prerequisites in dependencies.items():
+        if task_id.startswith("P01-"):
+            assert "P00-05" not in prerequisites
+            assert "P00-07" not in prerequisites
+    for task_id in ("P12-01", "P12-02", "P12-04", "P12-05", "P12-07"):
+        assert "P00-05" in dependencies[task_id]
 
 
-def test_p00_07_proposal_keeps_hardware_and_release_review_pending():
+def test_p00_07_proposal_pins_private_stack_and_defers_hardware_acceptance():
     proposal = (ROOT / "docs/planning/P00-07-architecture-proposal.md").read_text(
         encoding="utf-8"
+    )
+    manifest = json.loads((ROOT / "client/package.json").read_text(encoding="utf-8"))
+    lock = json.loads((ROOT / "client/package-lock.json").read_text(encoding="utf-8"))
+    vite_config = (ROOT / "client/vite.config.ts").read_text(encoding="utf-8")
+    client_sources = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in (ROOT / "client/src").glob("*")
+        if path.is_file()
     )
     entry = (ROOT / "prototype/renderer-benchmark/index.html").read_text(
         encoding="utf-8"
@@ -130,12 +150,25 @@ def test_p00_07_proposal_keeps_hardware_and_release_review_pending():
         encoding="utf-8"
     )
 
-    assert "final stack/version and hardware decisions remain open" in proposal
     assert (
-        "Target PC, display resolution, minimum memory, performance budget" in proposal
+        "target-PC renderer measurements and performance-budget measurement" in proposal
     )
-    assert "no target measurement" in proposal
-    assert "mandatory pre-release gate" in proposal
+    assert "not prerequisites to private engineering" in proposal
+    assert (
+        "No target-PC run, memory budget or performance acceptance is recorded"
+        in proposal
+    )
+    assert "mandatory human P00-05 release gate" in proposal
+    assert manifest["dependencies"]["react"] == "19.3.1"
+    assert manifest["devDependencies"]["typescript"] == "7.0.2"
+    assert manifest["devDependencies"]["vite"] == "8.4.1"
+    assert manifest["packageManager"] == "npm@11.21.3"
+    assert lock["lockfileVersion"] == 3
+    assert ".node-version" in vite_config or "127.0.0.1" in vite_config
+    assert "https://" not in client_sources
+    assert "fetch(" not in client_sources
+    assert "XMLHttpRequest" not in client_sources
+    assert "WebSocket" not in client_sources
     assert "Start 30-second run" in entry
     assert "Measurements describe this browser and machine only" in javascript
     assert "fetch(" not in javascript

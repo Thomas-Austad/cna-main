@@ -8,8 +8,8 @@ Development preserves source provenance and license terms. It does not simplify 
 
 - [Product scope matrix](docs/planning/Product_Scope_Matrix.md): required full-fidelity target, G4 alpha boundary, scenarios, module modes, player-count questions, platforms and open approvals.
 - [Development roadmap](docs/planning/Development_Roadmap.md): phase gates G0–G12 and acceptance criteria.
-- [Engine reuse decision](docs/planning/Engine_Reuse_ADR.md): provisional evidence-based reuse direction and fallback; exact stack selection remains P00-07.
-- [P00-07 architecture proposal](docs/planning/P00-07-architecture-proposal.md): private architecture options and unresolved stack/hardware decisions.
+- [Engine reuse decision](docs/planning/Engine_Reuse_ADR.md): evidence-based reuse direction and fallback.
+- [P00-07 architecture proposal](docs/planning/P00-07-architecture-proposal.md): exact private UI stack, runnable shell and deferred hardware-performance verification.
 - [Development backlog](docs/planning/Development_Backlog.csv): canonical 145 task IDs and linked GitHub issues.
 - [Rule traceability register](docs/planning/Rule_Traceability_Register.csv): case-level provenance, implementation, tests and evidence.
 - [Rights inventory](docs/planning/Rights_Inventory.csv): source, dependency, asset, license and distribution status by component.
@@ -23,11 +23,24 @@ The first playable milestone is a Land-only alpha of **Graziani's Offensive**, G
 - `docs/planning/` — product scope, roadmap, backlog, source manifest, and rule traceability.
 - `docs/agent/` — engineering workflow, progress, issue drafts, and evidence.
 - `prototype/renderer-benchmark/` — isolated, dependency-free Canvas 2D hex-renderer harness; it is not game behavior or a target-PC measurement.
+- `client/` — private React/Canvas 2D shell using a pinned Node/npm and package lock; no scenario data or rules engine is connected.
 - `scripts/cna_backlog.py` — prepare, validate, reconcile, publish the canonical task issue inventory, import the pinned source archives, and verify `vendor/cna`.
 - `scripts/traceability.py` — verify all 145 task-to-issue links and the 1,736 source-case register against the source manifest.
-- `.github/workflows/ci.yml` — verify the pinned source tree and run planning, traceability, rights and importer checks on Windows and Linux.
+- `.github/workflows/ci.yml` — verify the pinned source tree, run project and upstream source/map/coverage tests, test validator failure handling, and build the private UI on Windows and Linux.
 
-The CI source-tree check verifies the pinned files and notices; it does not run every upstream test or prove game behavior. Final engine reuse/stack selection and target hardware selection remain tracked roadmap work. Do not infer that source coverage or an upstream validator means game mechanics have been implemented.
+The upstream tests include an explicit skip when the optional VASSAL cache is absent. Neither source validation nor the UI shell proves game-rule implementation or fidelity. Target-PC performance and memory acceptance remain unverified and deferred to P11-10/G11; the owner's PC details are design references only. P00-05 human rights/title/distribution review remains mandatory before an external release.
+
+## Run the private UI shell
+
+With Node 26.14.0 and npm 11.21.3:
+
+```sh
+cd client
+npm ci --ignore-scripts --no-audit --no-fund
+npm run dev
+```
+
+The dev server binds to `127.0.0.1`. The shell draws only procedural neutral hex geometry and makes no external asset requests. It is not a playable game.
 
 ## Local repository checks
 
@@ -53,4 +66,4 @@ Work proceeds through the ordered roadmap issues. Every change must cite its sou
 
 The current `main` branch is unprotected. The solo delivery gate is to review the staged diff, run the applicable local checks, commit with the task ID, push normally, verify the Actions results for that exact pushed SHA, and leave the issue open if CI is red or pending. No branch-protection or security settings were changed. `import-source PATH_TO_INPUTS` requires the two pinned ZIPs outside the checkout; the print ZIP is checked as a reference archive and never extracted.
 
-Current environment, verified checks, blockers, next issue, and last pushed commit are recorded in [docs/agent/PROGRESS.md](docs/agent/PROGRESS.md). The owner approved the scope matrix as the engineering baseline on 2026-12-04; G0 remains open until its remaining criteria, including target-hardware acceptance, are demonstrated.
+Current environment, verified checks, blockers, next issue, and last pushed commit are recorded in [docs/agent/PROGRESS.md](docs/agent/PROGRESS.md). The owner approved the scope matrix as the engineering baseline and deferred target-PC performance measurement from private implementation on 2026-12-04. No formal G0 sign-off or external rights/title/distribution clearance is claimed.
