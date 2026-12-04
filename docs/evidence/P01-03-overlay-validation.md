@@ -100,7 +100,7 @@ git diff --check
   PASS
 ```
 
-All listed local checks are complete. The exact-commit GitHub Actions run and commit SHA remain pending.
+All listed local checks are complete. Initial exact-SHA [Actions run 47274474299](https://github.com/Thomas-Austad/cna-main/actions/runs/47274474299) failed on both OSes while collecting the overlay test from the generic root-test step: `jsonschema` is installed by the later upstream `uv sync`, so it was unavailable at collection time. The overlay check/tests now run after that pinned dependency install, and the CI configuration test asserts the order. The corrective commit and replacement exact-SHA run are pending; issue #10 remains open.
 
 ## Limits and gates
 

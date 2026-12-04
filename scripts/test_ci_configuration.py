@@ -137,3 +137,6 @@ def test_P01_03_workflow_checks_errata_overlay_artifact_and_application() -> Non
     assert "../../scripts/test_errata_overlays.py" in content
     assert "scripts/errata_overlays.py" in content
     assert "scripts/test_errata_overlays.py" in content
+    assert content.index("uv sync --locked --all-groups") < content.index(
+        "../../scripts/test_errata_overlays.py -q -p no:cacheprovider"
+    )

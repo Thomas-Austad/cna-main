@@ -114,7 +114,6 @@ jobs:
           scripts/test_product_scope.py
           scripts/test_project_gates.py
           scripts/test_run_upstream_tests.py
-          scripts/test_errata_overlays.py
 
       - name: Install locked upstream source dependencies
         working-directory: vendor/cna
