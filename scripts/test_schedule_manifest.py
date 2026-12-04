@@ -33,6 +33,31 @@ def _calendar() -> tuple[list[dict], dict[int, dict[str, int]]]:
     return _calendar_rows(dict(table.document))
 
 
+def test_january_1942_br20_count_stays_unresolved_in_catalog() -> None:
+    source = table_manifest.load_table("axis-air-reinforcement-schedule")
+    source_row = source.document["rows"][16]
+    source_item = source_row["arrivals"][11]
+
+    assert source_row["period"] == "Jan, 1942 (GT 63...66)"
+    assert source_item["aircraft"] == "BR20"
+    assert source_item["count_as_printed"] == "B"
+    assert source_item["count"] is None
+
+    manifest = load_catalog().manifest()
+    events = [
+        event
+        for event in manifest["air_events"]
+        if event["source_pointer"] == "/rows/16/arrivals/11"
+        and event["source_path"]
+        == "data/tables/axis-air-reinforcement-schedule.json"
+    ]
+
+    assert len(events) == 1
+    assert events[0]["aircraft_reference"] == "aircraft:it:b-r-20-cicogna"
+    assert events[0]["source_nation"] == "italian"
+    assert events[0]["count"] is None
+
+
 def test_schedule_catalog_matches_independent_source_golden() -> None:
     golden = _golden()
     catalog = load_catalog()
