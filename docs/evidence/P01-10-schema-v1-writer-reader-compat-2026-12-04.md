@@ -23,7 +23,8 @@ Local checks passed:
 - `cargo fmt --all -- --check`, `cargo test --locked`, and Clippy in `runtime/`: 8 tests passed (6 unit, 1 headless-entry integration, 1 schedule-application integration).
 - `cargo run --locked --bin cna-headless -- --self-test`: passed.
 - `git diff --check`.
+- Commit `4ab2e1e15cb3f0c2befed69825d815ddf8ad0965` passed exact-SHA Windows and Ubuntu CI in [Actions run 47405469591](https://github.com/Thomas-Austad/cna-main/actions/runs/47405469591).
 
 ## Limits and remaining acceptance
 
-This is an in-memory engine-reader test with a synthetic expected bundle identity. The migration is registered only by the test and is not a default runtime migration. It does not prove that a real historical game save is compatible with a current content bundle, does not migrate or overwrite a `FileSaveRepository` generation, and does not establish the incompatible-bundle comparison/migration report required by full P01-10 acceptance. The actual runtime entry-point self-test passed independently but does not exercise this legacy fixture. Keep #17 open; no G1/G2 or game-save compatibility claim is made. Exact-SHA CI for the resulting commit is pending.
+This is an in-memory engine-reader test with a synthetic expected bundle identity. The migration is registered only by the test and is not a default runtime migration. It does not prove that a real historical game save is compatible with a current content bundle, does not migrate or overwrite a `FileSaveRepository` generation, and does not establish the incompatible-bundle comparison/migration report required by full P01-10 acceptance. The actual runtime entry-point self-test passed independently but does not exercise this legacy fixture. Keep #17 open; no G1/G2 or game-save compatibility claim is made.
