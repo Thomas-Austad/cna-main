@@ -1,7 +1,7 @@
 use std::process::Command;
 
 #[test]
-fn headless_entry_point_checks_synthetic_command_publication_and_replay() {
+fn headless_entry_point_checks_synthetic_phase_command_publication_and_replay() {
     let output = Command::new(env!("CARGO_BIN_EXE_cna-headless"))
         .arg("--self-test")
         .output()
@@ -14,6 +14,6 @@ fn headless_entry_point_checks_synthetic_command_publication_and_replay() {
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        "headless command/save/replay transaction boundary passed"
+        "headless command/phase/save/replay transaction boundary passed"
     );
 }

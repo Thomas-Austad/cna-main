@@ -1,5 +1,13 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-04 (generic phase command persistence seam)
+
+- Reconciled public default `main` at `e8a9409c9cb092419286d578fcfdb057d0b5b0aa`; exact-SHA Actions run [47440779192](https://github.com/Thomas-Austad/cna-main/actions/runs/47440779192) passed on Windows and Ubuntu. This increment starts from that verified checkpoint.
+- Added a source-neutral runtime phase-command API with opaque IDs and an injected deterministic transition machine. The API validates source/current/target state, machine identity and permitted transitions, then writes a `phase.transition` event through the existing durable event store. Replay requires the same machine identity. It defines no actual game phase, ordering, effect or rule callback.
+- Extended the compiled headless self-test with an invented three-phase machine. It publishes two allowed transitions, rejects an unpermitted backward transition, verifies no in-memory or on-disk mutation (including save-directory entries), replays the exact save, and rejects a mismatched machine identity. All phase IDs and transitions are synthetic.
+- Local checks passed: runtime format check, **11** locked runtime tests, runtime Clippy with warnings denied, and `cargo run --locked --bin cna-headless -- --self-test`. The exact command and results are in `docs/evidence/P02-07-generic-phase-command-2026-12-04.md`.
+- This is an integration seam for P02-07/#24 and P02-10/#27 only. Their original acceptance remains open: no game phase effects, source-backed sequence traces, four-mode coverage, phase response queue, or scenario execution is claimed. #22/#24/#27 remain open; no issue, gate, or dependency edge was changed. G2 and playability are not claimed. Exact-SHA Actions evidence is recorded in the corresponding issue comments after push.
+
 ## Current checkpoint — 2026-12-04 (P02-02A caller-supplied location membership)
 
 - Reconciled the public default `main` at `1db7b5a210a3fa9ed7274e8f46e0d1e23c493813`; exact-SHA Actions run [47427299292](https://github.com/Thomas-Austad/cna-main/actions/runs/47427299292) passed on Windows and Ubuntu. The branch API reports `protected: false`; repository rulesets are empty. The remote remains aligned to this baseline, and no settings were changed.

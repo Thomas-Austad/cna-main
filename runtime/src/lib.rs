@@ -5,6 +5,7 @@
 //! Incomplete staging directories are ignored by readers; earlier generations
 //! remain available after an interrupted write.
 
+pub mod phase_command;
 pub mod schedule_application;
 
 use std::error::Error;
@@ -321,7 +322,50 @@ where
     }
 }
 
-/// Exercise the real file-backed command boundary with synthetic clock events.
+#[derive(Debug)]
+struct SyntheticPhaseMachine {
+    identity: String,
+    phases: std::collections::BTreeSet<phase_command::OpaquePhaseId>,
+    transitions:
+        std::collections::BTreeSet<(phase_command::OpaquePhaseId, phase_command::OpaquePhaseId)>,
+}
+
+impl SyntheticPhaseMachine {
+    fn new(
+        identity: impl Into<String>,
+        phases: impl IntoIterator<Item = phase_command::OpaquePhaseId>,
+        transitions: impl IntoIterator<
+            Item = (phase_command::OpaquePhaseId, phase_command::OpaquePhaseId),
+        >,
+    ) -> Self {
+        Self {
+            identity: identity.into(),
+            phases: phases.into_iter().collect(),
+            transitions: transitions.into_iter().collect(),
+        }
+    }
+}
+
+impl phase_command::PhaseTransitionMachine for SyntheticPhaseMachine {
+    fn identity(&self) -> &str {
+        &self.identity
+    }
+
+    fn contains_phase(&self, phase: &phase_command::OpaquePhaseId) -> bool {
+        self.phases.contains(phase)
+    }
+
+    fn allows_transition(
+        &self,
+        from: &phase_command::OpaquePhaseId,
+        to: &phase_command::OpaquePhaseId,
+    ) -> bool {
+        self.transitions.contains(&(from.clone(), to.clone()))
+    }
+}
+
+/// Exercise the real file-backed command boundary with synthetic clock and
+/// phase events.
 /// This is the headless executable's deterministic self-test entrypoint; it
 /// deliberately injects process-level failures around the publication rename.
 pub fn run_headless_transaction_self_test(root: &Path) -> Result<(), Box<dyn Error>> {
@@ -559,6 +603,129 @@ pub fn run_headless_transaction_self_test(root: &Path) -> Result<(), Box<dyn Err
         ) && stale_writer.store().version() == 0,
         "stale in-memory writer was not rejected without mutation",
     )?;
+
+    run_headless_phase_command_check(root, &bundle)?;
+
+    Ok(())
+}
+
+fn run_headless_phase_command_check(
+    root: &Path,
+    bundle: &cna_clock::event_log::BundleIdentity,
+) -> Result<(), Box<dyn Error>> {
+    use cna_clock::event_log::{EventLogError, EventStore};
+    use phase_command::{
+        OpaquePhaseId, PhaseCommand, PhaseState, apply_phase_command, load_phase_state,
+    };
+
+    let phase_start = OpaquePhaseId::new("synthetic.phase.start")?;
+    let phase_middle = OpaquePhaseId::new("synthetic.phase.middle")?;
+    let phase_end = OpaquePhaseId::new("synthetic.phase.end")?;
+    let machine = SyntheticPhaseMachine::new(
+        "synthetic.machine.v1",
+        [phase_start.clone(), phase_middle.clone(), phase_end.clone()],
+        [
+            (phase_start.clone(), phase_middle.clone()),
+            (phase_middle.clone(), phase_end.clone()),
+        ],
+    );
+
+    let phase_root = root.join("synthetic-phase-stream");
+    fs::create_dir(&phase_root)?;
+    let repository = FileSaveRepository::new(&phase_root)?;
+    let initial = PhaseState::new(&machine, phase_start.clone())?;
+    let mut durable = DurableEventStore::new(
+        repository.clone(),
+        EventStore::new(initial, bundle.clone())?,
+    )?;
+
+    let first = apply_phase_command(
+        &mut durable,
+        &machine,
+        "headless-phase-start-middle",
+        0,
+        PhaseCommand::new(phase_start.clone(), phase_middle.clone()),
+    )?;
+    if first.receipt.version != 1
+        || !matches!(first.publication, CommandPublication::Published(_))
+        || durable.store().state().current() != &phase_middle
+    {
+        return Err("synthetic phase transition was not durably published".into());
+    }
+
+    let state_before_rejection = durable.store().state().clone();
+    let transactions_before_rejection = durable.store().transactions().to_vec();
+    let version_before_rejection = durable.store().version();
+    let sequence_before_rejection = durable.store().next_event_sequence();
+    let save_before_rejection = repository.load_latest_json()?.json().to_owned();
+    let directory_entries = || -> Result<Vec<String>, io::Error> {
+        let mut names = Vec::new();
+        for entry in fs::read_dir(&phase_root)? {
+            names.push(entry?.file_name().to_string_lossy().into_owned());
+        }
+        names.sort_unstable();
+        Ok(names)
+    };
+    let directory_before_rejection = directory_entries()?;
+    let invalid = apply_phase_command(
+        &mut durable,
+        &machine,
+        "headless-phase-invalid-backward",
+        version_before_rejection,
+        PhaseCommand::new(phase_middle.clone(), phase_start.clone()),
+    );
+    let save_after_rejection = repository.load_latest_json()?.json().to_owned();
+    if !matches!(
+        invalid,
+        Err(DurableCommandError::Event(
+            EventLogError::ReducerRejected { .. }
+        ))
+    ) || durable.store().state() != &state_before_rejection
+        || durable.store().transactions() != transactions_before_rejection
+        || durable.store().version() != version_before_rejection
+        || durable.store().next_event_sequence() != sequence_before_rejection
+        || durable.store().save_json()? != save_before_rejection
+        || save_after_rejection != save_before_rejection
+        || directory_entries()? != directory_before_rejection
+    {
+        return Err("rejected synthetic phase transition changed memory or save".into());
+    }
+
+    let second = apply_phase_command(
+        &mut durable,
+        &machine,
+        "headless-phase-middle-end",
+        version_before_rejection,
+        PhaseCommand::new(phase_middle, phase_end.clone()),
+    )?;
+    if second.receipt.version != 2
+        || !matches!(second.publication, CommandPublication::Published(_))
+        || durable.store().state().current() != &phase_end
+    {
+        return Err("second synthetic phase transition was not durably published".into());
+    }
+
+    let committed = repository.load_latest_json()?;
+    let replayed = load_phase_state(committed.json(), bundle, &machine)?;
+    if replayed.state() != durable.store().state()
+        || replayed.transactions() != durable.store().transactions()
+        || replayed.version() != durable.store().version()
+        || replayed.save_json()? != committed.json()
+    {
+        return Err("synthetic phase save did not replay exactly".into());
+    }
+
+    let incompatible_machine = SyntheticPhaseMachine::new(
+        "synthetic.machine.v2",
+        machine.phases.iter().cloned(),
+        machine.transitions.iter().cloned(),
+    );
+    if !matches!(
+        load_phase_state(committed.json(), bundle, &incompatible_machine),
+        Err(EventLogError::InvalidSave(_))
+    ) {
+        return Err("phase replay accepted a mismatched injected machine identity".into());
+    }
 
     Ok(())
 }
