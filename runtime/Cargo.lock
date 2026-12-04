@@ -31,6 +31,7 @@ name = "cna-runtime"
 version = "0.1.0"
 dependencies = [
  "cna-clock",
+ "serde",
  "serde_json",
 ]
 

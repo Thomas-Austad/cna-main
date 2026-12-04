@@ -14,7 +14,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cna_clock::event_log::canonical_state_hash;
+use cna_clock::event_log::{EventLogError, EventStore, TransactionReceipt, canonical_state_hash};
 use serde_json::Value;
 
 static NEXT_STAGING_ID: AtomicU64 = AtomicU64::new(0);
@@ -93,6 +93,469 @@ impl CommittedSnapshot {
     }
 }
 
+/// What the save directory reported after its publication commit point.
+/// `NotObserved` is used for a generation found on disk, where this process
+/// cannot know how its parent directory was synced when it was first written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DirectorySyncStatus {
+    Synced,
+    Unsupported,
+    Failed(String),
+    NotObserved,
+}
+
+/// Result of publishing a fully staged save generation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveCommit {
+    snapshot: CommittedSnapshot,
+    directory_sync: DirectorySyncStatus,
+    post_publish_failure: Option<String>,
+}
+
+impl SaveCommit {
+    pub fn snapshot(&self) -> &CommittedSnapshot {
+        &self.snapshot
+    }
+
+    pub fn directory_sync(&self) -> &DirectorySyncStatus {
+        &self.directory_sync
+    }
+
+    /// A failure observed after the generation was already published.
+    /// Callers must treat the snapshot as committed even when this is set.
+    pub fn post_publish_failure(&self) -> Option<&str> {
+        self.post_publish_failure.as_deref()
+    }
+}
+
+#[derive(Debug)]
+pub enum DurableCommandError {
+    Event(EventLogError),
+    Storage(SaveStoreError),
+    StaleSaveVersion { memory: u64, disk: u64 },
+    MissingSaveVersion { memory: u64 },
+    DivergentSaveVersion { version: u64 },
+}
+
+impl Display for DurableCommandError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Event(error) => Display::fmt(error, formatter),
+            Self::Storage(error) => Display::fmt(error, formatter),
+            Self::StaleSaveVersion { memory, disk } => write!(
+                formatter,
+                "stale in-memory save version {memory}; disk has version {disk}"
+            ),
+            Self::MissingSaveVersion { memory } => write!(
+                formatter,
+                "in-memory save version {memory} has no committed disk generation"
+            ),
+            Self::DivergentSaveVersion { version } => write!(
+                formatter,
+                "in-memory and disk snapshots differ at version {version}"
+            ),
+        }
+    }
+}
+
+impl Error for DurableCommandError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Event(error) => Some(error),
+            Self::Storage(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandPublication {
+    Duplicate,
+    Published(SaveCommit),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DurableTransactionReceipt {
+    pub receipt: TransactionReceipt,
+    pub publication: CommandPublication,
+}
+
+struct PublicationCheckpoints<Before, After> {
+    before_publish: Before,
+    after_publish: After,
+}
+
+/// A single-writer command boundary that publishes a candidate save before it
+/// replaces authoritative in-memory state. The successful rename of the
+/// staged generation to its unique `save-*` name is the commit point.
+#[derive(Debug, Clone)]
+pub struct DurableEventStore<S> {
+    repository: FileSaveRepository,
+    store: EventStore<S>,
+}
+
+impl<S> DurableEventStore<S>
+where
+    S: Clone + serde::Serialize,
+{
+    pub fn new(
+        repository: FileSaveRepository,
+        store: EventStore<S>,
+    ) -> Result<Self, DurableCommandError> {
+        let durable = Self { repository, store };
+        durable.ensure_disk_matches_memory()?;
+        Ok(durable)
+    }
+
+    pub fn store(&self) -> &EventStore<S> {
+        &self.store
+    }
+
+    pub fn transact<Apply, Check>(
+        &mut self,
+        request_id: impl Into<String>,
+        expected_version: u64,
+        events: Vec<cna_clock::event_log::GameEvent>,
+        apply: Apply,
+        check: Check,
+    ) -> Result<DurableTransactionReceipt, DurableCommandError>
+    where
+        Apply: FnMut(&mut S, &cna_clock::event_log::LoggedEvent) -> Result<(), String>,
+        Check: FnMut(&S) -> Result<(), String>,
+    {
+        self.transact_with_checkpoints(
+            request_id,
+            expected_version,
+            events,
+            apply,
+            check,
+            PublicationCheckpoints {
+                before_publish: || Ok(()),
+                after_publish: || Ok(()),
+            },
+        )
+    }
+
+    fn transact_with_checkpoints<Apply, Check, Before, After>(
+        &mut self,
+        request_id: impl Into<String>,
+        expected_version: u64,
+        events: Vec<cna_clock::event_log::GameEvent>,
+        apply: Apply,
+        check: Check,
+        checkpoints: PublicationCheckpoints<Before, After>,
+    ) -> Result<DurableTransactionReceipt, DurableCommandError>
+    where
+        Apply: FnMut(&mut S, &cna_clock::event_log::LoggedEvent) -> Result<(), String>,
+        Check: FnMut(&S) -> Result<(), String>,
+        Before: FnOnce() -> io::Result<()>,
+        After: FnOnce() -> io::Result<()>,
+    {
+        self.ensure_disk_matches_memory()?;
+
+        // EventStore itself stages a transaction atomically. Cloning here
+        // extends that guarantee across the filesystem publication boundary.
+        let mut candidate = self.store.clone();
+        let receipt = candidate
+            .transact(request_id, expected_version, events, apply, check)
+            .map_err(DurableCommandError::Event)?;
+        if receipt.duplicate {
+            return Ok(DurableTransactionReceipt {
+                receipt,
+                publication: CommandPublication::Duplicate,
+            });
+        }
+
+        let json = candidate.save_json().map_err(DurableCommandError::Event)?;
+        let published = self
+            .repository
+            .commit_json_with_checkpoints(
+                candidate.version(),
+                &json,
+                checkpoints.before_publish,
+                checkpoints.after_publish,
+            )
+            .map_err(DurableCommandError::Storage)?;
+
+        // Rename succeeded, so publication has committed even if directory
+        // metadata sync or a later checkpoint reported a problem.
+        self.store = candidate;
+        Ok(DurableTransactionReceipt {
+            receipt,
+            publication: CommandPublication::Published(published),
+        })
+    }
+
+    fn ensure_disk_matches_memory(&self) -> Result<(), DurableCommandError> {
+        match self.repository.load_latest_json() {
+            Ok(snapshot) => {
+                if snapshot.version() != self.store.version() {
+                    return Err(DurableCommandError::StaleSaveVersion {
+                        memory: self.store.version(),
+                        disk: snapshot.version(),
+                    });
+                }
+                let memory_json = self.store.save_json().map_err(DurableCommandError::Event)?;
+                if memory_json != snapshot.json() {
+                    return Err(DurableCommandError::DivergentSaveVersion {
+                        version: self.store.version(),
+                    });
+                }
+                Ok(())
+            }
+            Err(SaveStoreError::NoCommittedSnapshot) if self.store.version() == 0 => Ok(()),
+            Err(SaveStoreError::NoCommittedSnapshot) => {
+                Err(DurableCommandError::MissingSaveVersion {
+                    memory: self.store.version(),
+                })
+            }
+            Err(error) => Err(DurableCommandError::Storage(error)),
+        }
+    }
+}
+
+/// Exercise the real file-backed command boundary with synthetic clock events.
+/// This is the headless executable's deterministic self-test entrypoint; it
+/// deliberately injects process-level failures around the publication rename.
+pub fn run_headless_transaction_self_test(root: &Path) -> Result<(), Box<dyn Error>> {
+    use cna_clock::TimePoint;
+    use cna_clock::clock_state::{
+        TurnClockSnapshot, advance_clock_event, reduce_clock_event, validate_clock_state,
+    };
+    use cna_clock::event_log::{BundleIdentity, EventStore, GameEvent, MigrationRegistry};
+    use serde_json::json;
+
+    fn require(condition: bool, message: &'static str) -> Result<(), Box<dyn Error>> {
+        if condition {
+            Ok(())
+        } else {
+            Err(message.into())
+        }
+    }
+
+    let bundle =
+        BundleIdentity::from_components(1, "a".repeat(64), "b".repeat(40), "c".repeat(40))?;
+    let initial = TurnClockSnapshot::new(
+        "scenario:headless-synthetic",
+        TimePoint::new(1, 1)?,
+        TimePoint::new(2, 3)?,
+        Some(TimePoint::new(1, 1)?),
+    )?;
+    let repository = FileSaveRepository::new(root)?;
+    let mut durable = DurableEventStore::new(
+        repository.clone(),
+        EventStore::new(initial.clone(), bundle.clone())?,
+    )?;
+
+    let first = durable.transact(
+        "headless-advance-1",
+        0,
+        vec![advance_clock_event()],
+        reduce_clock_event,
+        validate_clock_state,
+    )?;
+    require(
+        matches!(first.publication, CommandPublication::Published(_))
+            && durable.store().version() == 1,
+        "first command was not published",
+    )?;
+
+    let before = repository.load_latest_json()?;
+    let failed_before_publish = durable.transact_with_checkpoints(
+        "headless-advance-2",
+        1,
+        vec![advance_clock_event()],
+        reduce_clock_event,
+        validate_clock_state,
+        PublicationCheckpoints {
+            before_publish: || {
+                Err(io::Error::other(
+                    "synthetic interruption before publication",
+                ))
+            },
+            after_publish: || Ok(()),
+        },
+    );
+    require(
+        matches!(
+            failed_before_publish,
+            Err(DurableCommandError::Storage(SaveStoreError::Io { .. }))
+        ) && durable.store().version() == 1,
+        "pre-publication failure advanced authoritative state",
+    )?;
+    let preserved = repository.load_latest_json()?;
+    let preserved_replay = EventStore::<TurnClockSnapshot>::load_json(
+        preserved.json(),
+        &bundle,
+        &MigrationRegistry::new(),
+        reduce_clock_event,
+        validate_clock_state,
+    )?;
+    require(
+        preserved.version() == before.version()
+            && preserved_replay.state() == durable.store().state(),
+        "pre-publication failure damaged the prior committed save",
+    )?;
+
+    let retried = durable.transact(
+        "headless-advance-2",
+        1,
+        vec![advance_clock_event()],
+        reduce_clock_event,
+        validate_clock_state,
+    )?;
+    require(
+        matches!(retried.publication, CommandPublication::Published(_))
+            && durable.store().version() == 2,
+        "retry after pre-publication failure did not commit",
+    )?;
+
+    let generation_count = || -> Result<usize, io::Error> {
+        Ok(fs::read_dir(root)?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("save-"))
+            .count())
+    };
+    let generations_before_duplicate = generation_count()?;
+    let duplicate = durable.transact(
+        "headless-advance-2",
+        1,
+        vec![advance_clock_event()],
+        reduce_clock_event,
+        validate_clock_state,
+    )?;
+    require(
+        duplicate.receipt.duplicate
+            && duplicate.publication == CommandPublication::Duplicate
+            && generation_count()? == generations_before_duplicate,
+        "duplicate request wrote a new save generation",
+    )?;
+
+    let conflicting_duplicate = durable.transact(
+        "headless-advance-2",
+        2,
+        vec![GameEvent::new("clock.advance", json!({"different": true}))],
+        reduce_clock_event,
+        validate_clock_state,
+    );
+    require(
+        matches!(
+            conflicting_duplicate,
+            Err(DurableCommandError::Event(
+                EventLogError::RequestIdConflict(_)
+            ))
+        ) && durable.store().version() == 2
+            && generation_count()? == generations_before_duplicate,
+        "conflicting duplicate request changed authoritative or durable state",
+    )?;
+
+    let rejected = durable.transact(
+        "headless-rejected-command",
+        2,
+        vec![GameEvent::new("clock.advance", json!({"invalid": true}))],
+        reduce_clock_event,
+        validate_clock_state,
+    );
+    require(
+        matches!(
+            rejected,
+            Err(DurableCommandError::Event(
+                EventLogError::ReducerRejected { .. }
+            ))
+        ) && durable.store().version() == 2
+            && generation_count()? == generations_before_duplicate,
+        "rejected command changed authoritative or durable state",
+    )?;
+
+    let post_publish = durable.transact_with_checkpoints(
+        "headless-advance-3",
+        2,
+        vec![advance_clock_event()],
+        reduce_clock_event,
+        validate_clock_state,
+        PublicationCheckpoints {
+            before_publish: || Ok(()),
+            after_publish: || Err(io::Error::other("synthetic interruption after publication")),
+        },
+    )?;
+    let CommandPublication::Published(commit) = post_publish.publication else {
+        return Err("new command was unexpectedly treated as a duplicate".into());
+    };
+    require(
+        commit.post_publish_failure().is_some() && durable.store().version() == 3,
+        "post-publication failure was reported as an uncommitted command",
+    )?;
+
+    let committed = repository.load_latest_json()?;
+    let recovered = EventStore::<TurnClockSnapshot>::load_json(
+        committed.json(),
+        &bundle,
+        &MigrationRegistry::new(),
+        reduce_clock_event,
+        validate_clock_state,
+    )?;
+    require(
+        committed.version() == 3
+            && recovered.state() == durable.store().state()
+            && recovered.transactions() == durable.store().transactions(),
+        "published command did not reload and replay to authoritative state",
+    )?;
+
+    let stale_expected_version = durable.transact(
+        "headless-stale-expected-version",
+        2,
+        vec![advance_clock_event()],
+        reduce_clock_event,
+        validate_clock_state,
+    );
+    require(
+        matches!(
+            stale_expected_version,
+            Err(DurableCommandError::Event(EventLogError::VersionConflict {
+                expected: 2,
+                actual: 3
+            }))
+        ) && durable.store().version() == 3,
+        "stale command version was not rejected without mutation",
+    )?;
+
+    let stale_root = root.join("stale-writer");
+    fs::create_dir(&stale_root)?;
+    let stale_repository = FileSaveRepository::new(&stale_root)?;
+    let mut stale_writer = DurableEventStore::new(
+        stale_repository.clone(),
+        EventStore::new(initial.clone(), bundle.clone())?,
+    )?;
+    let mut external = EventStore::new(initial, bundle.clone())?;
+    for index in 0..2 {
+        external.transact(
+            format!("external-advance-{index}"),
+            external.version(),
+            vec![advance_clock_event()],
+            reduce_clock_event,
+            validate_clock_state,
+        )?;
+    }
+    let external_json = external.save_json()?;
+    stale_repository.commit_json(external.version(), &external_json)?;
+    let stale_result = stale_writer.transact(
+        "stale-writer-command",
+        0,
+        vec![advance_clock_event()],
+        reduce_clock_event,
+        validate_clock_state,
+    );
+    require(
+        matches!(
+            stale_result,
+            Err(DurableCommandError::StaleSaveVersion { memory: 0, disk: 2 })
+        ) && stale_writer.store().version() == 0,
+        "stale in-memory writer was not rejected without mutation",
+    )?;
+
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct FileSaveRepository {
     root: PathBuf,
@@ -121,12 +584,8 @@ impl FileSaveRepository {
     /// The caller supplies the event-store version so this boundary can stay
     /// independent of game-state types. Divergent saves with the same highest
     /// version are rejected by readers instead of choosing one arbitrarily.
-    pub fn commit_json(
-        &self,
-        version: u64,
-        json: &str,
-    ) -> Result<CommittedSnapshot, SaveStoreError> {
-        self.commit_json_with_checkpoint(version, json, || Ok(()))
+    pub fn commit_json(&self, version: u64, json: &str) -> Result<SaveCommit, SaveStoreError> {
+        self.commit_json_with_checkpoints(version, json, || Ok(()), || Ok(()))
     }
 
     /// Read the highest committed version. Incomplete staging directories are
@@ -172,12 +631,13 @@ impl FileSaveRepository {
         read_committed_snapshot(&directory, candidate.version, &candidate.digest)
     }
 
-    fn commit_json_with_checkpoint(
+    fn commit_json_with_checkpoints(
         &self,
         version: u64,
         json: &str,
         before_publish: impl FnOnce() -> io::Result<()>,
-    ) -> Result<CommittedSnapshot, SaveStoreError> {
+        after_publish: impl FnOnce() -> io::Result<()>,
+    ) -> Result<SaveCommit, SaveStoreError> {
         let encoded_version = validate_snapshot_envelope(json)?;
         if encoded_version != version {
             return Err(SaveStoreError::InvalidSnapshot(
@@ -191,7 +651,11 @@ impl FileSaveRepository {
 
         if let Some(existing) = read_if_present(&final_directory, version, &digest)? {
             if existing.json == json {
-                return Ok(existing);
+                return Ok(SaveCommit {
+                    snapshot: existing,
+                    directory_sync: DirectorySyncStatus::NotObserved,
+                    post_publish_failure: None,
+                });
             }
             return Err(SaveStoreError::CorruptCommittedSnapshot(
                 "generation name already contains different data",
@@ -228,15 +692,19 @@ impl FileSaveRepository {
 
         before_publish().map_err(|error| io_error("publishing complete save", error))?;
 
-        match fs::rename(&staging_directory, &final_directory) {
-            Ok(()) => {
-                sync_directory(&self.root)
-                    .map_err(|error| io_error("syncing save directory entry", error))?;
-            }
+        let directory_sync = match fs::rename(&staging_directory, &final_directory) {
+            Ok(()) => match sync_directory(&self.root) {
+                Ok(status) => status,
+                Err(error) => DirectorySyncStatus::Failed(error.to_string()),
+            },
             Err(error) => {
                 if let Some(existing) = read_if_present(&final_directory, version, &digest)? {
                     if existing.json == json {
-                        return Ok(existing);
+                        return Ok(SaveCommit {
+                            snapshot: existing,
+                            directory_sync: DirectorySyncStatus::NotObserved,
+                            post_publish_failure: None,
+                        });
                     }
                     return Err(SaveStoreError::CorruptCommittedSnapshot(
                         "concurrent generation contains different data",
@@ -244,9 +712,23 @@ impl FileSaveRepository {
                 }
                 return Err(io_error("publishing complete save", error));
             }
-        }
+        };
 
-        read_committed_snapshot(&final_directory, version, &digest)
+        // The rename above is the commit point: the fully staged generation is
+        // visible under its immutable final name. Failures after it cannot be
+        // reported as an uncommitted transaction.
+        let post_publish_failure = after_publish().err().map(|error| error.to_string());
+
+        Ok(SaveCommit {
+            snapshot: CommittedSnapshot {
+                version,
+                digest,
+                json: json.to_owned(),
+                directory: final_directory,
+            },
+            directory_sync,
+            post_publish_failure,
+        })
     }
 }
 
@@ -444,20 +926,21 @@ fn create_staging_directory(root: &Path) -> Result<PathBuf, SaveStoreError> {
 }
 
 #[cfg(unix)]
-fn sync_directory(path: &Path) -> io::Result<()> {
-    File::open(path)?.sync_all()
+fn sync_directory(path: &Path) -> io::Result<DirectorySyncStatus> {
+    File::open(path)?.sync_all()?;
+    Ok(DirectorySyncStatus::Synced)
 }
 
 #[cfg(windows)]
-fn sync_directory(_path: &Path) -> io::Result<()> {
+fn sync_directory(_path: &Path) -> io::Result<DirectorySyncStatus> {
     // Stable std APIs do not expose a portable Windows directory-handle flush.
     // The staged file contents are synced before publication.
-    Ok(())
+    Ok(DirectorySyncStatus::Unsupported)
 }
 
 #[cfg(not(any(unix, windows)))]
-fn sync_directory(_path: &Path) -> io::Result<()> {
-    Ok(())
+fn sync_directory(_path: &Path) -> io::Result<DirectorySyncStatus> {
+    Ok(DirectorySyncStatus::Unsupported)
 }
 
 fn is_lower_hex(value: &str, length: usize) -> bool {
@@ -549,7 +1032,7 @@ mod tests {
     fn save_store(
         repository: &FileSaveRepository,
         store: &EventStore<TurnClockSnapshot>,
-    ) -> Result<CommittedSnapshot, SaveStoreError> {
+    ) -> Result<SaveCommit, SaveStoreError> {
         let json = store
             .save_json()
             .map_err(|_| SaveStoreError::InvalidSnapshot("engine save serialization failed"))?;
@@ -579,7 +1062,7 @@ mod tests {
         let loaded_snapshot = repo.load_latest_json().unwrap();
         let loaded = load_clock(&loaded_snapshot, &bundle).unwrap();
 
-        assert_eq!(saved.version(), loaded_snapshot.version());
+        assert_eq!(saved.snapshot().version(), loaded_snapshot.version());
         assert_eq!(loaded.state(), store.state());
         assert_eq!(loaded.transactions(), store.transactions());
         assert_eq!(loaded.bundle_identity(), &bundle);
@@ -595,9 +1078,12 @@ mod tests {
 
         let new_store = make_store(2, bundle.clone());
         let new_json = new_store.save_json().unwrap();
-        let interrupted = repo.commit_json_with_checkpoint(new_store.version(), &new_json, || {
-            Err(io::Error::other("simulated process interruption"))
-        });
+        let interrupted = repo.commit_json_with_checkpoints(
+            new_store.version(),
+            &new_json,
+            || Err(io::Error::other("simulated pre-publication interruption")),
+            || Ok(()),
+        );
         assert!(matches!(interrupted, Err(SaveStoreError::Io { .. })));
 
         let recovered = repo.load_latest_json().unwrap();
@@ -627,7 +1113,7 @@ mod tests {
 
         let store = make_store(1, synthetic_bundle('a'));
         let saved = save_store(&repo, &store).unwrap();
-        fs::write(saved.directory().join(SNAPSHOT_FILE), b"{").unwrap();
+        fs::write(saved.snapshot().directory().join(SNAPSHOT_FILE), b"{").unwrap();
         assert!(matches!(
             repo.load_latest_json(),
             Err(SaveStoreError::CorruptCommittedSnapshot(_))
@@ -646,9 +1132,9 @@ mod tests {
         let store = make_store(1, synthetic_bundle('a'));
         let saved = save_store(&repo, &store).unwrap();
         let outside = temp.0.join("outside.json");
-        fs::write(&outside, saved.json()).unwrap();
-        fs::remove_file(saved.directory().join(SNAPSHOT_FILE)).unwrap();
-        symlink(outside, saved.directory().join(SNAPSHOT_FILE)).unwrap();
+        fs::write(&outside, saved.snapshot().json()).unwrap();
+        fs::remove_file(saved.snapshot().directory().join(SNAPSHOT_FILE)).unwrap();
+        symlink(outside, saved.snapshot().directory().join(SNAPSHOT_FILE)).unwrap();
 
         assert!(matches!(
             repo.load_latest_json(),
