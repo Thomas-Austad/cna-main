@@ -347,6 +347,81 @@ fn registered_schema_migration_loads_a_legacy_save() {
 }
 
 #[test]
+fn prior_public_schema_one_writer_save_migrates_and_replays() {
+    // This fixture was emitted by the public schema-1 writer at
+    // 98cf7145d06702ca87856d93060049a7a9f03f56. It contains only a synthetic
+    // counter state; it is not a historical or user-created game save.
+    let legacy = include_str!("fixtures/save-schema-v1-counter.json");
+    let legacy_before_read = legacy.to_owned();
+    let mut migrations = MigrationRegistry::new();
+    migrations.register(1, migrate_v1_to_v2).unwrap();
+
+    let loaded = EventStore::<CounterState>::load_json(
+        legacy,
+        &synthetic_bundle(),
+        &migrations,
+        reduce,
+        check,
+    )
+    .unwrap();
+    let expected = populated_store();
+    assert_eq!(loaded.state(), expected.state());
+    assert_eq!(loaded.version(), expected.version());
+    assert_eq!(loaded.next_event_sequence(), expected.next_event_sequence());
+    assert_eq!(loaded.transactions(), expected.transactions());
+    assert_eq!(loaded.state_hash().unwrap(), expected.state_hash().unwrap());
+
+    // The in-memory migration emits the same deterministic schema-2 save as a
+    // current writer, and that output opens again without migration.
+    let current_save = loaded.save_json().unwrap();
+    assert_eq!(current_save, expected.save_json().unwrap());
+    let reopened = EventStore::<CounterState>::load_json(
+        &current_save,
+        &synthetic_bundle(),
+        &MigrationRegistry::new(),
+        reduce,
+        check,
+    )
+    .unwrap();
+    assert_eq!(reopened.state(), expected.state());
+    assert_eq!(reopened.version(), expected.version());
+    assert_eq!(reopened.transactions(), expected.transactions());
+    assert_eq!(
+        reopened.state_hash().unwrap(),
+        expected.state_hash().unwrap()
+    );
+
+    // Loading is a read-only string API: rejected inputs cannot rewrite the
+    // original schema-1 fixture.
+    let mut tampered: Value = serde_json::from_str(legacy).unwrap();
+    tampered["transactions"][1]["events"][0]["payload"]["amount"] = json!(40);
+    assert!(matches!(
+        EventStore::<CounterState>::load_json(
+            &tampered.to_string(),
+            &synthetic_bundle(),
+            &migrations,
+            reduce,
+            check
+        ),
+        Err(EventLogError::InvalidSave(_))
+    ));
+
+    let mut future: Value = serde_json::from_str(legacy).unwrap();
+    future["schema_version"] = json!(SAVE_SCHEMA_VERSION + 1);
+    assert!(matches!(
+        EventStore::<CounterState>::load_json(
+            &future.to_string(),
+            &synthetic_bundle(),
+            &migrations,
+            reduce,
+            check
+        ),
+        Err(EventLogError::FutureSchema(version)) if version == SAVE_SCHEMA_VERSION + 1
+    ));
+    assert_eq!(legacy, legacy_before_read);
+}
+
+#[test]
 fn invalid_request_ids_event_types_and_future_schemas_fail_closed() {
     let mut store = EventStore::new(CounterState { value: 0 }, synthetic_bundle()).unwrap();
     assert!(matches!(
