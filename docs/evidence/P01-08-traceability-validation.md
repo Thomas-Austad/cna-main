@@ -2,14 +2,16 @@
 
 - Issue: https://github.com/Thomas-Austad/cna-main/issues/15
 - Source snapshot: `vendor/cna` at `c8769224721feb252cef530a2099cb44efbd6f28`, tree `56bfb4f6a5a89e1452e89a640347029765749c4a`.
-- Independent fixture: [`P01-08-spi-golden.json`](P01-08-spi-golden.json), SHA-256 `446e24ed8ffef05b20c0233ed1d1e9036232be8973a68e16dda5670c0e13b61e`.
-- Current register SHA-256: `e0d8ccf7d616eb3d2a22607c4e59161cabdd6105004f77a428fcc055289a77b0`.
+- Independent fixture: [`P01-08-spi-golden.json`](P01-08-spi-golden.json), SHA-256 `b221e02418051e7da1ec5a92da0175e7a5498d5dca8e095024b1181c87f05838`.
+- The fixture fingerprints normalized parsed register rows so Windows CRLF checkout conversion does not change the result.
 
 ## Verified source coverage
 
 The source-derived case list contains 1,736 IDs. The upstream coverage checker and the independent golden fixture show 1,572 cases with a primary `::: spi` badge, 164 omitted cases with reasons, 39 valid `::: spi-ref` tokens across 36 IDs, zero duplicate primary badges and zero uncovered cases. Ten IDs have both a primary and an omission badge; primary coverage takes precedence in the register, while the omitted badge and reason remain represented by the upstream source and badge-input hash.
 
 Every trace row matches its selected source badge location. The register has one unique row for each case and now includes `module`, `requirement_kind`, and `rule_version`, in addition to its implementation status, tests, ruling/errata and evidence columns. `module` names the source domain (`core`, `air`, `logistics`, or `scenarios`), not a selected runtime owner. `rule_version` is the exact pinned vendor source snapshot. `implementation_status` remains `unassessed` for all cases; this audit does not claim any rule behavior is implemented.
+
+The register fingerprint uses canonical parsed rows rather than checkout bytes, so Windows CRLF conversion does not alter the audit. A regression test rereads identical rows from a CRLF CSV.
 
 ## Individual omission review
 
@@ -43,7 +45,7 @@ From `vendor/cna` using the locked environment:
 
 ```text
 UV_PROJECT_ENVIRONMENT=/tmp/cna-upstream-venv UV_CACHE_DIR=/tmp/cna-uv-cache uv run --locked --all-groups python -m pytest ../../scripts -q -p no:cacheprovider
-  PASS: 114 passed
+  PASS: 115 passed
 UV_PROJECT_ENVIRONMENT=/tmp/cna-upstream-venv UV_CACHE_DIR=/tmp/cna-uv-cache uv run --locked --all-groups python tools/check_coverage.py --sections 1-65
   PASS: 1736 / 1736 (1572 primary, 164 omitted, 0 uncovered)
 ```
@@ -56,4 +58,4 @@ Ruff lint and formatting passed for the changed audit and schedule scripts. The 
 - P01-07 (#14) remains open. Its schedule catalog is a source-only import; exactly-once runtime execution is pending clock/phase/transaction work in P02-05 (#22), P02-07 (#24), and P02-10 (#27).
 - P00-07 target-PC measurements and budgets remain deferred and unverified. No target computer was accessed or benchmarked.
 - P00-05 (#5) remains a human pre-release rights/title/distribution gate. No legal clearance or external-release authorization is claimed.
-- Exact-SHA Actions for this checkpoint and issue #15 transition are pending; #15 must remain open until that exact commit passes required CI.
+- Initial exact-SHA [Actions run 47293260057](https://github.com/Thomas-Austad/cna-main/actions/runs/47293260057) passed on Ubuntu but failed on Windows because the first version fingerprinted raw CSV bytes. The code now fingerprints normalized parsed rows and includes the CRLF regression test; the corrective commit's exact-SHA Actions run is pending. Issue #15 remains open until that commit passes required CI.

@@ -37,7 +37,7 @@ python scripts/cna_backlog.py verify-source
 uv run --locked --all-groups python -m pytest ../../scripts/test_schedule_manifest.py -q -p no:cacheprovider
   PASS: 6 passed
 UV_PROJECT_ENVIRONMENT=/tmp/cna-upstream-venv UV_CACHE_DIR=/tmp/cna-uv-cache uv run --locked --all-groups python -m pytest ../../scripts -q -p no:cacheprovider
-  PASS: 114 passed in the combined P01-07/P01-08 checkpoint
+  PASS: 115 passed in the combined P01-07/P01-08 checkpoint
 python ../../scripts/schedule_manifest.py --check
   PASS: schedule-manifest --check: OK
 uv run --locked --all-groups python tools/check_data.py

@@ -135,6 +135,14 @@ def read_register(path: Path) -> list[dict[str, str]]:
     return rows
 
 
+def hash_register_rows(rows: list[dict[str, str]]) -> str:
+    """Hash the parsed register independently of checkout newline conventions."""
+    canonical = json.dumps(
+        rows, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
 def _normal_badges(
     badges_by_file: dict[str, list[dict[str, Any]]], case_ids: set[str]
 ) -> tuple[
@@ -401,9 +409,7 @@ def build_report() -> dict[str, Any]:
     ).hexdigest()
     inputs_sha256 = {
         "data/spi-cases.json": _sha256(CASES_PATH, "data/spi-cases.json"),
-        "docs/planning/Rule_Traceability_Register.csv": _sha256(
-            REGISTER_PATH, "Rule_Traceability_Register.csv"
-        ),
+        "normalized_trace_register_rows": hash_register_rows(trace_rows),
         "rules/coverage.md": _sha256(
             VENDOR_ROOT / "rules" / "coverage.md", "rules/coverage.md"
         ),

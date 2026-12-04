@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import csv
 import json
 import pathlib
 import sys
@@ -132,6 +133,22 @@ def test_bad_omission_classification_fails() -> None:
 
     with pytest.raises(audit.TraceAuditError, match="omission is not classified"):
         _build(cases, badges, rows, pin)
+
+
+def test_register_fingerprint_ignores_csv_checkout_line_endings(
+    tmp_path: pathlib.Path,
+) -> None:
+    rows = audit.read_register(audit.REGISTER_PATH)
+    fields = list(rows[0])
+    crlf_path = tmp_path / "register-crlf.csv"
+    with crlf_path.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\r\n")
+        writer.writeheader()
+        writer.writerows(rows)
+
+    parsed_crlf = audit.read_register(crlf_path)
+    assert parsed_crlf == rows
+    assert audit.hash_register_rows(parsed_crlf) == audit.hash_register_rows(rows)
 
 
 def test_missing_source_file_fails_without_mutation(
