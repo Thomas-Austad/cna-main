@@ -100,7 +100,9 @@ git diff --check
   PASS
 ```
 
-All listed local checks are complete. Initial exact-SHA [Actions run 47274474299](https://github.com/Thomas-Austad/cna-main/actions/runs/47274474299) failed on both OSes while collecting the overlay test from the generic root-test step: `jsonschema` is installed by the later upstream `uv sync`, so it was unavailable at collection time. The overlay check/tests now run after that pinned dependency install, and the CI configuration test asserts the order. The corrective commit and replacement exact-SHA run are pending; issue #10 remains open.
+All listed local checks are complete. Initial [Actions run 47274474299](https://github.com/Thomas-Austad/cna-main/actions/runs/47274474299) on `0338f7226b69f5c1302fee1abaf9b4504d53b3b4` failed on both OSes while collecting the overlay test from the generic root-test step: `jsonschema` is installed by the later upstream `uv sync`, so it was unavailable at collection time. The test now runs after that pinned dependency install, and the CI configuration test asserts the order.
+
+Corrective commit `002a5485619976b08b540fd1c227bbb411fa8e1c` passed exact-SHA [Actions run 47274791458](https://github.com/Thomas-Austad/cna-main/actions/runs/47274791458) on Ubuntu and Windows. Both jobs passed source traceability/rights checks, 54 repository tests, lint/format, the pinned vendor source/data checks, 78-table manifest and strict reader tests, seven overlay tests and artifact validation, map and coverage checks, malformed-input rejection, upstream tests (408 passed, 1 optional VASSAL-cache skip), and production UI build. The evidence follow-up commit still needs its own exact-SHA CI before issue #10 is closed.
 
 ## Limits and gates
 
