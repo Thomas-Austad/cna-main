@@ -20,7 +20,7 @@ The schema-1 fixture comes from the prior public writer at `98cf7145d06702ca8785
 - `engine/`: format, all 25 tests, and Clippy passed; engine source was unchanged by this checkpoint.
 - Migration integration tests publish and reload a valid synthetic save, compare replayed state/version/transactions, and assert the source file remains byte-identical. Tampered, future-schema, and unregistered schema inputs fail without adding a generation or changing the prior committed snapshot. Tests also reject symlink/directory sources and same-version conflicts or stale repository versions.
 - `rights_inventory.py validate`, `traceability.py validate`, and `cna_backlog.py validate` passed before the final evidence-only edit. The rights inventory recognized the existing `runtime/**` component; no dependency, source-data, notice, rule, asset, workflow, or repository-setting change was made.
-- Exact-SHA CI for the new implementation is pending.
+- Exact-SHA Actions run [47410772248](https://github.com/Thomas-Austad/cna-main/actions/runs/47410772248) passed both Windows and Ubuntu for implementation commit `4ea23ab40a33aacbd08b9ebcf731d96e8cb92e8f`.
 
 ## Limits and blockers
 
