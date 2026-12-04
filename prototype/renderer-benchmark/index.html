@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>CNA Renderer Benchmark Prototype</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, sans-serif;
+      }
+
+      body {
+        margin: 0 auto;
+        max-width: 1100px;
+        padding: 1rem;
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: min(68vh, 620px);
+        border: 1px solid #78806b;
+        background: #e7e6d8;
+      }
+
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin: 1rem 0;
+      }
+
+      button {
+        min-height: 2.5rem;
+        padding: 0.45rem 0.8rem;
+      }
+
+      pre {
+        min-height: 8rem;
+        overflow: auto;
+        padding: 1rem;
+        background: color-mix(in srgb, CanvasText 8%, Canvas);
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Hex renderer benchmark</h1>
+      <p>
+        Standalone Canvas 2D prototype. It draws a fixed procedural workload;
+        it is not the game and does not send results over the network.
+      </p>
+      <p id="environment"></p>
+      <canvas id="map" aria-label="Procedural hex grid benchmark"></canvas>
+      <div class="controls">
+        <button id="start" type="button">Start 30-second run</button>
+        <button id="cancel" type="button" disabled>Cancel run</button>
+        <button id="download" type="button" disabled>Download JSON</button>
+      </div>
+      <p id="status" role="status" aria-live="polite">Ready.</p>
+      <pre id="results" aria-label="Benchmark results">No run yet.</pre>
+      <p>
+        The run uses 10 seconds of warmup followed by 20 seconds of sampling.
+        Repeat three complete runs with the same browser, display, power mode,
+        and machine. Results only describe the machine that ran this page.
+      </p>
+    </main>
+    <script src="benchmark_core.js"></script>
+    <script src="benchmark.js"></script>
+  </body>
+</html>

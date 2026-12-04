@@ -90,6 +90,10 @@ def test_release_fails_closed_if_private_readiness_is_lost() -> None:
     assert not release_is_allowed(evidence, package_ready(), human_clearance())
 
 
+def test_release_passes_only_when_all_package_and_human_evidence_is_present() -> None:
+    assert release_is_allowed(private_ready(), package_ready(), human_clearance())
+
+
 def test_canonical_policy_keeps_p00_05_review_at_release_and_allows_private_p00_07():
     decision = (ROOT / "docs/evidence/P00-05-owner-gate-decision.md").read_text(
         encoding="utf-8"
@@ -113,3 +117,26 @@ def test_canonical_policy_keeps_p00_05_review_at_release_and_allows_private_p00_
     assert "pre-release gate" in roadmap
     assert "external rights/title and distribution review" in draft
     assert dependencies["P00-07"] == ["P00-03", "P00-04"]
+
+
+def test_p00_07_proposal_keeps_hardware_and_release_review_pending():
+    proposal = (ROOT / "docs/planning/P00-07-architecture-proposal.md").read_text(
+        encoding="utf-8"
+    )
+    entry = (ROOT / "prototype/renderer-benchmark/index.html").read_text(
+        encoding="utf-8"
+    )
+    javascript = (ROOT / "prototype/renderer-benchmark/benchmark.js").read_text(
+        encoding="utf-8"
+    )
+
+    assert "final stack/version and hardware decisions remain open" in proposal
+    assert (
+        "Target PC, display resolution, minimum memory, performance budget" in proposal
+    )
+    assert "no target measurement" in proposal
+    assert "mandatory pre-release gate" in proposal
+    assert "Start 30-second run" in entry
+    assert "Measurements describe this browser and machine only" in javascript
+    assert "fetch(" not in javascript
+    assert "XMLHttpRequest" not in javascript
