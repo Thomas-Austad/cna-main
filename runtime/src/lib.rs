@@ -5,6 +5,8 @@
 //! Incomplete staging directories are ignored by readers; earlier generations
 //! remain available after an interrupted write.
 
+pub mod schedule_application;
+
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 #[cfg(unix)]
