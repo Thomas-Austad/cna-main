@@ -3,6 +3,8 @@
 //! Callers pass source JSON bytes into the validators; the engine does not read
 //! files, consult wall-clock time, or access a network.
 
+pub mod event_log;
+
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 
