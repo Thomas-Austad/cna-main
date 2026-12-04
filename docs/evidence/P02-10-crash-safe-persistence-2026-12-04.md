@@ -13,7 +13,7 @@ This is a partial implementation record for [#27](https://github.com/Thomas-Aust
 
 ## Local verification
 
-Baseline remote `main`: `5270c32e098f263c2486c55d20701f0b5115b508`; prior exact-SHA Windows and Ubuntu CI: [run 47375182624](https://github.com/Thomas-Austad/cna-main/actions/runs/47375182624), passed before this checkpoint.
+Baseline remote `main`: `5270c32e098f263c2486c55d20701f0b5115b508`; prior exact-SHA Windows and Ubuntu CI: [run 47375182624](https://github.com/Thomas-Austad/cna-main/actions/runs/47375182624), passed before this checkpoint. Implementation commit: `43c83f21fcb434e4b33d04ccb66923ddc9a5be1f`; exact-SHA Windows and Ubuntu CI: [run 47380380345](https://github.com/Thomas-Austad/cna-main/actions/runs/47380380345), passed.
 
 Root repository validation also passed locally: traceability and SPI audits, rights inventory (28 components / 7 tracked assets), pinned source verification (1,587 files), backlog validation (145 drafts), content bundle and typed-quarantine checks, the 93 selected Python tests, and Ruff lint/format for the touched validation configuration. The repository CI tool pins were installed into an isolated `/tmp` virtual environment.
 
@@ -25,7 +25,7 @@ Commands run from `runtime/` using the repository-pinned Rust 1.100.1 toolchain:
 - `cargo run --locked --bin cna-headless -- --self-test` — passed: `headless synthetic save/replay passed`.
 - Compared `runtime/Cargo.lock` against `engine/Cargo.lock` — all 22 existing locked packages and checksums match; no registry package was added.
 
-These local runs exercised Linux only; Windows verification is pending exact-SHA CI. No exact-SHA run for this checkpoint exists until the commit is pushed and the workflow completes.
+These local runs exercised Linux only; the passing exact-SHA CI above additionally verified the runtime step on Windows and Ubuntu. The workflow produced no artifacts.
 
 The interruption test injects an error after a complete staging generation is synced but before publication; it confirms the prior save still replays and a later retry publishes the new state. It is a process-level fault injection, not a power-loss simulation.
 
