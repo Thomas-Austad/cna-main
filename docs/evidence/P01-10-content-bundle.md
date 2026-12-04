@@ -37,6 +37,8 @@ ruff format --isolated --check scripts/content_bundle.py scripts/test_content_bu
 
 Tests freeze an independent small-fixture hash, vary file creation order, reject source tampering and missing notices, exercise a one-file manifest diff, prove old manifests remain byte-identical after updates, fail a schema bump without a tested migration, verify registered migration test files are routed through the migration-test entry point, and verify failed updates leave current/history records untouched. Initial snapshots report that prior-manifest retention is not applicable.
 
+Exact-SHA [Actions run 47300175271](https://github.com/Thomas-Austad/cna-main/actions/runs/47300175271) passed both Ubuntu and Windows on commit `6734e6949e5171b4a369fce472cb4540331350e0`. It includes the source, rights, data, map, trace, test, UI-build, bundle-check and migration-test gates. The repository reported `private`, default branch `main`, and unprotected `main`; the commit was a verified fast-forward from `b18af7429f1db3f36b742e8c19c225811904e377`.
+
 ## Limits
 
 The repository does not yet implement a runtime save format or a loader that opens an older bundle. This checkpoint records stable bundle identities and retains manifests/provenance in Git history; it does not claim that existing game saves can be loaded or migrated. P01-10 remains open until the save/runtime integration defines and consumes the bundle ID. The migration report is a source/version inventory, not approval of a game-rule interpretation, license, title, or external distribution.
