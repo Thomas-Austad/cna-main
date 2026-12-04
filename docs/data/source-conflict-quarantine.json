@@ -1,0 +1,555 @@
+{
+  "schema_version": 1,
+  "stage": "P01-09A",
+  "scope": "source_conflict_inventory_only",
+  "runtime_calculation_guard": "not_claimed_by_stage_P01-09A",
+  "source_pin": {
+    "commit": "c8769224721feb252cef530a2099cb44efbd6f28",
+    "tree": "56bfb4f6a5a89e1452e89a640347029765749c4a"
+  },
+  "evidence_path": "docs/evidence/P01-09-source-fidelity-2026-12-04.md",
+  "records": [
+    {
+      "id": "national-id-codes",
+      "kind": "missing_source_value",
+      "state": "unresolved",
+      "summary": "Fourteen source records retain a null national ID code; the adaptation index prints dashes and supplies no code.",
+      "observations": [
+        {
+          "path": "vendor/cna/data/oa/cw.json",
+          "pointer": "/formations/38/units/0",
+          "expected_fields": {
+            "id": "unit:cw:lrdg-1",
+            "id_code": null
+          }
+        },
+        {
+          "path": "vendor/cna/data/oa/cw.json",
+          "pointer": "/formations/38/units/1",
+          "expected_fields": {
+            "id": "unit:cw:lrdg-2",
+            "id_code": null
+          }
+        },
+        {
+          "path": "vendor/cna/data/oa/de.json",
+          "pointer": "/formations/11/units/0",
+          "expected_fields": {
+            "id": "unit:de:dsa",
+            "id_code": null
+          }
+        },
+        {
+          "path": "vendor/cna/data/oa/de.json",
+          "pointer": "/formations/6/units/1",
+          "expected_fields": {
+            "id": "unit:de:rommel",
+            "id_code": null
+          }
+        },
+        {
+          "path": "vendor/cna/data/oa/it.json",
+          "pointer": "/formations/25/units/2",
+          "expected_fields": {
+            "id": "unit:it:iiim-tank-bn",
+            "id_code": null
+          }
+        },
+        {
+          "path": "vendor/cna/data/oa/it.json",
+          "pointer": "/formations/25/units/1",
+          "expected_fields": {
+            "id": "unit:it:iil-tank-bn",
+            "id_code": null
+          }
+        },
+        {
+          "path": "vendor/cna/data/oa/it.json",
+          "pointer": "/formations/25/units/0",
+          "expected_fields": {
+            "id": "unit:it:il-tank-bn",
+            "id_code": null
+          }
+        },
+        {
+          "path": "vendor/cna/data/oa/it.json",
+          "pointer": "/formations/25/units/3",
+          "expected_fields": {
+            "id": "unit:it:ivm-tank-bn",
+            "id_code": null
+          }
+        },
+        {
+          "path": "vendor/cna/data/oa/it.json",
+          "pointer": "/formations/25/units/8",
+          "expected_fields": {
+            "id": "unit:it:liim-tank-bn",
+            "id_code": null
+          }
+        },
+        {
+          "path": "vendor/cna/data/oa/it.json",
+          "pointer": "/formations/25/units/7",
+          "expected_fields": {
+            "id": "unit:it:lim-tank-bn",
+            "id_code": null
+          }
+        },
+        {
+          "path": "vendor/cna/data/oa/it.json",
+          "pointer": "/formations/20/units/22",
+          "expected_fields": {
+            "id": "unit:it:the-san-giorgio",
+            "id_code": null
+          }
+        },
+        {
+          "path": "vendor/cna/data/oa/it.json",
+          "pointer": "/formations/25/units/4",
+          "expected_fields": {
+            "id": "unit:it:vmtankbn",
+            "id_code": null
+          }
+        },
+        {
+          "path": "vendor/cna/data/oa/it.json",
+          "pointer": "/formations/25/units/5",
+          "expected_fields": {
+            "id": "unit:it:xiiim-tank-bn",
+            "id_code": null
+          }
+        },
+        {
+          "path": "vendor/cna/data/oa/it.json",
+          "pointer": "/formations/25/units/6",
+          "expected_fields": {
+            "id": "unit:it:xxim-tank-bn",
+            "id_code": null
+          }
+        }
+      ],
+      "evidence_anchor": "#missing-id-codes-and-weapon-name-aliases"
+    },
+    {
+      "id": "vv-toe-token",
+      "kind": "source_interpretation_conflict",
+      "state": "documented_non_weapon",
+      "summary": "The Italian vv TOE token is documented as an ID code, not mapped to a weapon row.",
+      "observations": [
+        {
+          "path": "docs/data/oa-manifest.json",
+          "pointer": "/unresolved_weapon_names/0/value",
+          "expected": "vv"
+        }
+      ],
+      "evidence_anchor": "#missing-id-codes-and-weapon-name-aliases"
+    },
+    {
+      "id": "german-c-d-cpa",
+      "kind": "conflicting_source_readings",
+      "state": "unresolved",
+      "summary": "The two German chart copies disagree: pinned input keeps 30 dagger; the other copy reads 30 double-asterisk.",
+      "observations": [
+        {
+          "path": "vendor/cna/data/tables/unit-characteristics.json",
+          "pointer": "/rows/95/cpa",
+          "expected": "30†"
+        },
+        {
+          "path": "vendor/cna/data/tables/unit-characteristics.json",
+          "pointer": "/rows/96/cpa",
+          "expected": "30†"
+        }
+      ],
+      "evidence_anchor": "#german-characteristics-and-weapon-rows"
+    },
+    {
+      "id": "german-v-close-assault",
+      "kind": "ambiguous_source_reading",
+      "state": "unresolved",
+      "summary": "German code v retains a lone asterisk in close-assault offence with no defined key meaning.",
+      "observations": [
+        {
+          "path": "vendor/cna/data/tables/unit-characteristics.json",
+          "pointer": "/rows/112/close_assault_offence",
+          "expected": "*"
+        },
+        {
+          "path": "vendor/cna/data/tables/unit-characteristics.json",
+          "pointer": "/rows/112/close_assault_defence",
+          "expected": null
+        }
+      ],
+      "evidence_anchor": "#german-characteristics-and-weapon-rows"
+    },
+    {
+      "id": "german-weapon-chart-rows",
+      "kind": "ambiguous_source_reading",
+      "state": "unresolved",
+      "summary": "Three German rows have disputed cell alignment; the Pak 38 close-assault notation is ambiguous.",
+      "observations": [
+        {
+          "path": "vendor/cna/data/tables/weapon-systems.json",
+          "pointer": "/rows/55/printed",
+          "expected": "[25, 1, null, 4, 3, \"4/4\", 3, \"4/4\", 3]"
+        },
+        {
+          "path": "vendor/cna/data/tables/weapon-systems.json",
+          "pointer": "/rows/76/printed",
+          "expected": "[null, null, 9, 2, null, \"1/1\", 1, null, null]"
+        },
+        {
+          "path": "vendor/cna/data/tables/weapon-systems.json",
+          "pointer": "/rows/78/printed",
+          "expected": "[null, null, 9, 2, 2, \"3/2\", 2, 0, null]"
+        },
+        {
+          "path": "vendor/cna/data/tables/weapon-systems.json",
+          "pointer": "/rows/75/printed",
+          "expected": "Off/Def printed 1½1"
+        }
+      ],
+      "evidence_anchor": "#german-characteristics-and-weapon-rows"
+    },
+    {
+      "id": "br20-january-1942",
+      "kind": "missing_source_value",
+      "state": "unresolved",
+      "summary": "January 1942 BR20 prints B in the source; the imported count remains null rather than zero or a guessed number.",
+      "observations": [
+        {
+          "path": "vendor/cna/data/tables/axis-air-reinforcement-schedule.json",
+          "pointer": "/rows/16/arrivals/11",
+          "expected_fields": {
+            "nation": "italian",
+            "count": null,
+            "count_as_printed": "B",
+            "aircraft": "BR20",
+            "aircraft_id": "aircraft:it:b-r-20-cicogna"
+          }
+        }
+      ],
+      "evidence_anchor": "#schedule-ship-flak-and-sgsu-values"
+    },
+    {
+      "id": "axis-coastal-ship-capacities",
+      "kind": "secondary_source_only",
+      "state": "unverified",
+      "summary": "All four capacities are read from the VASSAL module because the original counter sheet is unavailable.",
+      "observations": [
+        {
+          "path": "vendor/cna/data/tables/axis-coastal-ships.json",
+          "pointer": "/rows/0",
+          "expected_fields": {
+            "id": "ship:axis:a",
+            "capacity_tons": 1000
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/axis-coastal-ships.json",
+          "pointer": "/rows/1",
+          "expected_fields": {
+            "id": "ship:axis:b",
+            "capacity_tons": 1000
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/axis-coastal-ships.json",
+          "pointer": "/rows/2",
+          "expected_fields": {
+            "id": "ship:axis:c",
+            "capacity_tons": 1000
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/axis-coastal-ships.json",
+          "pointer": "/rows/3",
+          "expected_fields": {
+            "id": "ship:axis:d",
+            "capacity_tons": 2000
+          }
+        }
+      ],
+      "evidence_anchor": "#schedule-ship-flak-and-sgsu-values"
+    },
+    {
+      "id": "commonwealth-fleet-ratings",
+      "kind": "secondary_source_only",
+      "state": "unverified",
+      "summary": "All 19 gun and AA ratings are from the VASSAL module; the scan has the schedule but no rating counters.",
+      "observations": [
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/0",
+          "expected_fields": {
+            "ship": "valiant",
+            "gun_rating": 6,
+            "aa_rating": 12
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/1",
+          "expected_fields": {
+            "ship": "arethusa",
+            "gun_rating": 3,
+            "aa_rating": 6
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/2",
+          "expected_fields": {
+            "ship": "dido",
+            "gun_rating": 2,
+            "aa_rating": 6
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/3",
+          "expected_fields": {
+            "ship": "euryalus",
+            "gun_rating": 2,
+            "aa_rating": 6
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/4",
+          "expected_fields": {
+            "ship": "airedale",
+            "gun_rating": 1,
+            "aa_rating": 1
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/5",
+          "expected_fields": {
+            "ship": "bedouin",
+            "gun_rating": 1,
+            "aa_rating": 3
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/6",
+          "expected_fields": {
+            "ship": "jervis",
+            "gun_rating": 1,
+            "aa_rating": 2
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/7",
+          "expected_fields": {
+            "ship": "lance",
+            "gun_rating": 1,
+            "aa_rating": 2
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/8",
+          "expected_fields": {
+            "ship": "ledbury",
+            "gun_rating": 1,
+            "aa_rating": 2
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/9",
+          "expected_fields": {
+            "ship": "mohawk",
+            "gun_rating": 1,
+            "aa_rating": 2
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/10",
+          "expected_fields": {
+            "ship": "nubian",
+            "gun_rating": 1,
+            "aa_rating": 2
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/11",
+          "expected_fields": {
+            "ship": "barham",
+            "gun_rating": 6,
+            "aa_rating": 12
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/12",
+          "expected_fields": {
+            "ship": "york",
+            "gun_rating": 4,
+            "aa_rating": 8
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/13",
+          "expected_fields": {
+            "ship": "ajax",
+            "gun_rating": 3,
+            "aa_rating": 6
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/14",
+          "expected_fields": {
+            "ship": "marne",
+            "gun_rating": 1,
+            "aa_rating": 3
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/15",
+          "expected_fields": {
+            "ship": "partridge",
+            "gun_rating": 1,
+            "aa_rating": 2
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/16",
+          "expected_fields": {
+            "ship": "queen-elizabeth",
+            "gun_rating": 6,
+            "aa_rating": 12
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/17",
+          "expected_fields": {
+            "ship": "fiji",
+            "gun_rating": 4,
+            "aa_rating": 8
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/cw-fleet-schedule.json",
+          "pointer": "/rows/18",
+          "expected_fields": {
+            "ship": "naiad",
+            "gun_rating": 2,
+            "aa_rating": 6
+          }
+        }
+      ],
+      "evidence_anchor": "#schedule-ship-flak-and-sgsu-values"
+    },
+    {
+      "id": "printed-flak-boxes",
+      "kind": "conflicting_source_readings",
+      "state": "unresolved",
+      "summary": "Four west-edge off-map flak values are from the VASSAL map redraw; Tripoli has a community database alternative of 26.",
+      "observations": [
+        {
+          "path": "vendor/cna/data/tables/printed-flak.json",
+          "pointer": "/rows/0",
+          "expected_fields": {
+            "box": "tunis",
+            "aa_points": 15
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/printed-flak.json",
+          "pointer": "/rows/1",
+          "expected_fields": {
+            "box": "gabes",
+            "aa_points": 10
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/printed-flak.json",
+          "pointer": "/rows/2",
+          "expected_fields": {
+            "box": "tripoli",
+            "aa_points": 25
+          }
+        },
+        {
+          "path": "vendor/cna/data/tables/printed-flak.json",
+          "pointer": "/rows/3",
+          "expected_fields": {
+            "box": "tripolitania",
+            "aa_points": 10
+          }
+        }
+      ],
+      "evidence_anchor": "#schedule-ship-flak-and-sgsu-values"
+    },
+    {
+      "id": "sgsu-cpa",
+      "kind": "unverified_adaptation_value",
+      "state": "unverified",
+      "summary": "The print edition supplies replacement CPA values for CW, German and Italian SGSU counters; they do not verify original counters.",
+      "observations": [
+        {
+          "external_source": "verified_print_reference_archive_outside_git",
+          "sha256": "395f02643aac28e1973946356000829e695a2d749adf9b70baef3617c764a10e",
+          "label": "08b_Fleet_SGSU_and_Replacement_Counters.pdf; redesigned replacement counters",
+          "values": [
+            {
+              "group": "CW 01–48",
+              "cpa": 25
+            },
+            {
+              "group": "DE 01–48",
+              "cpa": 25
+            },
+            {
+              "group": "IT 01–48",
+              "cpa": 20
+            }
+          ]
+        }
+      ],
+      "evidence_anchor": "#schedule-ship-flak-and-sgsu-values"
+    },
+    {
+      "id": "italian-40-9-type",
+      "kind": "source_interpretation_conflict",
+      "state": "unresolved",
+      "summary": "The OA records the Bersaglieri battalion as heavy-weapons; the VASSAL counter symbol reads motorised infantry. No selection is made.",
+      "observations": [
+        {
+          "path": "vendor/cna/docs/autopilot/decisions.json",
+          "pointer": "/items/14",
+          "expected_fields": {
+            "id": "oa-40-9-heavy-weapons",
+            "title": "Is the 40/9 Bersaglieri battalion a heavy-weapons unit?"
+          }
+        }
+      ],
+      "evidence_anchor": "#italian-40-9-type"
+    },
+    {
+      "id": "axis-replacement-chart-20-67",
+      "kind": "source_gap",
+      "state": "source_gap",
+      "summary": "The source case names an Axis Replacement Point Type Limitations Chart absent from the pinned scan.",
+      "observations": [
+        {
+          "source_case": "20.67",
+          "source_note": "The chart is not present in the pinned upstream source or available reference material."
+        }
+      ],
+      "evidence_anchor": "#guard-status-and-remaining-human-evidence"
+    }
+  ]
+}

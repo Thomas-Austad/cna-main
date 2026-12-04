@@ -93,6 +93,8 @@ jobs:
           scripts/test_spi_trace_audit.py
           scripts/content_bundle.py
           scripts/test_content_bundle.py
+          scripts/source_quarantine.py
+          scripts/test_source_quarantine.py
 
       - name: Check Python formatting
         run: >-
@@ -126,6 +128,8 @@ jobs:
           scripts/test_spi_trace_audit.py
           scripts/content_bundle.py
           scripts/test_content_bundle.py
+          scripts/source_quarantine.py
+          scripts/test_source_quarantine.py
 
       - name: Test repository checks
         run: >-
@@ -142,6 +146,7 @@ jobs:
           scripts/test_map_pipeline.py
           scripts/test_spi_trace_audit.py
           scripts/test_content_bundle.py
+          scripts/test_source_quarantine.py
 
       - name: Install locked upstream source dependencies
         working-directory: vendor/cna
@@ -202,6 +207,9 @@ jobs:
 
       - name: Verify versioned content bundles and migration report
         run: python scripts/content_bundle.py --check
+
+      - name: Verify typed P01-09 source quarantine
+        run: python scripts/source_quarantine.py --check
 
       - name: Run registered content schema migration tests
         run: python scripts/content_bundle.py --test-migrations

@@ -1,5 +1,13 @@
 # Progress checkpoint
 
+# Current checkpoint — 2026-12-04 (owner-approved staged prerequisites)
+
+- Reconciled private `Thomas-Austad/cna-main` from remote `main` at `0d6db890ad32414de17c9c9a6e9dd91433ac917e`; its prior exact-SHA Actions run `47307288663` passed. At this checkpoint GitHub still reports default `main`, `private`, branch `protected: false`, and admin push access.
+- Implemented the approved eligibility artifacts P01-07A (validated schedule catalog), P01-09A (source conflict inventory and typed quarantine, explicitly not a runtime calculation guard), and P01-10A (deterministic bundle identity and migration registry). Parent issues #14, #16, and #17 remain open with their original runtime acceptance. The dependency draft substitutes the three A-artifacts only in P02-05/#22, P02-07/#24, and P02-10/#27; all other P02 prerequisite edges remain unchanged. The issue drafts preserve each original roadmap requirement verbatim.
+- Local verification: 136 repository tests passed in the locked upstream environment; 408 locally runnable upstream tests passed with one known skip for the unavailable VASSAL cache. Source pin (1,587 files / 10,021,050 bytes), all 78 table schemas, errata, OA, scenario, schedule, map, coverage (1,736/1,736), traceability, rights inventory, content bundle and source quarantine checks passed. Quarantine: 12 typed groups / 54 pinned source observations. No source-tree or notice edits.
+- A first repository-test attempt in the lightweight Python environment could not run the existing tamper test because `jsonschema` was absent; rerunning the full suite with the repository's locked upstream environment passed. No test was skipped or weakened.
+- Exact-SHA CI for this candidate has not run yet; do not claim G1 or start #22 until CI confirms the stage evidence. Live issues #14, #16 (`blocked-fidelity`), and #17 remain open. Next: commit/push the reviewed staged-prerequisite evidence on fast-forward `main`, verify exact-SHA CI, then update only the prerequisite paragraphs of #22/#24/#27 and start #22.
+
 ## Current checkpoint — 2026-12-04 (P01-09 source fidelity and task sequencing)
 
 - Started from private `main` at `673ed8766a0090aceebd4a386039316ac95dc964`; the remote matched. Exact-SHA [Actions run 47301124309](https://github.com/Thomas-Austad/cna-main/actions/runs/47301124309) passed on that baseline. GitHub reports default branch `main`, visibility `private`, and branch metadata `protected: false` with status enforcement off.

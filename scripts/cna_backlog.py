@@ -6,6 +6,7 @@ ROOT=Path(__file__).resolve().parents[1]
 PLAN=ROOT/'docs/planning'
 DRAFT=ROOT/'docs/agent/issue-drafts'
 DEPS=DRAFT/'dependencies.json'
+STAGED=DRAFT/'staged-prerequisites.json'
 MARK=re.compile(r'<!-- cna-task:(P\d{2}-\d{2}) -->')
 TITLE=re.compile(r'^\[(P\d{2}-\d{2})\] ')
 HEADINGS=['Objective / player behavior','Source paths, rule cases, data and errata/rulings','Prerequisites and gate','Implementation steps','Inputs, outputs, validation and state transitions','Exceptional cases and privacy','Unit, integration, E2E and replay tests','Independent expected-value evidence','Acceptance checklist','Non-goals and blockers']
@@ -30,21 +31,36 @@ def prepare():
     if not DEPS.exists(): DEPS.write_text(json.dumps(deps,indent=2)+'\n',encoding='utf-8')
     print(f'{len(items)} draft paths prepared; existing files preserved. Enrich before publishing.')
 
-def validate_graph(deps,ids):
+def validate_graph(deps,ids,stage_ids=()):
     if set(deps)!=ids: raise ValueError('Dependency keys differ from backlog')
+    stage_ids=set(stage_ids)
+    if stage_ids & ids: raise ValueError('Staged prerequisite IDs overlap backlog tasks')
+    allowed_ids=ids|stage_ids
     seen=set(); active=set()
     def visit(n):
         if n in active: raise ValueError(f'Dependency cycle at {n}')
         if n in seen: return
+        if n in stage_ids:
+            seen.add(n);return
         active.add(n)
         children=deps[n]
-        if not isinstance(children,list) or len(set(children))!=len(children) or not set(children)<=ids: raise ValueError(f'Invalid prerequisites for {n}')
+        if not isinstance(children,list) or len(set(children))!=len(children) or not set(children)<=allowed_ids: raise ValueError(f'Invalid prerequisites for {n}')
         for x in children: visit(x)
         active.remove(n);seen.add(n)
     for n in sorted(ids): visit(n)
 
 def validate():
-    items=rows(); ids={r['task_id'] for r in items}; deps=json.loads(DEPS.read_text(encoding='utf-8'));validate_graph(deps,ids)
+    items=rows(); ids={r['task_id'] for r in items}; deps=json.loads(DEPS.read_text(encoding='utf-8'))
+    stages=json.loads(STAGED.read_text(encoding='utf-8'))
+    if not isinstance(stages,dict) or not stages: raise ValueError('Staged prerequisite registry must be a nonempty object')
+    for stage_id,stage in stages.items():
+        if not re.fullmatch(r'P\d{2}-\d{2}A',stage_id) or not isinstance(stage,dict): raise ValueError(f'Invalid staged prerequisite {stage_id}')
+        if stage.get('parent_task') not in ids: raise ValueError(f'{stage_id}: unknown parent task')
+        if not isinstance(stage.get('title'),str) or not stage['title'].strip(): raise ValueError(f'{stage_id}: missing title')
+        if not isinstance(stage.get('evidence_paths'),list) or not stage['evidence_paths'] or not all((ROOT/p).is_file() for p in stage['evidence_paths']): raise ValueError(f'{stage_id}: evidence path missing')
+        if not isinstance(stage.get('checks'),list) or not stage['checks'] or not all(isinstance(x,str) and x for x in stage['checks']): raise ValueError(f'{stage_id}: missing verification commands')
+        if not isinstance(stage.get('non_claim'),str) or not stage['non_claim'].strip(): raise ValueError(f'{stage_id}: missing non-claim')
+    validate_graph(deps,ids,stages)
     errors=[]
     for r in items:
         i=r['task_id']; file=DRAFT/f'{i}.md'

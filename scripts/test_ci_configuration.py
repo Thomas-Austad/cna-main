@@ -81,6 +81,8 @@ def test_P00_06_workflow_runs_every_repository_test_file() -> None:
         "scripts/test_spi_trace_audit.py",
         "scripts/content_bundle.py",
         "scripts/test_content_bundle.py",
+        "scripts/source_quarantine.py",
+        "scripts/test_source_quarantine.py",
     ):
         assert path in content
 
@@ -125,6 +127,8 @@ def test_P00_06_workflow_lints_and_formats_the_audit_tools() -> None:
         "scripts/test_spi_trace_audit.py",
         "scripts/content_bundle.py",
         "scripts/test_content_bundle.py",
+        "scripts/source_quarantine.py",
+        "scripts/test_source_quarantine.py",
     ):
         assert path in content
 

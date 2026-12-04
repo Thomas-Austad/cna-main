@@ -1,0 +1,44 @@
+{
+  "P01-07A": {
+    "parent_task": "P01-07",
+    "title": "Validated schedule catalog",
+    "evidence_paths": [
+      "docs/data/schedule-manifest.json",
+      "docs/evidence/P01-07-schedule-validation.md"
+    ],
+    "checks": [
+      "python scripts/schedule_manifest.py --check",
+      "python -m pytest scripts/test_schedule_manifest.py -q -p no:cacheprovider"
+    ],
+    "non_claim": "Catalog validation only; exactly-once runtime execution remains open under P01-07."
+  },
+  "P01-09A": {
+    "parent_task": "P01-09",
+    "title": "Source conflict inventory and typed quarantine",
+    "evidence_paths": [
+      "docs/data/source-conflict-quarantine.json",
+      "docs/evidence/P01-09-source-fidelity-2026-12-04.md"
+    ],
+    "checks": [
+      "python scripts/source_quarantine.py --check",
+      "python -m pytest scripts/test_source_quarantine.py -q -p no:cacheprovider"
+    ],
+    "non_claim": "Source inventory only; no runtime rated-calculation guard or value clearance is claimed."
+  },
+  "P01-10A": {
+    "parent_task": "P01-10",
+    "title": "Deterministic bundle identity and migration registry",
+    "evidence_paths": [
+      "docs/data/content-bundle-current.json",
+      "docs/data/content-bundle-history.json",
+      "docs/data/content-bundle-schema-migrations.json",
+      "docs/evidence/P01-10-content-bundle.md"
+    ],
+    "checks": [
+      "python scripts/content_bundle.py --check",
+      "python scripts/content_bundle.py --test-migrations",
+      "python -m pytest scripts/test_content_bundle.py -q -p no:cacheprovider"
+    ],
+    "non_claim": "Bundle identity only; runtime save compatibility remains open under P01-10."
+  }
+}
