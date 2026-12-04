@@ -60,6 +60,8 @@ jobs:
           scripts/test_issue_traceability.py
           scripts/test_ci_configuration.py
           scripts/test_product_scope.py
+          scripts/project_gates.py
+          scripts/test_project_gates.py
 
       - name: Check Python formatting
         run: >-
@@ -73,6 +75,8 @@ jobs:
           scripts/test_issue_traceability.py
           scripts/test_ci_configuration.py
           scripts/test_product_scope.py
+          scripts/project_gates.py
+          scripts/test_project_gates.py
 
       - name: Test repository checks
         run: >-

@@ -20,11 +20,11 @@ The product requires deterministic, source-traceable Land, Air, and Logistics ru
 - `docs/evidence/P00-03-engine-reuse.md` records the candidate's MIT notice, Cargo lock, Rust workspace, actual state/order boundary, six ruling-switch matches, exact-revision upstream CI, incomplete Air/Logistics coverage, and unresolvable `vendor/cna` gitlink.
 - `docs/evidence/P00-04-agent-sim.md` records the second candidate's immutable revision, no-license finding, Node/NPM/Nix locks, 14 source SHA-256 entries, deterministic event/replay architecture, first-turn no-op harness, and documented 4/18 historical progress.
 - P00-02 now verifies and imports source commit `c8769224721feb252cef530a2099cb44efbd6f28`, tree `56bfb4f6a5a89e1452e89a640347029765749c4a`. This does not recover the candidate's distinct `d4fa30aaba400ea3a199aa20569b94c628dbb413` gitlink; GitHub still returns 422 for that commit. Neither candidate establishes compatibility with the verified project snapshot.
-- P00-05's technical component inventory is updated from the verified archive. Public distribution remains blocked pending human rights and naming review, and the separately observed 14-WOFF2 font notice remains unresolved.
+- P00-05's technical component inventory is updated from the verified archive. The owner has moved human rights/title and distribution review to a mandatory pre-release gate, so the unresolved 14-WOFF2 subset identity remains excluded from game packages and does not by itself block bounded private engineering.
 - `P00-06` added project CI and documented exact-SHA verification for the solo direct-to-main closure gate. Branch protection/security settings remain unchanged; direct-to-main work continues only while the verified repository permits it. See `docs/evidence/P00-06-ci-traceability.md` for the verified Windows/Linux runs.
 
 ## Consequences
 
 - No engine source code was copied or imported by P00-03/P00-04.
-- P00-02 is complete. P00-05 remains open for human rights/title review; P00-07 must not start until its G0 inputs and remaining human gates are reconciled.
+- P00-02 is complete. P00-05 remains open for external rights/title and distribution review. P00-07 private preparation may proceed when its closed P00-03/P00-04 prerequisites and the recorded P00-05 private-readiness evidence are verified; this does not pass G0 or satisfy the pre-release human gate.
 - P00-07 is still responsible for final stack and target-hardware selection. A future change to this conditional recommendation requires a new evidence-backed ADR revision and must not alter rule defaults silently.

@@ -1,6 +1,14 @@
 # Progress checkpoint
 
-## Current checkpoint — 2026-12-04 (P00-05 evidence follow-up)
+## Current checkpoint — 2026-12-04 (owner gate decision and P00-07 eligibility)
+
+- Baseline verified before this amendment: private `Thomas-Austad/cna-main`, default branch `main`, local and remote head `f7841d1b0e353d3458cfd8d6e3de53b96cd91343`, clean worktree. GitHub branch API says `protected: false`; no branch/security settings changed. Exact-SHA CI run 47253066169 passed on Ubuntu and Windows for this baseline.
+- Verified owner choice in the private Dot chat: question `Sentinel_c3956f30782c819198b4213eac7b656e` asked when public title/distribution review is required; owner selected “Continue privately; require review before release” in `Sentinel_97b940136f30819198ba59067cc742d3` at 2026-12-04 02:42:40 UTC. The prompt explicitly separated this from target-PC selection and stated it is not rights certification.
+- Scope of decision: permits private noncommercial work after all applicable readiness checks; keeps human rights/title and distribution review mandatory before any external release. It does not grant legal/title/distribution clearance, approve disputed assets, select a benchmark PC, or pass G0. Evidence is `docs/evidence/P00-05-owner-gate-decision.md`.
+- Issue state read from GitHub: #1, #2, #3, #4, and #6 closed; #5 and #7 open. P00-05 private-readiness evidence is verified; #5 remains open for human release review and unresolved external-use questions. P00-07 may proceed privately only after rechecking its prerequisite issue states and the P00-05 readiness record.
+- This checkpoint updates the roadmap, mission/gate checklist, P00-07 dependency treatment, rights evidence, and fail-closed policy regression tests. Validation and exact-SHA CI are pending until the corresponding commit is pushed. No target-PC measurement or game-runtime stack selection is claimed.
+
+## Superseded checkpoint — 2026-12-04 (P00-05 evidence follow-up before owner timing decision)
 
 - Current main baseline before this follow-up: private repo Thomas-Austad/cna-main, default branch main, head 123676142f1daa4c980153bda34bee4586d78f10. Local main, origin/main, and GitHub branch API agreed; branch API reported protected=false. The branch-protection detail endpoint and rulesets API were unavailable to this connector; no repository security settings were changed.
 - P00-01 (#1), P00-02 (#2), and P00-03 (#3) are closed; #5 and #7 remain open. Exact-SHA Actions run 47247638175 passed on main 123676142f1daa4c980153bda34bee4586d78f10. Earlier requested run 47238081737 completed successfully on prior commit 62988154abe9286c84666825f932080d1c1f1dfa.

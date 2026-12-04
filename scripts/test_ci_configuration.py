@@ -61,6 +61,7 @@ def test_P00_06_workflow_runs_every_repository_test_file() -> None:
         "scripts/test_rights_inventory.py",
         "scripts/test_ci_configuration.py",
         "scripts/test_product_scope.py",
+        "scripts/test_project_gates.py",
     ):
         assert path in content
 
@@ -85,5 +86,7 @@ def test_P00_06_workflow_lints_and_formats_the_audit_tools() -> None:
         "scripts/test_issue_traceability.py",
         "scripts/test_ci_configuration.py",
         "scripts/test_product_scope.py",
+        "scripts/project_gates.py",
+        "scripts/test_project_gates.py",
     ):
         assert path in content

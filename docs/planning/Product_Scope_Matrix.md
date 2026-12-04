@@ -47,7 +47,7 @@ Each scenario must retain its own source-defined start/end date, initiative, set
 | AI | Deferred | Rules-constrained solo opponent and optional friendly-role delegation | G10 |
 | Saves and replay | Minimal save/replay needed for deterministic alpha evidence | Durable versioned saves, migration, recovery, redacted replay/export | G2, G9, G11 |
 | Platforms | Windows/Linux development targets; reference hardware not yet selected | Reproducible offline Windows/Linux packages | P00-07, G12 |
-| Distribution | Private and noncommercial; no public distribution | Public distribution remains deferred until rights and naming review | P00-05 and final human rights gate |
+| Distribution | Private and noncommercial; no external release | Any external distribution remains blocked until human rights/title and distribution review is complete | P00-05 pre-release human gate |
 
 ## Player counts and role assignment
 
@@ -59,7 +59,7 @@ The supported human team sizes, role combinations, ability for one person to hol
 
 - Windows and Linux are target platforms for development and eventual offline packages. Reference CPU/GPU, minimum memory, display resolution, and performance targets remain open until P00-07 measures the user's target PC.
 - Default operation is local-only. Private LAN/self-host service is a later G9 capability; no public service is authorized by this scope.
-- Preserve private, noncommercial development until rights and naming review clears any external distribution. Do not copy original artwork or unlicensed text; retain applicable license and attribution records.
+- Continue private, noncommercial development only while the approved scope, pinned source, reuse assessment, private component/provenance/notice inventory, unresolved-asset exclusions, and private-repository controls remain satisfied. Human rights/title and distribution review is still mandatory before any external release. Do not copy original artwork or unlicensed text; retain applicable license and attribution records.
 
 ## Explicitly deferred or prohibited
 
@@ -69,4 +69,4 @@ The supported human team sizes, role combinations, ability for one person to hol
 
 ## Approval and provenance
 
-The project owner approved this matrix as the engineering baseline on 2026-12-04; see the approval record at ../evidence/P00-01-owner-approval.md and the exact approved brief revision above. That approval also authorizes only private, noncommercial development with the disputed reference-site fonts excluded from game packages. It does not clear source rights, title/trademark use, external distribution, or playtesting, and it does not select target hardware. Scenario IDs, names, and intervals are mirrored from vendor/cna/data/scenarios/*.json; module semantics are mirrored from the source rule text; the roadmap gates define the release stages. P00-05, P00-07, and the remaining G0 criteria stay separately tracked; G0 is not marked passed by this scope approval.
+The project owner approved this matrix as the engineering baseline on 2026-12-04; see the approval record at ../evidence/P00-01-owner-approval.md and the exact approved brief revision above. That approval authorizes only private, noncommercial development with disputed reference-site fonts excluded from game packages. The separate owner decision recorded in ../evidence/P00-05-owner-gate-decision.md moves public title and distribution review to the mandatory pre-release gate. Neither decision clears source rights, title/trademark use, external distribution, or playtesting, and neither selects target hardware. Scenario IDs, names, and intervals are mirrored from vendor/cna/data/scenarios/*.json; module semantics are mirrored from the source rule text; the roadmap gates define the release stages. P00-05, P00-07, and the remaining G0 criteria stay separately tracked; G0 is not marked passed by these owner decisions.
