@@ -1,0 +1,24 @@
+{
+  "provenance": {
+    "source_commit": "c8769224721feb252cef530a2099cb44efbd6f28",
+    "calendar": "vendor/cna/data/tables/calendar.json",
+    "scenario_source": "vendor/cna/data/scenarios/*.json",
+    "rule_cases": ["5.1", "5.2"]
+  },
+  "calendar_examples": [
+    {"game_turn": 1, "year": 1940, "month": 9, "week": 3},
+    {"game_turn": 35, "year": 1941, "month": 6, "week": 1},
+    {"game_turn": 111, "year": 1943, "month": 1, "week": 1}
+  ],
+  "scenarios": [
+    {"id": "scenario:campaign-game", "start": [1, 1], "end": [111, 3]},
+    {"id": "scenario:desert-fox-campaign", "start": [26, 3], "end": [111, 3]},
+    {"id": "scenario:grazianis-offensive", "start": [1, 1], "end": [6, 3]},
+    {"id": "scenario:italian-campaign", "start": [1, 1], "end": [20, 3]},
+    {"id": "scenario:operation-crusader", "start": [57, 3], "end": [65, 1]},
+    {"id": "scenario:rommels-arrival", "start": [26, 3], "end": [38, 3]},
+    {"id": "scenario:short-campaign-game", "start": [26, 3], "end": [111, 3]},
+    {"id": "scenario:the-last-chance", "start": [102, 1], "end": [102, 3]},
+    {"id": "scenario:the-long-retreat", "start": [102, 1], "end": [110, 3]}
+  ]
+}

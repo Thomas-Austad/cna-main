@@ -93,6 +93,15 @@ def test_P00_02_workflow_verifies_the_pinned_vendor_tree() -> None:
     assert "scripts/test_cna_source_import.py" in content
 
 
+def test_P02_05_workflow_checks_the_locked_rust_clock_on_both_platforms() -> None:
+    content = WORKFLOW.read_text(encoding="utf-8")
+    assert "os: [ubuntu-latest, windows-latest]" in content
+    assert "working-directory: engine" in content
+    assert "cargo fmt -- --check" in content
+    assert "cargo test --locked" in content
+    assert "cargo clippy --locked --all-targets -- -D warnings" in content
+
+
 def test_P00_06_workflow_lints_and_formats_the_audit_tools() -> None:
     content = WORKFLOW.read_text(encoding="utf-8")
     assert "python -m ruff check --isolated" in content
