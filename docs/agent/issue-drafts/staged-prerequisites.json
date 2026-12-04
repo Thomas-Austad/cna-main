@@ -31,14 +31,70 @@
     "evidence_paths": [
       "docs/data/content-bundle-current.json",
       "docs/data/content-bundle-history.json",
+      "docs/data/content-bundle-compatibility.json",
       "docs/data/content-bundle-schema-migrations.json",
       "docs/evidence/P01-10-content-bundle.md"
     ],
     "checks": [
       "python scripts/content_bundle.py --check",
+      "python scripts/content_bundle.py --test-compatibility",
       "python scripts/content_bundle.py --test-migrations",
       "python -m pytest scripts/test_content_bundle.py -q -p no:cacheprovider"
     ],
     "non_claim": "Bundle identity only; runtime save compatibility remains open under P01-10."
+  },
+  "P02-01A": {
+    "parent_task": "P02-01",
+    "title": "Typed unit identity foundation",
+    "prerequisites": [
+      "P01-01",
+      "P01-02",
+      "P01-03",
+      "P01-04",
+      "P01-05",
+      "P01-06",
+      "P01-07A",
+      "P01-08",
+      "P01-09A",
+      "P01-10A"
+    ],
+    "evidence_paths": [
+      "docs/evidence/P02-01A-typed-unit-identity-2026-12-04.md",
+      "engine/src/entities.rs",
+      "engine/tests/entities.rs"
+    ],
+    "checks": [
+      "cd engine && cargo test --locked --test entities",
+      "cd engine && cargo fmt -- --check",
+      "cd engine && cargo clippy --locked --all-targets -- -D warnings"
+    ],
+    "non_claim": "Typed unit IDs only; the remaining P02-01 ID domains, national mappings, quantities, rounding, scenario loading and all original parent acceptance remain open."
+  },
+  "P02-02A": {
+    "parent_task": "P02-02",
+    "title": "Validated synthetic unit location foundation",
+    "prerequisites": [
+      "P01-01",
+      "P01-02",
+      "P01-03",
+      "P01-04",
+      "P01-05",
+      "P01-06",
+      "P01-07A",
+      "P01-08",
+      "P01-09A",
+      "P01-10A"
+    ],
+    "evidence_paths": [
+      "docs/evidence/P02-02A-location-foundation-2026-12-04.md",
+      "engine/src/entities.rs",
+      "engine/tests/entities.rs"
+    ],
+    "checks": [
+      "cd engine && cargo test --locked --test entities",
+      "cd engine && cargo fmt -- --check",
+      "cd engine && cargo clippy --locked --all-targets -- -D warnings"
+    ],
+    "non_claim": "Tagged synthetic location states only; no pinned map graph, scenario entity references, provenance resolution or complete P02-02 behavior is claimed."
   }
 }

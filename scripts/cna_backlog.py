@@ -31,23 +31,40 @@ def prepare():
     if not DEPS.exists(): DEPS.write_text(json.dumps(deps,indent=2)+'\n',encoding='utf-8')
     print(f'{len(items)} draft paths prepared; existing files preserved. Enrich before publishing.')
 
-def validate_graph(deps,ids,stage_ids=()):
-    if set(deps)!=ids: raise ValueError('Dependency keys differ from backlog')
-    stage_ids=set(stage_ids)
-    if stage_ids & ids: raise ValueError('Staged prerequisite IDs overlap backlog tasks')
-    allowed_ids=ids|stage_ids
-    seen=set(); active=set()
+def validate_graph(deps, ids, stage_ids=(), stage_dependencies=None):
+    if set(deps) != ids:
+        raise ValueError('Dependency keys differ from backlog')
+    stage_ids = set(stage_ids)
+    if stage_ids & ids:
+        raise ValueError('Staged prerequisite IDs overlap backlog tasks')
+    stage_dependencies = stage_dependencies or {}
+    if set(stage_dependencies) - stage_ids:
+        raise ValueError('Staged dependency keys differ from staged prerequisites')
+    allowed_ids = ids | stage_ids
+    seen = set()
+    active = set()
+
     def visit(n):
-        if n in active: raise ValueError(f'Dependency cycle at {n}')
-        if n in seen: return
-        if n in stage_ids:
-            seen.add(n);return
+        if n in active:
+            raise ValueError(f'Dependency cycle at {n}')
+        if n in seen:
+            return
         active.add(n)
-        children=deps[n]
-        if not isinstance(children,list) or len(set(children))!=len(children) or not set(children)<=allowed_ids: raise ValueError(f'Invalid prerequisites for {n}')
-        for x in children: visit(x)
-        active.remove(n);seen.add(n)
-    for n in sorted(ids): visit(n)
+        children = stage_dependencies.get(n, []) if n in stage_ids else deps[n]
+        if (
+            not isinstance(children, list)
+            or any(not isinstance(child, str) for child in children)
+            or len(set(children)) != len(children)
+            or not set(children) <= allowed_ids
+        ):
+            raise ValueError(f'Invalid prerequisites for {n}')
+        for child in children:
+            visit(child)
+        active.remove(n)
+        seen.add(n)
+
+    for node in sorted(allowed_ids):
+        visit(node)
 
 def validate():
     items=rows(); ids={r['task_id'] for r in items}; deps=json.loads(DEPS.read_text(encoding='utf-8'))
@@ -60,7 +77,11 @@ def validate():
         if not isinstance(stage.get('evidence_paths'),list) or not stage['evidence_paths'] or not all((ROOT/p).is_file() for p in stage['evidence_paths']): raise ValueError(f'{stage_id}: evidence path missing')
         if not isinstance(stage.get('checks'),list) or not stage['checks'] or not all(isinstance(x,str) and x for x in stage['checks']): raise ValueError(f'{stage_id}: missing verification commands')
         if not isinstance(stage.get('non_claim'),str) or not stage['non_claim'].strip(): raise ValueError(f'{stage_id}: missing non-claim')
-    validate_graph(deps,ids,stages)
+    stage_dependencies = {
+        stage_id: stage.get('prerequisites', [])
+        for stage_id, stage in stages.items()
+    }
+    validate_graph(deps, ids, stages, stage_dependencies)
     errors=[]
     for r in items:
         i=r['task_id']; file=DRAFT/f'{i}.md'

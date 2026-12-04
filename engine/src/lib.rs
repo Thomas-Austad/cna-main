@@ -4,6 +4,7 @@
 //! files, consult wall-clock time, or access a network.
 
 pub mod clock_state;
+pub mod entities;
 pub mod event_log;
 
 use std::error::Error;
