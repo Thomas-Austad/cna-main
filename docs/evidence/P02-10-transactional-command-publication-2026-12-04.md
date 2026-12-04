@@ -5,6 +5,7 @@ This is a partial implementation checkpoint for [issue #27](https://github.com/T
 ## Baseline and implementation
 
 - Baseline: `7e12afb24c7d3a8e6687d6eceb48953dec236cf8`, with exact-SHA Windows and Ubuntu Actions [run 47381708306](https://github.com/Thomas-Austad/cna-main/actions/runs/47381708306) passed.
+- Implementation commit: `dd36803acf7e190c949f581c60072ed0781a5073`; exact-SHA Windows and Ubuntu Actions [run 47385600936](https://github.com/Thomas-Austad/cna-main/actions/runs/47385600936) passed.
 - `DurableEventStore` checks that its in-memory version and canonical save match the newest committed generation before accepting a request. It evaluates the event transaction on a clone, persists the candidate, and replaces authoritative memory only after publication succeeds.
 - A successful rename of the complete, synced staging directory to its previously unused `save-{version}-{digest}` name is the publication commit point. Before that rename, any storage error leaves the current in-memory state and last committed generation unchanged. Once rename succeeds, the candidate is committed even if a later directory sync or post-publication step reports a problem; callers receive the receipt plus the sync/failure status and must not treat it as an uncommitted request.
 - Duplicate requests with the same request ID and events return the original receipt without writing another generation. Reuse of that ID with different events, rejected reducer events, stale expected command versions, and a disk generation ahead of the writer are rejected without advancing memory.
@@ -41,6 +42,6 @@ No game-rule or source data changed. Public changes are runtime code, synthetic 
 
 ## Review and delivery
 
-- Local implementation: pending review.
-- Commit SHA and exact-SHA Windows/Ubuntu CI: pending delivery.
+- Local implementation review: passed; no unrelated or source-derived files were staged.
+- Commit `dd36803acf7e190c949f581c60072ed0781a5073` and its exact-SHA Windows/Ubuntu CI run [47385600936](https://github.com/Thomas-Austad/cna-main/actions/runs/47385600936): passed.
 - Issue #27: remains open.
