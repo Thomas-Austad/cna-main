@@ -1,6 +1,6 @@
 use cna_clock::entities::{
-    HexId, LocationNode, LocationNodeId, NationId, RuntimeUnitId, SideId, UnitDefinitionId,
-    UnitLocation, UnitRegistry, UnitState,
+    EntityError, HexId, LocationNode, LocationNodeId, LocationNodeRegistry, NationId,
+    RuntimeUnitId, SideId, UnitDefinitionId, UnitLocation, UnitRegistry, UnitState,
 };
 use serde_json::json;
 
@@ -104,6 +104,77 @@ fn tagged_location_nodes_cover_private_foundation_kinds() {
             location
         );
     }
+}
+
+#[test]
+fn source_neutral_location_registry_checks_node_membership_only() {
+    let hex_a = LocationNode::Hex(HexId::new("synthetic-map-hex-a").unwrap());
+    let hex_b = LocationNode::Hex(HexId::new("synthetic-map-hex-b").unwrap());
+    let off_map = LocationNode::HoldingBox(LocationNodeId::new("synthetic-entry-box").unwrap());
+    let registry =
+        LocationNodeRegistry::new([hex_a.clone(), hex_b.clone(), off_map.clone()]).unwrap();
+
+    assert_eq!(registry.len(), 3);
+    assert!(registry.contains(&hex_a));
+    assert!(registry.validate(&UnitLocation::at(hex_a.clone())).is_ok());
+    assert!(
+        registry
+            .validate(&UnitLocation::in_transit(hex_a, hex_b).unwrap())
+            .is_ok()
+    );
+    assert!(registry.validate(&UnitLocation::at(off_map)).is_ok());
+    assert!(registry.validate(&UnitLocation::destroyed()).is_ok());
+    assert!(registry.validate(&UnitLocation::withdrawn()).is_ok());
+    assert!(
+        registry
+            .validate(&UnitLocation::captured(
+                SideId::new("synthetic-captor").unwrap()
+            ))
+            .is_ok()
+    );
+}
+
+#[test]
+fn source_neutral_location_registry_rejects_unknown_nodes_and_duplicates() {
+    let known = LocationNode::Hex(HexId::new("synthetic-known-hex").unwrap());
+    let unknown = LocationNode::Hex(HexId::new("synthetic-unknown-hex").unwrap());
+    let registry = LocationNodeRegistry::new([known.clone()]).unwrap();
+    let same_id_different_kind =
+        LocationNode::HoldingBox(LocationNodeId::new("synthetic-known-hex").unwrap());
+
+    assert!(matches!(
+        registry.validate(&UnitLocation::at(same_id_different_kind)),
+        Err(EntityError::UnknownLocationNode {
+            kind: "holding-box",
+            ..
+        })
+    ));
+    assert!(matches!(
+        registry.validate(&UnitLocation::InTransit {
+            from: known.clone(),
+            to: known.clone(),
+        }),
+        Err(EntityError::TransitEndpointsMustDiffer)
+    ));
+
+    assert!(matches!(
+        registry.validate(&UnitLocation::at(unknown.clone())),
+        Err(EntityError::UnknownLocationNode { kind: "hex", id })
+            if id == "synthetic-unknown-hex"
+    ));
+    assert!(matches!(
+        registry.validate(&UnitLocation::in_transit(known, unknown).unwrap()),
+        Err(EntityError::UnknownLocationNode { kind: "hex", id })
+            if id == "synthetic-unknown-hex"
+    ));
+
+    let duplicate = LocationNode::Pool(LocationNodeId::new("synthetic-pool").unwrap());
+    assert!(matches!(
+        LocationNodeRegistry::new([duplicate.clone(), duplicate]),
+        Err(EntityError::DuplicateLocationNode { kind: "pool", id })
+            if id == "synthetic-pool"
+    ));
+    assert!(LocationNodeRegistry::default().is_empty());
 }
 
 #[test]

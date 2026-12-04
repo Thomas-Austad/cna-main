@@ -17,6 +17,14 @@ pub enum EntityError {
         reason: &'static str,
     },
     TransitEndpointsMustDiffer,
+    DuplicateLocationNode {
+        kind: &'static str,
+        id: String,
+    },
+    UnknownLocationNode {
+        kind: &'static str,
+        id: String,
+    },
     DuplicateRuntimeId(String),
 }
 
@@ -28,6 +36,12 @@ impl Display for EntityError {
             }
             Self::TransitEndpointsMustDiffer => {
                 write!(formatter, "transit origin and destination must differ")
+            }
+            Self::DuplicateLocationNode { kind, id } => {
+                write!(formatter, "duplicate known {kind} node {id:?}")
+            }
+            Self::UnknownLocationNode { kind, id } => {
+                write!(formatter, "unknown {kind} location node {id:?}")
             }
             Self::DuplicateRuntimeId(id) => {
                 write!(formatter, "runtime unit ID {id:?} is already registered")
@@ -109,7 +123,7 @@ identifier_type!(LocationNodeId);
 
 /// A graph-node kind. The ID types prevent a hex from being used as an
 /// off-map/base/pool ID without an explicit conversion.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 pub enum LocationNode {
     Hex(HexId),
@@ -117,6 +131,18 @@ pub enum LocationNode {
     ShipBase(LocationNodeId),
     AirBase(LocationNodeId),
     Pool(LocationNodeId),
+}
+
+impl LocationNode {
+    fn kind_and_id(&self) -> (&'static str, &str) {
+        match self {
+            Self::Hex(id) => ("hex", id.as_str()),
+            Self::HoldingBox(id) => ("holding-box", id.as_str()),
+            Self::ShipBase(id) => ("ship-base", id.as_str()),
+            Self::AirBase(id) => ("air-base", id.as_str()),
+            Self::Pool(id) => ("pool", id.as_str()),
+        }
+    }
 }
 
 /// A unit has exactly one tagged location state at a time.
@@ -160,6 +186,66 @@ impl UnitLocation {
 
     pub fn captured(by: SideId) -> Self {
         Self::Captured(by)
+    }
+}
+
+/// A source-neutral set of known location nodes supplied by the caller.
+/// It checks membership only; it does not load a map or define adjacency.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocationNodeRegistry {
+    known_nodes: std::collections::BTreeSet<LocationNode>,
+}
+
+impl LocationNodeRegistry {
+    pub fn new(nodes: impl IntoIterator<Item = LocationNode>) -> Result<Self, EntityError> {
+        let mut known_nodes = std::collections::BTreeSet::new();
+        for node in nodes {
+            let (kind, id) = node.kind_and_id();
+            let id = id.to_owned();
+            if !known_nodes.insert(node) {
+                return Err(EntityError::DuplicateLocationNode { kind, id });
+            }
+        }
+        Ok(Self { known_nodes })
+    }
+
+    pub fn contains(&self, node: &LocationNode) -> bool {
+        self.known_nodes.contains(node)
+    }
+
+    /// Validate every node reference in a location state against this set.
+    /// Terminal states have no node reference and therefore need no membership.
+    pub fn validate(&self, location: &UnitLocation) -> Result<(), EntityError> {
+        match location {
+            UnitLocation::At(node) => self.validate_node(node),
+            UnitLocation::InTransit { from, to } => {
+                if from == to {
+                    return Err(EntityError::TransitEndpointsMustDiffer);
+                }
+                self.validate_node(from)?;
+                self.validate_node(to)
+            }
+            UnitLocation::Destroyed | UnitLocation::Withdrawn | UnitLocation::Captured(_) => Ok(()),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.known_nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.known_nodes.is_empty()
+    }
+
+    fn validate_node(&self, node: &LocationNode) -> Result<(), EntityError> {
+        if self.contains(node) {
+            return Ok(());
+        }
+        let (kind, id) = node.kind_and_id();
+        Err(EntityError::UnknownLocationNode {
+            kind,
+            id: id.to_owned(),
+        })
     }
 }
 

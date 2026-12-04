@@ -1,5 +1,14 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-04 (P02-02A caller-supplied location membership)
+
+- Reconciled the public default `main` at `1db7b5a210a3fa9ed7274e8f46e0d1e23c493813`; exact-SHA Actions run [47427299292](https://github.com/Thomas-Austad/cna-main/actions/runs/47427299292) passed on Windows and Ubuntu. The branch API reports `protected: false`; repository rulesets are empty. The remote remains aligned to this baseline, and no settings were changed.
+- Extended only the P02-02A typed-location foundation with `LocationNodeRegistry`, which validates `At` and both `InTransit` endpoints against caller-supplied typed nodes, rejects duplicate or unknown nodes, and leaves terminal states node-free. Its tests use synthetic identifiers. It does not load a source map, define adjacency, validate scenario references, or consume game data.
+- The scoped P02-02A prerequisite set is unchanged: closed P01-01 through P01-06 and P01-08, plus verified P01-07A, P01-09A and P01-10A. Full P02-02/#19 retains its original prerequisites and acceptance; #19 remains open. No graph edges or gate definitions changed.
+- Local checks passed: engine format check, **34** locked engine tests, and engine Clippy with warnings denied; runtime format check, **11** locked runtime tests, runtime Clippy with warnings denied, and `cargo run --locked --bin cna-headless -- --self-test`. These tests use synthetic location identifiers; no source-backed map or scenario fixture was used.
+- The schedule catalog still records `runtime_consumer: null` and names P02-05/#22, P02-07/#24 and P02-10/#27 as runtime dependencies. Those issues remain open, so no due-event discovery/preflight or schedule mutation was added under #14. The staged sequence is verified catalog → clock/phase/transactional-ledger foundations → schedule consumer; no dependency graph change is proposed. #14, #22, #24 and #27 remain open; no runtime schedule acceptance or G2 claim is made.
+- Verify hosted Actions on the pushed exact SHA and record the result in #19 evidence. Keep #19 open until its original acceptance is fully met.
+
 ## Current checkpoint — 2026-12-04 (P02-01A / P02-02A entity foundation)
 
 - Reconciled public default `main` at `8fb92eb987d84cf4432ba1c4f0159d1de705543b`; exact-SHA Actions run [47422743297](https://github.com/Thomas-Austad/cna-main/actions/runs/47422743297) passed on Windows and Ubuntu. Live predecessor states: #1–#4 and #6 closed; #5 open for mandatory pre-release human review; #7 open for owner-deferred, unverified target-PC measurement; #8–#13 and #15 closed; #14, #16, #17, #18 and #19 open. Repo remains public with default `main`, `has_pages: false`, no rulesets, and unprotected `main`; tracked CI is read-only and has no deployment/release job. No settings changed.

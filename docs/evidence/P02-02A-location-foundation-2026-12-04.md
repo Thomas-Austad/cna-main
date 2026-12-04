@@ -27,3 +27,21 @@ Exact-SHA Windows/Ubuntu Actions evidence is added to the progress record after 
 ## Limits
 
 This validates shape and stable identity only. It does not resolve a node against a source map, validate a scenario's entity references, encode a game movement rule or load Graziani's setup. The `cw`/`it`/`de` meanings and every unresolved source value remain untouched. This stage is not complete P02-02, does not unlock P02-03 onward, and makes no G2 or playable claim.
+
+## Source-neutral caller-supplied membership extension
+
+The follow-up `LocationNodeRegistry` stores only the typed nodes explicitly supplied by its caller. It rejects duplicate registry nodes and checks the node references in `At` and both `InTransit` endpoints; terminal states do not need nodes. Tests use only synthetic identifiers. This is an in-memory membership check, not source-map validation: it does not load a map, establish adjacency, validate scenario references, consume pinned rows, or resolve any game value.
+
+The extension retains the P02-02A prerequisites above. It does not alter full P02-02's original dependency or acceptance, or any later issue edge. Full #19 remains open.
+
+Local verification on the clean `1db7b5a210a3fa9ed7274e8f46e0d1e23c493813` baseline with this extension:
+
+- `cargo fmt --manifest-path engine/Cargo.toml -- --check`: passed.
+- `cargo test --manifest-path engine/Cargo.toml --locked`: 34 passed.
+- `cargo clippy --manifest-path engine/Cargo.toml --locked --all-targets -- -D warnings`: passed.
+- `cargo fmt --manifest-path runtime/Cargo.toml --all -- --check`: passed.
+- `cargo test --manifest-path runtime/Cargo.toml --locked`: 11 passed.
+- `cargo clippy --manifest-path runtime/Cargo.toml --locked --all-targets -- -D warnings`: passed.
+- `cargo run --manifest-path runtime/Cargo.toml --locked --bin cna-headless -- --self-test`: passed (`headless command/save/replay transaction boundary passed`).
+
+These are local synthetic/runtime regression checks only. The remote exact-SHA CI result is reported in the linked #19 evidence after push; no parent acceptance or gate is inferred from this extension.
