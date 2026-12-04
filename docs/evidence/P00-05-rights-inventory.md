@@ -7,19 +7,19 @@
 
 ## Expected result
 
-The roadmap requires a per-component record for source text, data, code, generated art, fonts, sound, libraries, documentation, trademarks and future dependencies. The local inventory contains 21 unique component records. Media-path validation must reject an unclassified proposed file and scan source-art formats and files under named asset directories, in addition to common image, font, audio and video extensions.
+The roadmap requires a per-component record for source text, data, code, generated art, fonts, sound, libraries, documentation, trademarks and future dependencies. The current inventory contains 24 unique component records (the initial audit recorded 21). Media-path validation must reject an unclassified proposed file and scan source-art formats and files under named asset directories, in addition to common image, font, audio and video extensions.
 
 The repository working title is recorded as the private codename `CNA`; public title/trademark clearance is not claimed. The project remains private and noncommercial. No project-wide code or documentation license has been selected.
 
 ## Observed components and limits
 
-- The untracked `vendor/cna` extraction contains `LICENSE`, `LICENSE-CODE`, `LICENSE-DATA`, `LICENSE-TEXT`, and `ATTRIBUTION.md`. Its README describes rules/rulings as CC-BY-SA-4.0, data as CC0-1.0, and tools/site/tests as MIT. This is a record of the extracted tree's statements, not independent legal clearance.
-- `docs/planning/Audit_Manifest.json` expects source commit `c8769224721feb252cef530a2099cb44efbd6f28` and hashes for two ZIP archives. Neither archive is present, so the local extraction and notices are not verified against the expected snapshot. Preserve `vendor/cna` as untracked; do not commit or import it as a verified source pin.
-- In the extracted site tree, six public SVG map sheets, six built SVG map copies, one golden SVG, and 14 Inter WOFF2 files were observed (27 generated/bundled files total). The SVGs are described upstream as renders of factual CC0 map data using MIT site code, but their distribution status remains pending provenance and rights review. The Inter font license was not located in the inspected package tree; exclude it from any game package until verified.
-- No raster artwork, original counter art, logo, audio or video was found in tracked project files. The tracked-media scanner currently finds zero files. This does not establish rights to the title, source-derived planning notes, or future assets.
-- The upstream npm lock has 183 records including its root package (182 dependency records); all 182 dependency records declare license identifiers, with 174 MIT, 1 CC0-1.0, 2 ISC, 2 BSD-2-Clause, 1 PSF-2.0, and 2 BSD-3-Clause. The upstream `uv.lock` has 16 records including the local project (15 dependency records); it records artifact hashes but no package license identifiers. Both locks belong to the unverified upstream extraction and development/site tools, not the game runtime.
+- The verified source snapshot in workspace scratch retains `LICENSE`, `LICENSE-CODE`, `LICENSE-DATA`, `LICENSE-TEXT`, and `ATTRIBUTION.md`. Its README states CC-BY-SA-4.0 for rules/rulings/text, CC0-1.0 for data, and MIT for tools/site/tests. These are recorded source statements, not independent legal clearance.
+- The verified `cna-main.zip` matches the manifest SHA-256 and contains the exact source commit `c8769224721feb252cef530a2099cb44efbd6f28`; every file matches that commit's Git tree. The verified source extraction remains in workspace scratch, not remote `vendor/cna`. The print ZIP also matches its manifest SHA-256 and remains reference-only.
+- The exact source archive contains six public SVG map sheets and one golden SVG; it has no built dist copies or font files. A separate earlier local build reported 14 Inter WOFF2 files. Their provenance and font-specific license remain unresolved; none was present in the verified ZIP.
+- The exact source archive has no raster images, counter art, logo, audio, video, or PDF files. It has seven SVG map renders, tracked separately in the inventory. The tracked-media scanner on the project baseline found zero media files. These observations do not establish rights to the title, source-derived planning notes, or future assets.
+- The verified source archive's npm lock has 183 records including its root package (182 dependencies), all with license identifiers: 174 MIT, 1 CC0-1.0, 2 ISC, 2 BSD-2-Clause, 1 PSF-2.0, and 2 BSD-3-Clause. Its `uv.lock` has 16 records including the local project and artifact hashes but no package license fields. These locks cover upstream development/site tools, not the game runtime; metadata is not a notice audit.
 - `basmith7/cna-engine` is an unadopted MIT-licensed candidate; its locked dependencies and separate `vendor/cna` data gitlink still need their own license and source-pin review if selected. `cna-agent-sim` has no tracked license or copying notice at the audited revision; its code and assets were not copied or executed.
-- Existing project planning/traceability files contain source IDs and concise source-derived notes. The inventory does not assert that the missing source archive or human rights review has cleared those materials for distribution.
+- Existing project planning/traceability files contain source IDs and concise source-derived notes. Archive verification does not clear those materials, assets, or the project title for distribution; human review remains required.
 
 ## Validation design
 
@@ -44,9 +44,24 @@ Current local checks passed: `python scripts/rights_inventory.py validate` (24 c
 
 The issue remains open: both expected source archives are absent, so the extracted vendor licenses and assets are not verified against the expected snapshot. Rights/title review, font notice review, and source license-text preservation remain pending. Do not treat this inventory as rights clearance or distribution approval.
 
-## Remaining work
+## Remaining work (as of 2026-11-27; historical checkpoint)
 
 1. Restore the authorized source archives and verify their SHA-256 values before pinning vendor files or their license notices.
 2. Confirm third-party font and dependency notices before any distribution; retain applicable notices if a component is ever shipped.
 3. Complete human rights/title review before any public-facing package or site.
 4. Keep source archive/hash verification, font and dependency notice checks, and human rights/title review open. Record the exact-SHA CI result for the current inventory and do not treat it as rights clearance.
+
+
+## Archive-backed technical inventory update (2026-12-04)
+
+This checkpoint supersedes the earlier missing-archive status for current source verification; the dated 2026-11-27 findings above remain historical records of the state at that time.
+
+- Both exact Library archives were found by filename and their bytes match `Audit_Manifest.json`: source ZIP SHA-256 `f0a25bd6f2f5228184ecfe3571e914daeae97a33708199a9bc57722c6a6c931e`; print ZIP SHA-256 `395f02643aac28e1973946356000829e695a2d749adf9b70baef3617c764a10e`. The source ZIP's 1,587 files match upstream commit `c8769224721feb252cef530a2099cb44efbd6f28` (tree `56bfb4f6a5a89e1452e89a640347029765749c4a`) by Git blob ID, file size and executable mode. No unverified source file was copied into the project.
+- The exact source snapshot contains seven SVG map render files (six public sheets and one golden test render), and no fonts, raster images, audio/video, or print PDFs. Its package lock declares license identifiers for all 182 dependencies (174 MIT, 1 CC0-1.0, 2 ISC, 2 BSD-2-Clause, 1 PSF-2.0, 2 BSD-3-Clause); its uv lock has 16 package records and no license fields. These are technical metadata observations, not clearance.
+- The retained source notices state CC-BY-SA-4.0 for rules/rulings/text, CC0-1.0 for data, and MIT for tools/site/tests. SHA-256 values for `LICENSE`, `LICENSE-CODE`, `LICENSE-DATA`, `LICENSE-TEXT`, `ATTRIBUTION.md`, and `data/README.md` are recorded in the P00-02 source evidence. The print ZIP was unpacked only into a separate workspace reference directory; all 23 members are PDFs, and no page content was copied into Git.
+- The existing 24-component inventory covers all seven source SVG paths when checked with the project validator's `--asset` inputs. Its technical records are updated in `docs/planning/Rights_Inventory.csv`. The exact per-file SHA-256 ledger is `docs/evidence/P00-02-source-file-hashes.csv`.
+
+### Still pending
+
+- The source tree is preserved in workspace scratch but has not been added to remote `vendor/cna`; fresh-machine import and source-dependent checks remain unverified. P00-02 (#2) stays open.
+- The font license for 14 WOFF2 files seen in a separate previous local build remains unresolved; none is present in the exact source ZIP. Human rights/title review remains required before public-facing use. P00-05 (#5) stays open. This inventory does not determine legal rights or approve distribution.
