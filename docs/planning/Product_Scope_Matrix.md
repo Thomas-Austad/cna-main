@@ -2,7 +2,7 @@
 
 ## Decision status
 
-**Engineering baseline; project-owner sign-off pending.** This document records the current required, staged, and deferred scope so implementation issues have a stable target. It does not approve a new rule default, rights decision, public release, or change to the upstream snapshot. The scenario inventory below is taken from the current extracted source tree; its archive hashes are still pending P00-02.
+**Owner-approved engineering baseline (2026-12-04).** The project owner approved this matrix and the private, noncommercial development plan as written in the [P00-01 owner decision brief](../evidence/P00-01-owner-decision-brief.md), revision [5a375a62ca2f8823155f1fc7276c535479ee9e77](https://github.com/Thomas-Austad/cna-main/blob/5a375a62ca2f8823155f1fc7276c535479ee9e77/docs/evidence/P00-01-owner-decision-brief.md). Disputed reference-site fonts are excluded from game packages. This approval covers the engineering baseline and private-only plan; it is not legal rights/title, external-distribution, or playtest clearance. It does not identify the benchmark PC. The scenario inventory is verified against the pinned source archive under P00-02.
 
 ## Product goal
 
@@ -69,4 +69,4 @@ The supported human team sizes, role combinations, ability for one person to hol
 
 ## Approval and provenance
 
-The project owner must review and sign off this matrix before G0 is marked passed. Keep the current status pending until that recorded approval exists. Scenario IDs, names, and intervals are mirrored from `vendor/cna/data/scenarios/*.json`; module semantics are mirrored from the source rule text; the roadmap gates define the release stages. Archive hash verification, final reuse/stack decision, license review, target-hardware selection, exact multiplayer counts, and human playtests remain separately tracked in their assigned issues.
+The project owner approved this matrix as the engineering baseline on 2026-12-04; see the approval record at ../evidence/P00-01-owner-approval.md and the exact approved brief revision above. That approval also authorizes only private, noncommercial development with the disputed reference-site fonts excluded from game packages. It does not clear source rights, title/trademark use, external distribution, or playtesting, and it does not select target hardware. Scenario IDs, names, and intervals are mirrored from vendor/cna/data/scenarios/*.json; module semantics are mirrored from the source rule text; the roadmap gates define the release stages. P00-05, P00-07, and the remaining G0 criteria stay separately tracked; G0 is not marked passed by this scope approval.

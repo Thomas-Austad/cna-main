@@ -1,4 +1,5 @@
 """Regression checks for the source-derived product scope matrix."""
+
 import json
 import re
 import unittest
@@ -8,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = ROOT / "vendor/cna/data/scenarios"
 MATRIX = ROOT / "docs/planning/Product_Scope_Matrix.md"
 README = ROOT / "README.md"
+APPROVAL = ROOT / "docs/evidence/P00-01-owner-approval.md"
 
 
 def markdown_cells(line):
@@ -18,6 +20,7 @@ class TestProductScope(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.doc = MATRIX.read_text(encoding="utf-8")
+        cls.approval = APPROVAL.read_text(encoding="utf-8")
         cls.source = {
             item["id"]: item
             for path in SCENARIOS.glob("*.json")
@@ -55,10 +58,15 @@ class TestProductScope(unittest.TestCase):
             "Land only": ("Land on; Air off; Logistics off", "§32"),
             "Land + Air": ("Land on; Air on; Logistics off", "§47"),
             "Land + Logistics": ("Land on; Air off; Logistics on", "§58"),
-            "Land + Air + Logistics": ("Land on; Air on; Logistics on", "full Air and Logistics"),
+            "Land + Air + Logistics": (
+                "Land on; Air on; Logistics on",
+                "full Air and Logistics",
+            ),
         }
         actual = {}
-        module_section = self.doc.split("### Module semantics", 1)[1].split("## Release stages", 1)[0]
+        module_section = self.doc.split("### Module semantics", 1)[1].split(
+            "## Release stages", 1
+        )[0]
         for line in module_section.splitlines():
             if line.startswith("| Land"):
                 cells = markdown_cells(line)
@@ -69,9 +77,22 @@ class TestProductScope(unittest.TestCase):
             self.assertIn(source_rule.lower(), actual[mode][1].lower())
         self.assertEqual(len(actual), 4)
 
-    def test_unresolved_signoff_and_player_count_are_not_claimed(self):
-        self.assertIn("project-owner sign-off pending", self.doc)
-        self.assertRegex(self.doc, re.compile(r"human team sizes.*require source/product verification", re.I))
+    def test_owner_approval_and_remaining_decisions_are_recorded(self):
+        self.assertIn("Owner-approved engineering baseline (2026-12-04)", self.doc)
+        self.assertIn("5a375a62ca2f8823155f1fc7276c535479ee9e77", self.doc)
+        self.assertIn(
+            "not legal rights/title, external-distribution, or playtest clearance",
+            self.doc,
+        )
+        self.assertIn("does not identify the benchmark PC", self.doc)
+        self.assertIn("Owner reply: “Approved”", self.approval)
+        self.assertIn("did not identify the Windows benchmark PC", self.approval)
+        self.assertRegex(
+            self.doc,
+            re.compile(
+                r"human team sizes.*require source/product verification", re.IGNORECASE
+            ),
+        )
         self.assertIn("not a settled product claim", self.doc)
         self.assertIn("Product_Scope_Matrix.md", README.read_text(encoding="utf-8"))
 
