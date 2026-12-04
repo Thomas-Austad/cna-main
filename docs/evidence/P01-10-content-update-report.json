@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "baseline_bundle_id": null,
+  "candidate_bundle_id": "sha256:1c9230e07de21acff25524fd2ec3dc2993bef44e900a55158bcd902be91c23b6",
+  "baseline_content_sha256": null,
+  "candidate_content_sha256": "ffe43fbac65069c24443b22c400346fd8990f3eaa90039db38e230be18abe0b0",
+  "baseline_source_pin": null,
+  "candidate_source_pin": {
+    "commit": "c8769224721feb252cef530a2099cb44efbd6f28",
+    "tree": "56bfb4f6a5a89e1452e89a640347029765749c4a"
+  },
+  "baseline_file_count": 0,
+  "candidate_file_count": 1358,
+  "bundle_schema_unchanged": true,
+  "schema_migration_required": false,
+  "source_revision_changed": false,
+  "content_unchanged": false,
+  "status": "initial_snapshot",
+  "old_bundle_manifest_retained": null,
+  "changed_file_count": 0,
+  "changes": [],
+  "save_compatibility": "not_claimed_runtime_save_format_not_yet_implemented"
+}

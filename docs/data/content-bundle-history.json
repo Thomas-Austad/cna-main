@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "bundles": [
+    {
+      "bundle_id": "sha256:1c9230e07de21acff25524fd2ec3dc2993bef44e900a55158bcd902be91c23b6",
+      "manifest_path": "content-bundles/1c9230e07de21acff25524fd2ec3dc2993bef44e900a55158bcd902be91c23b6.json",
+      "content_sha256": "ffe43fbac65069c24443b22c400346fd8990f3eaa90039db38e230be18abe0b0"
+    }
+  ]
+}

@@ -79,6 +79,8 @@ def test_P00_06_workflow_runs_every_repository_test_file() -> None:
         "scripts/test_schedule_manifest.py",
         "scripts/spi_trace_audit.py",
         "scripts/test_spi_trace_audit.py",
+        "scripts/content_bundle.py",
+        "scripts/test_content_bundle.py",
     ):
         assert path in content
 
@@ -121,6 +123,8 @@ def test_P00_06_workflow_lints_and_formats_the_audit_tools() -> None:
         "scripts/test_schedule_manifest.py",
         "scripts/spi_trace_audit.py",
         "scripts/test_spi_trace_audit.py",
+        "scripts/content_bundle.py",
+        "scripts/test_content_bundle.py",
     ):
         assert path in content
 
@@ -190,3 +194,22 @@ def test_P01_08_workflow_audits_source_badges_and_register() -> None:
     content = WORKFLOW.read_text(encoding="utf-8")
     assert "python scripts/spi_trace_audit.py --check" in content
     assert "scripts/test_spi_trace_audit.py" in content
+
+
+def test_P01_10_content_bundle_gate_follows_source_conformance() -> None:
+    content = WORKFLOW.read_text(encoding="utf-8")
+    assert "python scripts/content_bundle.py --check" in content
+    assert "python scripts/content_bundle.py --test-migrations" in content
+    assert "scripts/test_content_bundle.py" in content
+    assert content.index("Validate rights inventory") < content.index(
+        "Verify versioned content bundles and migration report"
+    )
+    assert content.index("Validate pinned upstream data") < content.index(
+        "Verify versioned content bundles and migration report"
+    )
+    assert content.index("Run all locally runnable upstream tests") < content.index(
+        "Verify versioned content bundles and migration report"
+    )
+    assert content.index(
+        "Verify versioned content bundles and migration report"
+    ) < content.index("Run registered content schema migration tests")

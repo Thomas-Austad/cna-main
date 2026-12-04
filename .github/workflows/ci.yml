@@ -91,6 +91,8 @@ jobs:
           scripts/test_schedule_manifest.py
           scripts/spi_trace_audit.py
           scripts/test_spi_trace_audit.py
+          scripts/content_bundle.py
+          scripts/test_content_bundle.py
 
       - name: Check Python formatting
         run: >-
@@ -122,6 +124,8 @@ jobs:
           scripts/test_schedule_manifest.py
           scripts/spi_trace_audit.py
           scripts/test_spi_trace_audit.py
+          scripts/content_bundle.py
+          scripts/test_content_bundle.py
 
       - name: Test repository checks
         run: >-
@@ -137,6 +141,7 @@ jobs:
           scripts/test_run_upstream_tests.py
           scripts/test_map_pipeline.py
           scripts/test_spi_trace_audit.py
+          scripts/test_content_bundle.py
 
       - name: Install locked upstream source dependencies
         working-directory: vendor/cna
@@ -194,6 +199,12 @@ jobs:
       - name: Run all locally runnable upstream tests
         working-directory: vendor/cna
         run: uv run --locked --all-groups python ../../scripts/run_upstream_tests.py
+
+      - name: Verify versioned content bundles and migration report
+        run: python scripts/content_bundle.py --check
+
+      - name: Run registered content schema migration tests
+        run: python scripts/content_bundle.py --test-migrations
 
       - name: Install locked game UI dependencies
         working-directory: client
