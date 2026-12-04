@@ -32,6 +32,7 @@
 - Root checks passed: full `scripts/` pytest suite 41 passed; the exact CI test selection passed 36 tests; focused source-import tests passed 10. The pinned upstream source suite passed 408 tests with one skip because the VASSAL cache is absent. Upstream `check_data.py` passed with 0 errors; coverage passed 1,736/1,736 (1,572 primary, 164 omitted, 0 uncovered); `map_build.py --check`, `map_render.py --check`, and `rights_inventory.py validate` passed. The inventory validator reports 24 components and 7 tracked SVG assets; this is technical classification only, not rights clearance. Root lint and format checks passed.
 - The source ZIP contains no PDFs, raster images, fonts, audio or video. The print ZIP remains outside the checkout and reference-only. No archive or print PDF was staged.
 - `git diff --cached --check` reports whitespace already present in the exact upstream snapshot (`vendor/cna/LICENSE-TEXT`, `vendor/cna/data/README.md`, two upstream documentation files). Those source bytes were preserved unchanged to keep the pinned tree exact; the project-owned staged diff passes `git diff --cached --check -- . ':!vendor/cna/**'`.
+- Exact-SHA Actions run [47245256497](https://github.com/Thomas-Austad/cna-main/actions/runs/47245256497) on implementation commit `77c155fc45d421507ed9c7eb4cccb824daf74e30` passed Ubuntu and exposed a Windows checkout line-ending conversion in the pinned hash ledger. `.gitattributes` now preserves the ledger bytes, and follow-up commit `1cc621c9605ceecc1a042efc4f54e30ef21bedca` passed both Ubuntu and Windows in exact-SHA run [47245503255](https://github.com/Thomas-Austad/cna-main/actions/runs/47245503255).
 
 Validation commands and results:
 
@@ -47,5 +48,5 @@ Validation commands and results:
 
 ### Pending
 
-- Exact-SHA Actions run [47245256497](https://github.com/Thomas-Austad/cna-main/actions/runs/47245256497) passed Ubuntu but failed on Windows at `verify-source`: Git's Windows checkout converted the pinned CSV ledger's line endings, changing its byte-level SHA-256. `.gitattributes` now disables text conversion for that ledger as well as `vendor/cna/**`; rerun Windows CI on the follow-up commit before closing #2.
+- This evidence checkpoint commit's exact-SHA Actions run must pass before closing #2; the implementation and Windows line-ending fix already passed on `1cc621c9605ceecc1a042efc4f54e30ef21bedca` in run [47245503255](https://github.com/Thomas-Austad/cna-main/actions/runs/47245503255).
 - No human rights/title determination or distribution approval is claimed; issue #5 remains open for that review and the separately observed 14-WOFF2 font notice.
