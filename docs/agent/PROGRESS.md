@@ -1,5 +1,14 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-04 (P01-10 file-backed migration path)
+
+- Reconciled public default `main` at `23927aed406460642ef23408c23f03dd5dca28f6`; exact-SHA Actions run [47406431640](https://github.com/Thomas-Austad/cna-main/actions/runs/47406431640) passed on Windows and Ubuntu. Live P01-10 prerequisites #1/#2/#3/#4/#6 are closed; #17 remains open. The amended P02 prerequisite graph continues to require verified P01-07A/P01-09A/P01-10A artifacts; no graph edits were made. #22, #24, and #27 remain open.
+- The private #24 compiler consumes the pinned source sequence and source-derived phase/actor fixtures; it could not be moved into a public synthetic-only patch without changing its behavior or recreating source-derived ordering. The private worktree was not edited or pushed.
+- Added a staged runtime migration API: read a regular legacy file without mutation; validate/replay with an explicit caller-supplied migration registry, identity, reducer and invariant; then publish only the opaque validated value as a new immutable save generation. It emits a report with source/target schema, event version and canonical save digests, rejects a newer existing generation and divergent same-version content, and cannot access or overwrite the original source file.
+- A synthetic schema-1 save from public writer commit `98cf7145d06702ca87856d93060049a7a9f03f56` (SHA-256 `a6669ac09160800652a15c9970510783395d3f39520a1697f618825f1c702e53`) passed file-backed migration, publication, reload and replay. Tampered, future-schema, missing-migration, symlink and directory cases reject without altering the source or current committed snapshot. Evidence: `docs/evidence/P01-10-file-backed-legacy-migration-2026-12-04.md`.
+- Local checks passed: engine 25 tests, runtime 11 tests, formatting and Clippy in both crates, headless `--self-test`, plus rights, traceability and issue-draft validation. No dependency, game-rule, source-data, asset, workflow or settings change was made.
+- This is not a user/game historical save. Schema 1 lacks a content-bundle identity; the synthetic migration cannot prove old/new game-bundle compatibility. Runtime migrations remain explicitly supplied, and publication inherits the repository's single-writer contract. Keep #17/#22/#24/#27 open; no G1/G2 pass is claimed. Exact-SHA CI for the new commit is pending.
+
 ## Current checkpoint — 2026-12-04 (P01-10 prior-writer compatibility smoke)
 
 - Rechecked public default `main` at `09b81c68a459ea0e16c200c34620e21ec15d739e`; exact-SHA Actions run [47402136898](https://github.com/Thomas-Austad/cna-main/actions/runs/47402136898) passed on Windows and Ubuntu. `main` remains default and the branch API reports it unprotected; repository rulesets are empty. The protected-branch detail endpoint returned 403 to the connector, so direct protection detail could not be read. No branch settings changed.

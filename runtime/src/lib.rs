@@ -16,7 +16,12 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cna_clock::event_log::{EventLogError, EventStore, TransactionReceipt, canonical_state_hash};
+use cna_clock::event_log::{
+    BundleIdentity, EventLogError, EventStore, MigrationRegistry, TransactionReceipt,
+    canonical_state_hash,
+};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 static NEXT_STAGING_ID: AtomicU64 = AtomicU64::new(0);
@@ -732,6 +737,239 @@ impl FileSaveRepository {
             post_publish_failure,
         })
     }
+}
+
+/// Read-only bytes from a legacy save file. This type cannot publish or replace
+/// a repository generation until validation has produced a
+/// `ValidatedLegacySave`.
+#[derive(Debug)]
+pub struct LegacySaveInput {
+    json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SaveMigrationReport {
+    source_schema_version: u32,
+    target_schema_version: u32,
+    event_version: u64,
+    source_save_digest: String,
+    migrated_save_digest: String,
+}
+
+impl SaveMigrationReport {
+    pub const fn source_schema_version(&self) -> u32 {
+        self.source_schema_version
+    }
+
+    pub const fn target_schema_version(&self) -> u32 {
+        self.target_schema_version
+    }
+
+    pub const fn event_version(&self) -> u64 {
+        self.event_version
+    }
+
+    pub fn source_save_digest(&self) -> &str {
+        &self.source_save_digest
+    }
+
+    pub fn migrated_save_digest(&self) -> &str {
+        &self.migrated_save_digest
+    }
+}
+
+/// A migrated event-store envelope that passed the supplied schema migration,
+/// replay, invariants, expected-identity check, and canonical serialization.
+/// This does not certify compatibility with an unidentified historical content
+/// bundle. Fields are private so callers cannot construct one without running
+/// validation.
+#[derive(Debug)]
+pub struct ValidatedLegacySave {
+    version: u64,
+    json: String,
+    report: SaveMigrationReport,
+}
+
+impl ValidatedLegacySave {
+    pub const fn version(&self) -> u64 {
+        self.version
+    }
+
+    pub fn report(&self) -> &SaveMigrationReport {
+        &self.report
+    }
+}
+
+#[derive(Debug)]
+pub enum SaveMigrationError {
+    Storage(SaveStoreError),
+    Event(EventLogError),
+    StaleRepositoryVersion { existing: u64, migrated: u64 },
+    ExistingVersionConflict { version: u64 },
+}
+
+impl Display for SaveMigrationError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Storage(error) => Display::fmt(error, formatter),
+            Self::Event(error) => Display::fmt(error, formatter),
+            Self::StaleRepositoryVersion { existing, migrated } => write!(
+                formatter,
+                "repository already has version {existing}, newer than migrated version {migrated}"
+            ),
+            Self::ExistingVersionConflict { version } => write!(
+                formatter,
+                "repository already has different save data at version {version}"
+            ),
+        }
+    }
+}
+
+impl Error for SaveMigrationError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Storage(error) => Some(error),
+            Self::Event(error) => Some(error),
+            Self::StaleRepositoryVersion { .. } | Self::ExistingVersionConflict { .. } => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublishedSaveMigration {
+    commit: SaveCommit,
+    report: SaveMigrationReport,
+}
+
+impl PublishedSaveMigration {
+    pub fn commit(&self) -> &SaveCommit {
+        &self.commit
+    }
+
+    pub fn report(&self) -> &SaveMigrationReport {
+        &self.report
+    }
+}
+
+/// Read a legacy JSON save without changing it. Symlinks and non-regular files
+/// are rejected before bytes are read.
+pub fn read_legacy_save(path: impl AsRef<Path>) -> Result<LegacySaveInput, SaveMigrationError> {
+    let path = path.as_ref();
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| SaveMigrationError::Storage(io_error("reading legacy save", error)))?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(SaveMigrationError::Storage(
+            SaveStoreError::InvalidSnapshot("legacy save must be a real file"),
+        ));
+    }
+    let json = fs::read_to_string(path)
+        .map_err(|error| SaveMigrationError::Storage(io_error("reading legacy save", error)))?;
+    Ok(LegacySaveInput { json })
+}
+
+/// Migrate and replay a read-only legacy input in memory. The caller supplies
+/// the explicit migration registry, expected bundle identity, reducer, and
+/// invariant check; this function does not infer compatibility or publish
+/// data. If the old envelope lacks a bundle identity, the supplied migration
+/// cannot establish old/new content compatibility by itself. Only its
+/// validated result can be passed to `publish_migrated_save`.
+pub fn validate_legacy_save<S, Apply, Check>(
+    input: LegacySaveInput,
+    expected_bundle_identity: &BundleIdentity,
+    migrations: &MigrationRegistry,
+    apply: Apply,
+    check: Check,
+) -> Result<ValidatedLegacySave, SaveMigrationError>
+where
+    S: Clone + Serialize + DeserializeOwned,
+    Apply: FnMut(&mut S, &cna_clock::event_log::LoggedEvent) -> Result<(), String>,
+    Check: FnMut(&S) -> Result<(), String>,
+{
+    let source_value: Value = serde_json::from_str(&input.json).map_err(|error| {
+        SaveMigrationError::Event(EventLogError::InvalidSave(format!(
+            "legacy JSON could not be parsed for migration reporting: {error}"
+        )))
+    })?;
+    let source_schema_version = schema_version(&source_value)?;
+    let source_save_digest =
+        canonical_state_hash(&source_value).map_err(SaveMigrationError::Event)?;
+
+    let store = EventStore::<S>::load_json(
+        &input.json,
+        expected_bundle_identity,
+        migrations,
+        apply,
+        check,
+    )
+    .map_err(SaveMigrationError::Event)?;
+    let version = store.version();
+    let json = store.save_json().map_err(SaveMigrationError::Event)?;
+    let migrated_value: Value = serde_json::from_str(&json).map_err(|error| {
+        SaveMigrationError::Event(EventLogError::InvalidSave(format!(
+            "migrated JSON could not be parsed for reporting: {error}"
+        )))
+    })?;
+    let report = SaveMigrationReport {
+        source_schema_version,
+        target_schema_version: schema_version(&migrated_value)?,
+        event_version: version,
+        source_save_digest,
+        migrated_save_digest: canonical_state_hash(&migrated_value)
+            .map_err(SaveMigrationError::Event)?,
+    };
+
+    Ok(ValidatedLegacySave {
+        version,
+        json,
+        report,
+    })
+}
+
+/// Publish a validated migration as a new immutable generation under the
+/// repository's single-writer contract. The legacy source is not available to
+/// this function, so publication cannot overwrite it. Newer repository saves
+/// and divergent same-version saves fail closed.
+pub fn publish_migrated_save(
+    repository: &FileSaveRepository,
+    migrated: ValidatedLegacySave,
+) -> Result<PublishedSaveMigration, SaveMigrationError> {
+    match repository.load_latest_json() {
+        Ok(existing) if existing.version() > migrated.version => {
+            return Err(SaveMigrationError::StaleRepositoryVersion {
+                existing: existing.version(),
+                migrated: migrated.version,
+            });
+        }
+        Ok(existing)
+            if existing.version() == migrated.version && existing.json() != migrated.json =>
+        {
+            return Err(SaveMigrationError::ExistingVersionConflict {
+                version: migrated.version,
+            });
+        }
+        Ok(_) | Err(SaveStoreError::NoCommittedSnapshot) => {}
+        Err(error) => return Err(SaveMigrationError::Storage(error)),
+    }
+
+    let commit = repository
+        .commit_json(migrated.version, &migrated.json)
+        .map_err(SaveMigrationError::Storage)?;
+    Ok(PublishedSaveMigration {
+        commit,
+        report: migrated.report,
+    })
+}
+
+fn schema_version(value: &Value) -> Result<u32, SaveMigrationError> {
+    value
+        .get("schema_version")
+        .and_then(Value::as_u64)
+        .and_then(|version| u32::try_from(version).ok())
+        .ok_or_else(|| {
+            SaveMigrationError::Event(EventLogError::InvalidSave(
+                "schema_version is missing or outside the supported range".to_owned(),
+            ))
+        })
 }
 
 #[derive(Debug)]
