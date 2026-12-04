@@ -3,6 +3,7 @@
 //! Callers pass source JSON bytes into the validators; the engine does not read
 //! files, consult wall-clock time, or access a network.
 
+pub mod clock_state;
 pub mod event_log;
 
 use std::error::Error;
@@ -537,6 +538,19 @@ impl TurnClock {
     pub fn new(window: ScenarioWindow) -> Self {
         let current = Some(window.start());
         Self { window, current }
+    }
+
+    /// Restore a validated clock position from a save snapshot.
+    pub fn restore(window: ScenarioWindow, current: Option<TimePoint>) -> Result<Self, ClockError> {
+        if let Some(current) = current
+            && (current < window.start() || current > window.end())
+        {
+            return Err(ClockError::new(
+                "current",
+                format!("clock position {current:?} is outside the inclusive scenario window"),
+            ));
+        }
+        Ok(Self { window, current })
     }
 
     pub const fn window(&self) -> &ScenarioWindow {

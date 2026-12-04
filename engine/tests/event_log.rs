@@ -1,6 +1,6 @@
 use cna_clock::event_log::{
-    EventLogError, EventStore, GameEvent, LoggedEvent, MigrationRegistry, SAVE_SCHEMA_VERSION,
-    canonical_state_hash,
+    BundleIdentity, EventLogError, EventStore, GameEvent, LoggedEvent, MigrationRegistry,
+    SAVE_SCHEMA_VERSION, canonical_state_hash,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -34,12 +34,17 @@ fn check(state: &CounterState) -> Result<(), String> {
     }
 }
 
+fn synthetic_bundle() -> BundleIdentity {
+    BundleIdentity::from_components(1, "a".repeat(64), "b".repeat(40), "c".repeat(40))
+        .expect("synthetic bundle identity")
+}
+
 fn add(amount: i64) -> GameEvent {
     GameEvent::new("add", json!({"amount": amount}))
 }
 
 fn populated_store() -> EventStore<CounterState> {
-    let mut store = EventStore::new(CounterState { value: 0 });
+    let mut store = EventStore::new(CounterState { value: 0 }, synthetic_bundle()).unwrap();
     store
         .transact("request-a", 0, vec![add(3), add(-1)], reduce, check)
         .expect("first deterministic transaction");
@@ -61,7 +66,7 @@ fn canonical_state_hash_sorts_object_keys_and_uses_sha256() {
 
 #[test]
 fn transactions_have_stable_order_and_monotonic_sequences() {
-    let mut store = EventStore::new(CounterState { value: 0 });
+    let mut store = EventStore::new(CounterState { value: 0 }, synthetic_bundle()).unwrap();
     let receipt = store
         .transact("request-a", 0, vec![add(2), add(5)], reduce, check)
         .unwrap();
@@ -83,7 +88,7 @@ fn transactions_have_stable_order_and_monotonic_sequences() {
 
 #[test]
 fn reducer_rejection_rolls_back_state_version_log_and_sequence() {
-    let mut store = EventStore::new(CounterState { value: 0 });
+    let mut store = EventStore::new(CounterState { value: 0 }, synthetic_bundle()).unwrap();
     let result = store.transact(
         "request-a",
         0,
@@ -107,7 +112,7 @@ fn reducer_rejection_rolls_back_state_version_log_and_sequence() {
 
 #[test]
 fn invariant_rejection_is_atomic_and_retry_has_no_sequence_gap() {
-    let mut store = EventStore::new(CounterState { value: 0 });
+    let mut store = EventStore::new(CounterState { value: 0 }, synthetic_bundle()).unwrap();
     assert!(matches!(
         store.transact("request-a", 0, vec![add(-1)], reduce, check),
         Err(EventLogError::InvariantRejected(_))
@@ -125,7 +130,7 @@ fn invariant_rejection_is_atomic_and_retry_has_no_sequence_gap() {
 
 #[test]
 fn request_deduplication_is_idempotent_and_version_checks_reject_stale_writes() {
-    let mut store = EventStore::new(CounterState { value: 0 });
+    let mut store = EventStore::new(CounterState { value: 0 }, synthetic_bundle()).unwrap();
     let first = store
         .transact("request-a", 0, vec![add(2)], reduce, check)
         .unwrap();
@@ -158,9 +163,14 @@ fn save_load_replay_is_deterministic_and_rejects_tampering() {
     let save = store.save_json().unwrap();
     assert_eq!(save, populated_store().save_json().unwrap());
 
-    let mut loaded =
-        EventStore::<CounterState>::load_json(&save, &MigrationRegistry::new(), reduce, check)
-            .unwrap();
+    let mut loaded = EventStore::<CounterState>::load_json(
+        &save,
+        &synthetic_bundle(),
+        &MigrationRegistry::new(),
+        reduce,
+        check,
+    )
+    .unwrap();
     assert_eq!(loaded.state(), store.state());
     assert_eq!(loaded.version(), store.version());
     assert_eq!(loaded.transactions(), store.transactions());
@@ -177,8 +187,95 @@ fn save_load_replay_is_deterministic_and_rejects_tampering() {
     tampered["state"]["value"] = json!(999);
     let tampered = serde_json::to_string(&tampered).unwrap();
     assert!(matches!(
-        EventStore::<CounterState>::load_json(&tampered, &MigrationRegistry::new(), reduce, check),
+        EventStore::<CounterState>::load_json(
+            &tampered,
+            &synthetic_bundle(),
+            &MigrationRegistry::new(),
+            reduce,
+            check
+        ),
         Err(EventLogError::InvalidSave(_))
+    ));
+}
+
+#[test]
+fn bundle_identity_is_recomputed_from_manifest_fields() {
+    let identity = synthetic_bundle();
+    let manifest = json!({
+        "bundle_schema_version": identity.bundle_schema_version(),
+        "content_sha256": identity.content_sha256(),
+        "source_pin": {
+            "commit": identity.source_commit(),
+            "tree": identity.source_tree()
+        },
+        "bundle_id": identity.bundle_id(),
+        "files": [],
+        "summary": {"file_count": 0, "total_bytes": 0}
+    });
+    let parsed = BundleIdentity::from_manifest_json(&manifest.to_string()).unwrap();
+    assert_eq!(parsed, identity);
+
+    let mut tampered_id = manifest.clone();
+    tampered_id["bundle_id"] =
+        json!("sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+    assert!(matches!(
+        BundleIdentity::from_manifest_json(&tampered_id.to_string()),
+        Err(EventLogError::InvalidBundleIdentity(_))
+    ));
+
+    let mut tampered_content = manifest;
+    tampered_content["content_sha256"] = json!("d".repeat(64));
+    assert!(matches!(
+        BundleIdentity::from_manifest_json(&tampered_content.to_string()),
+        Err(EventLogError::InvalidBundleIdentity(_))
+    ));
+}
+
+#[test]
+fn loading_requires_the_same_verified_bundle_identity() {
+    let save = populated_store().save_json().unwrap();
+    let different_bundle =
+        BundleIdentity::from_components(1, "d".repeat(64), "b".repeat(40), "c".repeat(40)).unwrap();
+
+    assert!(matches!(
+        EventStore::<CounterState>::load_json(
+            &save,
+            &different_bundle,
+            &MigrationRegistry::new(),
+            reduce,
+            check
+        ),
+        Err(EventLogError::BundleIdentityMismatch { .. })
+    ));
+
+    let mut invalid_identity: Value = serde_json::from_str(&save).unwrap();
+    invalid_identity["bundle_identity"]["bundle_id"] =
+        json!("sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+    assert!(matches!(
+        EventStore::<CounterState>::load_json(
+            &invalid_identity.to_string(),
+            &synthetic_bundle(),
+            &MigrationRegistry::new(),
+            reduce,
+            check
+        ),
+        Err(EventLogError::Serialization(_)) | Err(EventLogError::InvalidBundleIdentity(_))
+    ));
+
+    let mut missing_identity: Value = serde_json::from_str(&save).unwrap();
+    missing_identity
+        .as_object_mut()
+        .unwrap()
+        .remove("bundle_identity");
+    assert!(matches!(
+        EventStore::<CounterState>::load_json(
+            &missing_identity.to_string(),
+            &synthetic_bundle(),
+            &MigrationRegistry::new(),
+            reduce,
+            check
+        ),
+        Err(EventLogError::Serialization(_))
     ));
 }
 
@@ -191,6 +288,7 @@ fn replay_rejects_sequence_gaps_unknown_fields_and_missing_migrations() {
     assert!(matches!(
         EventStore::<CounterState>::load_json(
             &sequence_gap,
+            &synthetic_bundle(),
             &MigrationRegistry::new(),
             reduce,
             check
@@ -202,13 +300,25 @@ fn replay_rejects_sequence_gaps_unknown_fields_and_missing_migrations() {
     unknown["unexpected"] = json!(true);
     let unknown = serde_json::to_string(&unknown).unwrap();
     assert!(matches!(
-        EventStore::<CounterState>::load_json(&unknown, &MigrationRegistry::new(), reduce, check),
+        EventStore::<CounterState>::load_json(
+            &unknown,
+            &synthetic_bundle(),
+            &MigrationRegistry::new(),
+            reduce,
+            check
+        ),
         Err(EventLogError::Serialization(_))
     ));
 
     let legacy = legacy_save();
     assert!(matches!(
-        EventStore::<CounterState>::load_json(&legacy, &MigrationRegistry::new(), reduce, check),
+        EventStore::<CounterState>::load_json(
+            &legacy,
+            &synthetic_bundle(),
+            &MigrationRegistry::new(),
+            reduce,
+            check
+        ),
         Err(EventLogError::MissingMigration(0))
     ));
 }
@@ -217,13 +327,20 @@ fn replay_rejects_sequence_gaps_unknown_fields_and_missing_migrations() {
 fn registered_schema_migration_loads_a_legacy_save() {
     let mut migrations = MigrationRegistry::new();
     migrations.register(0, migrate_v0_to_v1).unwrap();
+    migrations.register(1, migrate_v1_to_v2).unwrap();
     assert!(matches!(
         migrations.register(0, reject_migration),
         Err(EventLogError::DuplicateMigration(0))
     ));
 
-    let loaded =
-        EventStore::<CounterState>::load_json(&legacy_save(), &migrations, reduce, check).unwrap();
+    let loaded = EventStore::<CounterState>::load_json(
+        &legacy_save(),
+        &synthetic_bundle(),
+        &migrations,
+        reduce,
+        check,
+    )
+    .unwrap();
     assert_eq!(loaded.version(), 0);
     assert_eq!(loaded.state().value, 0);
     assert_eq!(loaded.next_event_sequence(), 1);
@@ -231,7 +348,7 @@ fn registered_schema_migration_loads_a_legacy_save() {
 
 #[test]
 fn invalid_request_ids_event_types_and_future_schemas_fail_closed() {
-    let mut store = EventStore::new(CounterState { value: 0 });
+    let mut store = EventStore::new(CounterState { value: 0 }, synthetic_bundle()).unwrap();
     assert!(matches!(
         store.transact("  ", 0, vec![add(1)], reduce, check),
         Err(EventLogError::InvalidRequestId)
@@ -251,10 +368,16 @@ fn invalid_request_ids_event_types_and_future_schemas_fail_closed() {
         Err(EventLogError::EmptyTransaction)
     ));
 
-    let future = r#"{"schema_version":2}"#;
+    let future = r#"{"schema_version":3}"#;
     assert!(matches!(
-        EventStore::<CounterState>::load_json(future, &MigrationRegistry::new(), reduce, check),
-        Err(EventLogError::FutureSchema(2))
+        EventStore::<CounterState>::load_json(
+            future,
+            &synthetic_bundle(),
+            &MigrationRegistry::new(),
+            reduce,
+            check
+        ),
+        Err(EventLogError::FutureSchema(3))
     ));
 }
 
@@ -271,15 +394,27 @@ fn legacy_save() -> String {
     .to_string()
 }
 
-fn migrate_v0_to_v1(mut value: Value) -> Result<Value, String> {
+fn migrate_v0_to_v1(mut value: Value, _: &BundleIdentity) -> Result<Value, String> {
     let object = value
         .as_object_mut()
         .ok_or_else(|| "save root must be an object".to_owned())?;
-    object.insert("schema_version".to_owned(), json!(SAVE_SCHEMA_VERSION));
+    object.insert("schema_version".to_owned(), json!(1));
     object.insert("next_event_sequence".to_owned(), json!(1));
     Ok(value)
 }
 
-fn reject_migration(_: Value) -> Result<Value, String> {
+fn migrate_v1_to_v2(mut value: Value, identity: &BundleIdentity) -> Result<Value, String> {
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| "save root must be an object".to_owned())?;
+    object.insert(
+        "bundle_identity".to_owned(),
+        serde_json::to_value(identity).map_err(|error| error.to_string())?,
+    );
+    object.insert("schema_version".to_owned(), json!(SAVE_SCHEMA_VERSION));
+    Ok(value)
+}
+
+fn reject_migration(_: Value, _: &BundleIdentity) -> Result<Value, String> {
     Err("replacement migration should not be installed".to_owned())
 }

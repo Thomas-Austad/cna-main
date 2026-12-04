@@ -8,13 +8,14 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter, Write as FmtWrite};
+use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub const SAVE_SCHEMA_VERSION: u32 = 1;
+pub const SAVE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EventLogError {
@@ -29,6 +30,8 @@ pub enum EventLogError {
     InvariantRejected(String),
     Serialization(String),
     InvalidSave(String),
+    InvalidBundleIdentity(String),
+    BundleIdentityMismatch { saved: String, expected: String },
     MissingMigration(u32),
     FutureSchema(u32),
     DuplicateMigration(u32),
@@ -72,6 +75,13 @@ impl Display for EventLogError {
             }
             Self::Serialization(message) => write!(formatter, "serialization failed: {message}"),
             Self::InvalidSave(message) => write!(formatter, "invalid save: {message}"),
+            Self::InvalidBundleIdentity(message) => {
+                write!(formatter, "invalid content bundle identity: {message}")
+            }
+            Self::BundleIdentityMismatch { saved, expected } => write!(
+                formatter,
+                "save is bound to bundle {saved}, but the expected bundle is {expected}"
+            ),
             Self::MissingMigration(version) => {
                 write!(formatter, "no migration registered from schema {version}")
             }
@@ -133,10 +143,142 @@ pub struct TransactionReceipt {
     pub duplicate: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundleSourcePin {
+    commit: String,
+    tree: String,
+}
+
+#[derive(Debug, Serialize)]
+struct BundleIdentityPayload {
+    bundle_schema_version: u32,
+    content_sha256: String,
+    source_pin: BundleSourcePin,
+}
+
+#[derive(Debug, Deserialize)]
+struct BundleManifestIdentity {
+    bundle_schema_version: u32,
+    content_sha256: String,
+    source_pin: BundleSourcePin,
+    bundle_id: String,
+}
+
+/// Self-consistent identity fields produced by the tracked content-bundle manifest.
+/// The caller must pass a manifest after the source/bundle validator has succeeded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundleIdentity {
+    bundle_schema_version: u32,
+    content_sha256: String,
+    source_pin: BundleSourcePin,
+    bundle_id: String,
+}
+
+impl BundleIdentity {
+    pub fn from_components(
+        bundle_schema_version: u32,
+        content_sha256: impl Into<String>,
+        source_commit: impl Into<String>,
+        source_tree: impl Into<String>,
+    ) -> Result<Self, EventLogError> {
+        let content_sha256 = content_sha256.into();
+        let source_pin = BundleSourcePin {
+            commit: source_commit.into(),
+            tree: source_tree.into(),
+        };
+        if bundle_schema_version == 0 {
+            return Err(EventLogError::InvalidBundleIdentity(
+                "bundle schema version must be positive".to_owned(),
+            ));
+        }
+        if !is_lower_hex(&content_sha256, 64) {
+            return Err(EventLogError::InvalidBundleIdentity(
+                "content_sha256 must be 64 lowercase hexadecimal characters".to_owned(),
+            ));
+        }
+        if !is_lower_hex(&source_pin.commit, 40) || !is_lower_hex(&source_pin.tree, 40) {
+            return Err(EventLogError::InvalidBundleIdentity(
+                "source pin commit and tree must each be 40 lowercase hexadecimal characters"
+                    .to_owned(),
+            ));
+        }
+        let payload = BundleIdentityPayload {
+            bundle_schema_version,
+            content_sha256: content_sha256.clone(),
+            source_pin: source_pin.clone(),
+        };
+        let bundle_id = canonical_state_hash(&payload)?;
+        Ok(Self {
+            bundle_schema_version,
+            content_sha256,
+            source_pin,
+            bundle_id,
+        })
+    }
+
+    /// Extract and recalculate the identity fields from a content-bundle manifest.
+    /// This does not validate the manifest's file list; run the tracked content-bundle
+    /// validator before supplying the manifest to the engine.
+    pub fn from_manifest_json(input: &str) -> Result<Self, EventLogError> {
+        let manifest: BundleManifestIdentity =
+            serde_json::from_str(input).map_err(serialization_error)?;
+        let identity = Self::from_components(
+            manifest.bundle_schema_version,
+            manifest.content_sha256,
+            manifest.source_pin.commit,
+            manifest.source_pin.tree,
+        )?;
+        if manifest.bundle_id != identity.bundle_id {
+            return Err(EventLogError::InvalidBundleIdentity(
+                "bundle_id does not match canonical identity fields".to_owned(),
+            ));
+        }
+        Ok(identity)
+    }
+
+    pub fn validate(&self) -> Result<(), EventLogError> {
+        let expected = Self::from_components(
+            self.bundle_schema_version,
+            self.content_sha256.clone(),
+            self.source_pin.commit.clone(),
+            self.source_pin.tree.clone(),
+        )?;
+        if expected != *self {
+            return Err(EventLogError::InvalidBundleIdentity(
+                "bundle_id does not match canonical identity fields".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub const fn bundle_schema_version(&self) -> u32 {
+        self.bundle_schema_version
+    }
+
+    pub fn content_sha256(&self) -> &str {
+        &self.content_sha256
+    }
+
+    pub fn source_commit(&self) -> &str {
+        &self.source_pin.commit
+    }
+
+    pub fn source_tree(&self) -> &str {
+        &self.source_pin.tree
+    }
+
+    pub fn bundle_id(&self) -> &str {
+        &self.bundle_id
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SaveFile {
     schema_version: u32,
+    bundle_identity: BundleIdentity,
     version: u64,
     next_event_sequence: u64,
     initial_state: Value,
@@ -147,6 +289,7 @@ struct SaveFile {
 
 #[derive(Debug, Clone)]
 pub struct EventStore<S> {
+    bundle_identity: BundleIdentity,
     initial_state: S,
     state: S,
     transactions: Vec<TransactionRecord>,
@@ -159,15 +302,21 @@ impl<S> EventStore<S>
 where
     S: Clone + Serialize,
 {
-    pub fn new(initial_state: S) -> Self {
-        Self {
+    pub fn new(initial_state: S, bundle_identity: BundleIdentity) -> Result<Self, EventLogError> {
+        bundle_identity.validate()?;
+        Ok(Self {
+            bundle_identity,
             initial_state: initial_state.clone(),
             state: initial_state,
             transactions: Vec::new(),
             version: 0,
             next_event_sequence: 1,
             request_versions: BTreeMap::new(),
-        }
+        })
+    }
+
+    pub fn bundle_identity(&self) -> &BundleIdentity {
+        &self.bundle_identity
     }
 
     pub fn state(&self) -> &S {
@@ -282,6 +431,7 @@ where
     pub fn save_json(&self) -> Result<String, EventLogError> {
         let save = SaveFile {
             schema_version: SAVE_SCHEMA_VERSION,
+            bundle_identity: self.bundle_identity.clone(),
             version: self.version,
             next_event_sequence: self.next_event_sequence,
             initial_state: to_canonical_value(&self.initial_state)?,
@@ -302,6 +452,7 @@ where
     /// stored state is trusted until it matches the replayed state and hashes.
     pub fn load_json<Apply, Check>(
         input: &str,
+        expected_bundle_identity: &BundleIdentity,
         migrations: &MigrationRegistry,
         mut apply: Apply,
         mut check: Check,
@@ -310,6 +461,7 @@ where
         Apply: FnMut(&mut S, &LoggedEvent) -> Result<(), String>,
         Check: FnMut(&S) -> Result<(), String>,
     {
+        expected_bundle_identity.validate()?;
         let raw: Value = serde_json::from_str(input).map_err(serialization_error)?;
         let schema_version = raw
             .get("schema_version")
@@ -318,15 +470,23 @@ where
         let schema_version = u32::try_from(schema_version).map_err(|_| {
             EventLogError::InvalidSave("schema_version is outside the supported range".to_owned())
         })?;
-        let migrated = migrations.migrate_to_current(raw, schema_version)?;
+        let migrated =
+            migrations.migrate_to_current(raw, schema_version, expected_bundle_identity)?;
         let save: SaveFile = serde_json::from_value(migrated).map_err(serialization_error)?;
+        save.bundle_identity.validate()?;
+        if save.bundle_identity != *expected_bundle_identity {
+            return Err(EventLogError::BundleIdentityMismatch {
+                saved: save.bundle_identity.bundle_id.clone(),
+                expected: expected_bundle_identity.bundle_id.clone(),
+            });
+        }
         let initial_state: S =
             serde_json::from_value(save.initial_state).map_err(serialization_error)?;
         check(&initial_state).map_err(|message| {
             EventLogError::InvalidSave(format!("initial state invariant failed: {message}"))
         })?;
         let saved_state: S = serde_json::from_value(save.state).map_err(serialization_error)?;
-        let mut store = Self::new(initial_state);
+        let mut store = Self::new(initial_state, save.bundle_identity.clone())?;
 
         for record in save.transactions {
             let expected_version = store
@@ -412,11 +572,20 @@ where
     }
 }
 
-pub type MigrationFn = fn(Value) -> Result<Value, String>;
+pub type MigrationFn = Arc<dyn Fn(Value, &BundleIdentity) -> Result<Value, String> + Send + Sync>;
 
-#[derive(Debug, Default, Clone)]
+#[derive(Default, Clone)]
 pub struct MigrationRegistry {
     steps: BTreeMap<u32, MigrationFn>,
+}
+
+impl std::fmt::Debug for MigrationRegistry {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MigrationRegistry")
+            .field("from_versions", &self.steps.keys().collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 impl MigrationRegistry {
@@ -425,11 +594,10 @@ impl MigrationRegistry {
     }
 
     /// Register one deterministic step from schema N to N+1.
-    pub fn register(
-        &mut self,
-        from_version: u32,
-        migration: MigrationFn,
-    ) -> Result<(), EventLogError> {
+    pub fn register<F>(&mut self, from_version: u32, migration: F) -> Result<(), EventLogError>
+    where
+        F: Fn(Value, &BundleIdentity) -> Result<Value, String> + Send + Sync + 'static,
+    {
         if from_version >= SAVE_SCHEMA_VERSION {
             return Err(EventLogError::InvalidSave(format!(
                 "migration source {from_version} must precede current schema {SAVE_SCHEMA_VERSION}"
@@ -438,7 +606,7 @@ impl MigrationRegistry {
         if self.steps.contains_key(&from_version) {
             return Err(EventLogError::DuplicateMigration(from_version));
         }
-        self.steps.insert(from_version, migration);
+        self.steps.insert(from_version, Arc::new(migration));
         Ok(())
     }
 
@@ -446,6 +614,7 @@ impl MigrationRegistry {
         &self,
         mut value: Value,
         from_version: u32,
+        expected_bundle_identity: &BundleIdentity,
     ) -> Result<Value, EventLogError> {
         if from_version > SAVE_SCHEMA_VERSION {
             return Err(EventLogError::FutureSchema(from_version));
@@ -465,7 +634,7 @@ impl MigrationRegistry {
                 .steps
                 .get(&current)
                 .ok_or(EventLogError::MissingMigration(current))?;
-            value = migration(value).map_err(|message| {
+            value = migration(value, expected_bundle_identity).map_err(|message| {
                 EventLogError::InvalidSave(format!(
                     "migration from schema {current} failed: {message}"
                 ))
@@ -547,6 +716,13 @@ fn validate_event_type(event_type: &str) -> Result<(), EventLogError> {
     } else {
         Ok(())
     }
+}
+
+fn is_lower_hex(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn receipt(record: &TransactionRecord, duplicate: bool) -> TransactionReceipt {
