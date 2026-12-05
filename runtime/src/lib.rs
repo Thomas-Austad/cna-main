@@ -5,6 +5,7 @@
 //! Incomplete staging directories are ignored by readers; earlier generations
 //! remain available after an interrupted write.
 
+pub mod inventory_transfer;
 pub mod phase_command;
 pub mod schedule_application;
 
@@ -605,6 +606,7 @@ pub fn run_headless_transaction_self_test(root: &Path) -> Result<(), Box<dyn Err
     )?;
 
     run_headless_phase_command_check(root, &bundle)?;
+    inventory_transfer::run_headless_self_test(root, &bundle)?;
 
     Ok(())
 }

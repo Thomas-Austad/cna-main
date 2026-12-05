@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let cleanup = fs::remove_dir_all(&root);
     result?;
     cleanup?;
-    println!("headless command/phase/save/replay transaction boundary passed");
+    println!("headless command/phase/inventory/save/replay transaction boundary passed");
     Ok(())
 }
 
