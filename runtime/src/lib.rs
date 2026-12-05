@@ -1766,6 +1766,8 @@ mod tests {
         TurnClockSnapshot, advance_clock_event, reduce_clock_event, validate_clock_state,
     };
     use cna_clock::event_log::{BundleIdentity, EventLogError, EventStore, MigrationRegistry};
+    use std::io::{BufRead, Read};
+    use std::process::{Command, Stdio};
 
     static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(0);
 
@@ -1984,5 +1986,315 @@ mod tests {
             repo.load_latest_json(),
             Err(SaveStoreError::AmbiguousLatestVersion(1))
         ));
+    }
+
+    const CROSS_SYSTEM_CHILD_ROOT: &str = "CNA_CROSS_SYSTEM_CHILD_ROOT";
+    const CROSS_SYSTEM_CHILD_BOUNDARY: &str = "CNA_CROSS_SYSTEM_CHILD_BOUNDARY";
+    const CROSS_SYSTEM_REQUEST: &str = "cross-system-process-transaction";
+
+    struct CrossSystemProcessFixture {
+        bundle: BundleIdentity,
+        machine: SyntheticPhaseMachine,
+        policy: CrossSystemTransferPolicy,
+        initial: CrossSystemSnapshot,
+        events: Vec<cna_clock::event_log::GameEvent>,
+        source: crate::inventory_transfer::OpaqueInventoryId,
+        destination: crate::inventory_transfer::OpaqueInventoryId,
+        resource: crate::inventory_transfer::OpaqueResourceId,
+        phase_start: crate::phase_command::OpaquePhaseId,
+        phase_middle: crate::phase_command::OpaquePhaseId,
+    }
+
+    impl CrossSystemProcessFixture {
+        fn new() -> Self {
+            use crate::inventory_transfer::{
+                InventoryTransferCommand, InventoryTransferLine, OpaqueActorId, OpaqueInventoryId,
+                OpaqueResourceId, build_inventory_transfer_event,
+            };
+            use crate::phase_command::{
+                OpaquePhaseId, PhaseCommand, PhaseState, build_phase_transition_event,
+            };
+
+            let phase_start = OpaquePhaseId::new("synthetic.transaction.start").unwrap();
+            let phase_middle = OpaquePhaseId::new("synthetic.transaction.middle").unwrap();
+            let machine = SyntheticPhaseMachine::new(
+                "synthetic.transaction-machine.v1",
+                [phase_start.clone(), phase_middle.clone()],
+                [(phase_start.clone(), phase_middle.clone())],
+            );
+            let actor = OpaqueActorId::new("actor:synthetic".to_owned()).unwrap();
+            let source = OpaqueInventoryId::new("inventory:source".to_owned()).unwrap();
+            let destination = OpaqueInventoryId::new("inventory:destination".to_owned()).unwrap();
+            let resource = OpaqueResourceId::new("resource:token".to_owned()).unwrap();
+            let policy = CrossSystemTransferPolicy {
+                identity: "synthetic.transaction-transfer-policy.v1".to_owned(),
+                actor: actor.clone(),
+                source: source.clone(),
+                destination: destination.clone(),
+            };
+            let initial = CrossSystemSnapshot {
+                phase: PhaseState::new(&machine, phase_start.clone()).unwrap(),
+                balances: [
+                    (
+                        source.clone(),
+                        [(resource.clone(), 9)].into_iter().collect(),
+                    ),
+                    (
+                        destination.clone(),
+                        [(resource.clone(), 1)].into_iter().collect(),
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+                capacities: [(
+                    destination.clone(),
+                    [(resource.clone(), 10)].into_iter().collect(),
+                )]
+                .into_iter()
+                .collect(),
+            };
+            let transfer = build_inventory_transfer_event(
+                &policy,
+                InventoryTransferCommand::new(
+                    actor,
+                    vec![
+                        InventoryTransferLine::new(
+                            source.clone(),
+                            destination.clone(),
+                            resource.clone(),
+                            3,
+                        )
+                        .unwrap(),
+                    ],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let phase = build_phase_transition_event(PhaseCommand::new(
+                phase_start.clone(),
+                phase_middle.clone(),
+            ))
+            .unwrap();
+
+            Self {
+                bundle: synthetic_bundle('a'),
+                machine,
+                policy,
+                initial,
+                events: vec![transfer, phase],
+                source,
+                destination,
+                resource,
+                phase_start,
+                phase_middle,
+            }
+        }
+
+        fn open_store(&self, root: &Path) -> EventStore<CrossSystemSnapshot> {
+            let snapshot = repository(root).load_latest_json().unwrap();
+            EventStore::load_json(
+                snapshot.json(),
+                &self.bundle,
+                &MigrationRegistry::new(),
+                |state, event| reduce_cross_system_event(state, event, &self.policy, &self.machine),
+                |state| validate_cross_system_snapshot(state, &self.policy, &self.machine),
+            )
+            .unwrap()
+        }
+
+        fn transact(
+            &self,
+            store: &mut DurableEventStore<CrossSystemSnapshot>,
+        ) -> Result<DurableTransactionReceipt, DurableCommandError> {
+            store.transact(
+                CROSS_SYSTEM_REQUEST,
+                0,
+                self.events.clone(),
+                |state, event| reduce_cross_system_event(state, event, &self.policy, &self.machine),
+                |state| validate_cross_system_snapshot(state, &self.policy, &self.machine),
+            )
+        }
+
+        fn assert_state(
+            &self,
+            store: &EventStore<CrossSystemSnapshot>,
+            version: u64,
+            source_balance: u64,
+            destination_balance: u64,
+            phase: &crate::phase_command::OpaquePhaseId,
+        ) {
+            assert_eq!(store.version(), version);
+            assert_eq!(
+                store.state().balances[&self.source][&self.resource],
+                source_balance
+            );
+            assert_eq!(
+                store.state().balances[&self.destination][&self.resource],
+                destination_balance
+            );
+            assert_eq!(store.state().phase.current(), phase);
+        }
+    }
+
+    fn announce_and_wait_for_parent_kill(boundary: &str) -> io::Result<()> {
+        let mut stdout = io::stdout().lock();
+        writeln!(stdout, "CNA_CROSS_SYSTEM_READY:{boundary}")?;
+        stdout.flush()?;
+        let mut byte = [0_u8; 1];
+        io::stdin().read_exact(&mut byte)
+    }
+
+    #[test]
+    fn cross_system_process_kill_recovers_old_or_new_transaction_and_retry_is_idempotent() {
+        for (boundary, committed) in [("before_publish", false), ("after_publish", true)] {
+            let temp = TestDirectory::new();
+            let save_root = temp.0.join("save-root");
+            fs::create_dir(&save_root).unwrap();
+            let fixture = CrossSystemProcessFixture::new();
+            let repo = repository(&save_root);
+            let initial_store =
+                EventStore::new(fixture.initial.clone(), fixture.bundle.clone()).unwrap();
+            repo.commit_json(0, &initial_store.save_json().unwrap())
+                .unwrap();
+
+            kill_cross_system_child_at(&save_root, boundary);
+
+            let recovered_snapshot = repo.load_latest_json().unwrap();
+            let recovered_store = fixture.open_store(&save_root);
+            if committed {
+                fixture.assert_state(&recovered_store, 1, 6, 4, &fixture.phase_middle);
+            } else {
+                fixture.assert_state(&recovered_store, 0, 9, 1, &fixture.phase_start);
+                assert_eq!(
+                    recovered_snapshot.json(),
+                    initial_store.save_json().unwrap()
+                );
+            }
+
+            let mut resumed = DurableEventStore::new(repo.clone(), recovered_store).unwrap();
+            let retry = fixture.transact(&mut resumed).unwrap();
+            if committed {
+                assert!(retry.receipt.duplicate);
+                assert_eq!(retry.publication, CommandPublication::Duplicate);
+            } else {
+                assert!(!retry.receipt.duplicate);
+                assert!(matches!(
+                    retry.publication,
+                    CommandPublication::Published(_)
+                ));
+            }
+            fixture.assert_state(resumed.store(), 1, 6, 4, &fixture.phase_middle);
+
+            let json_before_duplicate = repo.load_latest_json().unwrap().json().to_owned();
+            let duplicate = fixture.transact(&mut resumed).unwrap();
+            assert!(duplicate.receipt.duplicate);
+            assert_eq!(duplicate.publication, CommandPublication::Duplicate);
+            assert_eq!(
+                repo.load_latest_json().unwrap().json(),
+                json_before_duplicate
+            );
+
+            let replayed = fixture.open_store(&save_root);
+            fixture.assert_state(&replayed, 1, 6, 4, &fixture.phase_middle);
+            assert_eq!(replayed.transactions(), resumed.store().transactions());
+            assert_eq!(
+                replayed.next_event_sequence(),
+                resumed.store().next_event_sequence()
+            );
+            assert_eq!(
+                replayed.state_hash().unwrap(),
+                resumed.store().state_hash().unwrap()
+            );
+            assert_eq!(replayed.save_json().unwrap(), json_before_duplicate);
+        }
+    }
+
+    fn kill_cross_system_child_at(save_root: &Path, boundary: &str) {
+        let executable = std::env::current_exe().unwrap();
+        let mut child = Command::new(executable)
+            .arg("--exact")
+            .arg("tests::cross_system_process_child_waits_at_publication_boundary")
+            .arg("--nocapture")
+            .env(CROSS_SYSTEM_CHILD_ROOT, save_root)
+            .env(CROSS_SYSTEM_CHILD_BOUNDARY, boundary)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn test-only transaction child");
+        let mut stderr = child.stderr.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let mut stdout = io::BufReader::new(stdout);
+        let marker = format!("CNA_CROSS_SYSTEM_READY:{boundary}");
+        let mut seen = String::new();
+        loop {
+            let mut line = String::new();
+            let count = stdout.read_line(&mut line).expect("read child handshake");
+            if count == 0 {
+                let status = child.wait().expect("wait for failed child");
+                let mut error_output = String::new();
+                stderr.read_to_string(&mut error_output).unwrap();
+                panic!(
+                    "child exited before reaching {boundary}: {status}; stdout={seen:?}; stderr={error_output:?}"
+                );
+            }
+            seen.push_str(&line);
+            if line.contains(&marker) {
+                break;
+            }
+        }
+
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "child exited instead of blocking at {boundary}: {seen:?}"
+        );
+        child
+            .kill()
+            .expect("terminate child at synchronized boundary");
+        let status = child.wait().expect("reap terminated child");
+        assert!(!status.success(), "child was not terminated at {boundary}");
+    }
+
+    #[test]
+    fn cross_system_process_child_waits_at_publication_boundary() {
+        let Ok(boundary) = std::env::var(CROSS_SYSTEM_CHILD_BOUNDARY) else {
+            return;
+        };
+        let root = std::env::var(CROSS_SYSTEM_CHILD_ROOT).expect("child save-root variable");
+        assert!(matches!(
+            boundary.as_str(),
+            "before_publish" | "after_publish"
+        ));
+        let fixture = CrossSystemProcessFixture::new();
+        let store = fixture.open_store(Path::new(&root));
+        let repo = repository(Path::new(&root));
+        let mut durable = DurableEventStore::new(repo, store).unwrap();
+        let before_boundary = boundary == "before_publish";
+        let result = durable.transact_with_checkpoints(
+            CROSS_SYSTEM_REQUEST,
+            0,
+            fixture.events.clone(),
+            |state, event| {
+                reduce_cross_system_event(state, event, &fixture.policy, &fixture.machine)
+            },
+            |state| validate_cross_system_snapshot(state, &fixture.policy, &fixture.machine),
+            PublicationCheckpoints {
+                before_publish: || {
+                    if before_boundary {
+                        announce_and_wait_for_parent_kill(&boundary)
+                    } else {
+                        Ok(())
+                    }
+                },
+                after_publish: || {
+                    if before_boundary {
+                        Ok(())
+                    } else {
+                        announce_and_wait_for_parent_kill(&boundary)
+                    }
+                },
+            },
+        );
+        panic!("child was not terminated at {boundary}: {result:?}");
     }
 }
