@@ -144,7 +144,7 @@ where
     P: InventoryTransferPolicy<S>,
     Check: FnMut(&S) -> Result<(), String>,
 {
-    let event = inventory_transfer_event(policy, command)
+    let event = build_inventory_transfer_event(policy, command)
         .map_err(|message| DurableCommandError::Event(EventLogError::InvariantRejected(message)))?;
     store.transact(
         request_id,
@@ -234,7 +234,9 @@ where
     Ok(())
 }
 
-fn inventory_transfer_event<S, P>(
+/// Build an inventory event for composing with other commands in one event-
+/// store transaction. The policy identity is embedded for deterministic replay.
+pub fn build_inventory_transfer_event<S, P>(
     policy: &P,
     command: InventoryTransferCommand,
 ) -> Result<GameEvent, String>

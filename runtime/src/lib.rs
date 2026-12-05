@@ -9,6 +9,7 @@ pub mod inventory_transfer;
 pub mod phase_command;
 pub mod schedule_application;
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 #[cfg(unix)]
@@ -18,12 +19,14 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::inventory_transfer::InventoryTransferPolicy;
+use crate::phase_command::PhaseTransitionMachine;
 use cna_clock::event_log::{
-    BundleIdentity, EventLogError, EventStore, MigrationRegistry, TransactionReceipt,
+    BundleIdentity, EventLogError, EventStore, LoggedEvent, MigrationRegistry, TransactionReceipt,
     canonical_state_hash,
 };
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 static NEXT_STAGING_ID: AtomicU64 = AtomicU64::new(0);
@@ -365,6 +368,145 @@ impl phase_command::PhaseTransitionMachine for SyntheticPhaseMachine {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CrossSystemSnapshot {
+    phase: phase_command::PhaseState,
+    balances: BTreeMap<
+        inventory_transfer::OpaqueInventoryId,
+        BTreeMap<inventory_transfer::OpaqueResourceId, u64>,
+    >,
+    capacities: BTreeMap<
+        inventory_transfer::OpaqueInventoryId,
+        BTreeMap<inventory_transfer::OpaqueResourceId, u64>,
+    >,
+}
+
+struct CrossSystemTransferPolicy {
+    identity: String,
+    actor: inventory_transfer::OpaqueActorId,
+    source: inventory_transfer::OpaqueInventoryId,
+    destination: inventory_transfer::OpaqueInventoryId,
+}
+
+impl inventory_transfer::InventoryTransferPolicy<CrossSystemSnapshot>
+    for CrossSystemTransferPolicy
+{
+    fn identity(&self) -> &str {
+        &self.identity
+    }
+
+    fn authorize(
+        &self,
+        _state: &CrossSystemSnapshot,
+        actor: &inventory_transfer::OpaqueActorId,
+        source: &inventory_transfer::OpaqueInventoryId,
+        destination: &inventory_transfer::OpaqueInventoryId,
+    ) -> Result<(), String> {
+        if actor == &self.actor && source == &self.source && destination == &self.destination {
+            Ok(())
+        } else {
+            Err("synthetic cross-system policy denied transfer".to_owned())
+        }
+    }
+
+    fn balance(
+        &self,
+        state: &CrossSystemSnapshot,
+        inventory: &inventory_transfer::OpaqueInventoryId,
+        resource: &inventory_transfer::OpaqueResourceId,
+    ) -> Option<u64> {
+        state
+            .balances
+            .get(inventory)
+            .and_then(|items| items.get(resource))
+            .copied()
+    }
+
+    fn destination_capacity(
+        &self,
+        state: &CrossSystemSnapshot,
+        destination: &inventory_transfer::OpaqueInventoryId,
+        resource: &inventory_transfer::OpaqueResourceId,
+    ) -> Option<u64> {
+        state
+            .capacities
+            .get(destination)
+            .and_then(|items| items.get(resource))
+            .copied()
+    }
+
+    fn set_balance(
+        &self,
+        state: &mut CrossSystemSnapshot,
+        inventory: &inventory_transfer::OpaqueInventoryId,
+        resource: &inventory_transfer::OpaqueResourceId,
+        balance: u64,
+    ) -> Result<(), String> {
+        let entry = state
+            .balances
+            .get_mut(inventory)
+            .and_then(|items| items.get_mut(resource))
+            .ok_or_else(|| "synthetic cross-system balance is missing".to_owned())?;
+        *entry = balance;
+        Ok(())
+    }
+}
+
+fn reduce_cross_system_event(
+    state: &mut CrossSystemSnapshot,
+    event: &LoggedEvent,
+    policy: &CrossSystemTransferPolicy,
+    machine: &SyntheticPhaseMachine,
+) -> Result<(), String> {
+    match event.event_type.as_str() {
+        inventory_transfer::INVENTORY_TRANSFER_EVENT => {
+            inventory_transfer::reduce_inventory_transfer_event(state, event, policy)
+        }
+        phase_command::PHASE_TRANSITION_EVENT => {
+            phase_command::reduce_phase_transition_event(&mut state.phase, event, machine)
+        }
+        _ => Err("unsupported synthetic cross-system event type".to_owned()),
+    }
+}
+
+fn validate_cross_system_snapshot(
+    state: &CrossSystemSnapshot,
+    policy: &CrossSystemTransferPolicy,
+    machine: &SyntheticPhaseMachine,
+) -> Result<(), String> {
+    if state.phase.machine_identity() != machine.identity()
+        || !machine.contains_phase(state.phase.current())
+    {
+        return Err("synthetic cross-system phase identity is invalid".to_owned());
+    }
+    let resource = inventory_transfer::OpaqueResourceId::new("resource:token".to_owned())?;
+    let source = inventory_transfer::InventoryTransferPolicy::balance(
+        policy,
+        state,
+        &policy.source,
+        &resource,
+    )
+    .ok_or_else(|| "synthetic cross-system source is missing".to_owned())?;
+    let destination = inventory_transfer::InventoryTransferPolicy::balance(
+        policy,
+        state,
+        &policy.destination,
+        &resource,
+    )
+    .ok_or_else(|| "synthetic cross-system destination is missing".to_owned())?;
+    let capacity = inventory_transfer::InventoryTransferPolicy::destination_capacity(
+        policy,
+        state,
+        &policy.destination,
+        &resource,
+    )
+    .ok_or_else(|| "synthetic cross-system capacity is missing".to_owned())?;
+    if source + destination != 10 || destination > capacity {
+        return Err("synthetic cross-system resource invariant failed".to_owned());
+    }
+    Ok(())
+}
+
 /// Exercise the real file-backed command boundary with synthetic clock and
 /// phase events.
 /// This is the headless executable's deterministic self-test entrypoint; it
@@ -607,7 +749,260 @@ pub fn run_headless_transaction_self_test(root: &Path) -> Result<(), Box<dyn Err
 
     run_headless_phase_command_check(root, &bundle)?;
     inventory_transfer::run_headless_self_test(root, &bundle)?;
+    run_headless_cross_system_transaction_check(root, &bundle)?;
 
+    Ok(())
+}
+
+fn run_headless_cross_system_transaction_check(
+    root: &Path,
+    bundle: &BundleIdentity,
+) -> Result<(), Box<dyn Error>> {
+    use inventory_transfer::{
+        InventoryTransferCommand, InventoryTransferLine, OpaqueActorId, OpaqueInventoryId,
+        OpaqueResourceId, build_inventory_transfer_event,
+    };
+    use phase_command::{OpaquePhaseId, PhaseCommand, PhaseState, build_phase_transition_event};
+
+    fn require(condition: bool, message: &'static str) -> Result<(), Box<dyn Error>> {
+        if condition {
+            Ok(())
+        } else {
+            Err(message.into())
+        }
+    }
+
+    let phase_start = OpaquePhaseId::new("synthetic.transaction.start")?;
+    let phase_middle = OpaquePhaseId::new("synthetic.transaction.middle")?;
+    let phase_end = OpaquePhaseId::new("synthetic.transaction.end")?;
+    let machine = SyntheticPhaseMachine::new(
+        "synthetic.transaction-machine.v1",
+        [phase_start.clone(), phase_middle.clone(), phase_end.clone()],
+        [
+            (phase_start.clone(), phase_middle.clone()),
+            (phase_middle.clone(), phase_end.clone()),
+        ],
+    );
+    let actor = OpaqueActorId::new("actor:synthetic".to_owned())?;
+    let source = OpaqueInventoryId::new("inventory:source".to_owned())?;
+    let destination = OpaqueInventoryId::new("inventory:destination".to_owned())?;
+    let resource = OpaqueResourceId::new("resource:token".to_owned())?;
+    let policy = CrossSystemTransferPolicy {
+        identity: "synthetic.transaction-transfer-policy.v1".to_owned(),
+        actor: actor.clone(),
+        source: source.clone(),
+        destination: destination.clone(),
+    };
+
+    let root = root.join("cross-system-transaction");
+    fs::create_dir(&root)?;
+    let repository = FileSaveRepository::new(&root)?;
+    let initial = CrossSystemSnapshot {
+        phase: PhaseState::new(&machine, phase_start.clone())?,
+        balances: [
+            (
+                source.clone(),
+                [(resource.clone(), 9)].into_iter().collect(),
+            ),
+            (
+                destination.clone(),
+                [(resource.clone(), 1)].into_iter().collect(),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+        capacities: [(
+            destination.clone(),
+            [(resource.clone(), 10)].into_iter().collect(),
+        )]
+        .into_iter()
+        .collect(),
+    };
+    validate_cross_system_snapshot(&initial, &policy, &machine)
+        .map_err(EventLogError::InvariantRejected)?;
+    let mut durable = DurableEventStore::new(
+        repository.clone(),
+        EventStore::new(initial, bundle.clone())?,
+    )?;
+
+    let events = |quantity: u64, from: OpaquePhaseId, to: OpaquePhaseId| {
+        let line = InventoryTransferLine::new(
+            source.clone(),
+            destination.clone(),
+            resource.clone(),
+            quantity,
+        )
+        .map_err(EventLogError::InvariantRejected)?;
+        let command = InventoryTransferCommand::new(actor.clone(), vec![line])
+            .map_err(EventLogError::InvariantRejected)?;
+        let transfer = build_inventory_transfer_event(&policy, command)
+            .map_err(EventLogError::InvariantRejected)?;
+        let phase = build_phase_transition_event(PhaseCommand::new(from, to))?;
+        Ok::<_, EventLogError>(vec![transfer, phase])
+    };
+    let first_events = events(3, phase_start.clone(), phase_middle.clone())?;
+    let first = durable.transact(
+        "cross-system-first",
+        0,
+        first_events.clone(),
+        |state, event| reduce_cross_system_event(state, event, &policy, &machine),
+        |state| validate_cross_system_snapshot(state, &policy, &machine),
+    )?;
+    require(
+        matches!(first.publication, CommandPublication::Published(_))
+            && first.receipt.version == 1
+            && durable.store().next_event_sequence() == 3
+            && durable.store().transactions()[0]
+                .events
+                .iter()
+                .map(|event| event.event_type.as_str())
+                .eq([
+                    inventory_transfer::INVENTORY_TRANSFER_EVENT,
+                    phase_command::PHASE_TRANSITION_EVENT,
+                ])
+            && durable.store().state().phase.current() == &phase_middle
+            && policy.balance(durable.store().state(), &source, &resource) == Some(6)
+            && policy.balance(durable.store().state(), &destination, &resource) == Some(4),
+        "combined transaction did not persist the expected resource and phase state",
+    )?;
+
+    let generation_entries = || -> Result<Vec<String>, io::Error> {
+        let mut entries = fs::read_dir(&root)?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("save-"))
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        entries.sort_unstable();
+        Ok(entries)
+    };
+    let state_before_failure = durable.store().state().clone();
+    let transactions_before_failure = durable.store().transactions().to_vec();
+    let version_before_failure = durable.store().version();
+    let sequence_before_failure = durable.store().next_event_sequence();
+    let save_before_failure = repository.load_latest_json()?.json().to_owned();
+    let generations_before_failure = generation_entries()?;
+    let second_events = events(2, phase_middle.clone(), phase_end.clone())?;
+    let interrupted = durable.transact_with_checkpoints(
+        "cross-system-second",
+        version_before_failure,
+        second_events.clone(),
+        |state, event| reduce_cross_system_event(state, event, &policy, &machine),
+        |state| validate_cross_system_snapshot(state, &policy, &machine),
+        PublicationCheckpoints {
+            before_publish: || Err(io::Error::other("synthetic pre-publication interruption")),
+            after_publish: || Ok(()),
+        },
+    );
+    require(
+        matches!(
+            interrupted,
+            Err(DurableCommandError::Storage(SaveStoreError::Io { .. }))
+        ) && durable.store().state() == &state_before_failure
+            && durable.store().transactions() == transactions_before_failure
+            && durable.store().version() == version_before_failure
+            && durable.store().next_event_sequence() == sequence_before_failure
+            && durable.store().save_json()? == save_before_failure
+            && repository.load_latest_json()?.json() == save_before_failure
+            && generation_entries()? == generations_before_failure,
+        "pre-publication interruption partially changed resource or phase state",
+    )?;
+
+    let retried = durable.transact(
+        "cross-system-second",
+        version_before_failure,
+        second_events,
+        |state, event| reduce_cross_system_event(state, event, &policy, &machine),
+        |state| validate_cross_system_snapshot(state, &policy, &machine),
+    )?;
+    require(
+        matches!(retried.publication, CommandPublication::Published(_))
+            && durable.store().version() == 2
+            && durable.store().state().phase.current() == &phase_end
+            && policy.balance(durable.store().state(), &source, &resource) == Some(4)
+            && policy.balance(durable.store().state(), &destination, &resource) == Some(6),
+        "retry did not atomically deduct resources and advance the phase",
+    )?;
+
+    let state_before_rejection = durable.store().state().clone();
+    let transactions_before_rejection = durable.store().transactions().to_vec();
+    let save_before_rejection = repository.load_latest_json()?.json().to_owned();
+    let generations_before_rejection = generation_entries()?;
+    let invalid_phase_events = events(1, phase_end.clone(), phase_start.clone())?;
+    let rejected = durable.transact(
+        "cross-system-invalid-phase",
+        2,
+        invalid_phase_events,
+        |state, event| reduce_cross_system_event(state, event, &policy, &machine),
+        |state| validate_cross_system_snapshot(state, &policy, &machine),
+    );
+    require(
+        matches!(
+            rejected,
+            Err(DurableCommandError::Event(
+                EventLogError::ReducerRejected { .. }
+            ))
+        ) && durable.store().state() == &state_before_rejection
+            && durable.store().transactions() == transactions_before_rejection
+            && durable.store().version() == 2
+            && durable.store().next_event_sequence() == 5
+            && repository.load_latest_json()?.json() == save_before_rejection
+            && generation_entries()? == generations_before_rejection,
+        "later phase rejection partially committed the preceding resource event",
+    )?;
+
+    let duplicate = durable.transact(
+        "cross-system-first",
+        0,
+        first_events,
+        |state, event| reduce_cross_system_event(state, event, &policy, &machine),
+        |state| validate_cross_system_snapshot(state, &policy, &machine),
+    )?;
+    require(
+        duplicate.receipt.duplicate
+            && duplicate.publication == CommandPublication::Duplicate
+            && durable.store().version() == 2
+            && generation_entries()? == generations_before_rejection,
+        "combined request deduplication published another generation",
+    )?;
+
+    let stale_events = events(1, phase_end.clone(), phase_start.clone())?;
+    let stale = durable.transact(
+        "cross-system-stale",
+        1,
+        stale_events,
+        |state, event| reduce_cross_system_event(state, event, &policy, &machine),
+        |state| validate_cross_system_snapshot(state, &policy, &machine),
+    );
+    require(
+        matches!(
+            stale,
+            Err(DurableCommandError::Event(EventLogError::VersionConflict {
+                expected: 1,
+                actual: 2
+            }))
+        ) && durable.store().state() == &state_before_rejection
+            && repository.load_latest_json()?.json() == save_before_rejection
+            && generation_entries()? == generations_before_rejection,
+        "stale combined request changed the committed resource or phase state",
+    )?;
+
+    let committed = repository.load_latest_json()?;
+    let replayed = EventStore::<CrossSystemSnapshot>::load_json(
+        committed.json(),
+        bundle,
+        &MigrationRegistry::new(),
+        |state, event| reduce_cross_system_event(state, event, &policy, &machine),
+        |state| validate_cross_system_snapshot(state, &policy, &machine),
+    )?;
+    require(
+        replayed.state() == durable.store().state()
+            && replayed.transactions() == durable.store().transactions()
+            && replayed.version() == durable.store().version()
+            && replayed.next_event_sequence() == durable.store().next_event_sequence()
+            && replayed.state_hash()? == durable.store().state_hash()?
+            && replayed.save_json()? == committed.json(),
+        "cross-system save/replay did not reconstruct identical resource and phase state",
+    )?;
     Ok(())
 }
 

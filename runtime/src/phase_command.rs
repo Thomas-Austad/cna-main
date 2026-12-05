@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{DurableCommandError, DurableEventStore, DurableTransactionReceipt};
 
-const PHASE_TRANSITION_EVENT: &str = "phase.transition";
+pub const PHASE_TRANSITION_EVENT: &str = "phase.transition";
 
 /// An opaque, canonical identifier supplied by a phase machine's caller.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -78,6 +78,17 @@ pub struct PhaseCommand {
     to: OpaquePhaseId,
 }
 
+/// Build a phase event for composing with other commands in one event-store
+/// transaction. Its transition is still validated by the injected machine.
+pub fn build_phase_transition_event(command: PhaseCommand) -> Result<GameEvent, EventLogError> {
+    let payload = serde_json::to_value(PhaseTransition {
+        from: command.from,
+        to: command.to,
+    })
+    .map_err(|error| EventLogError::Serialization(error.to_string()))?;
+    Ok(GameEvent::new(PHASE_TRANSITION_EVENT, payload))
+}
+
 impl PhaseCommand {
     pub fn new(from: OpaquePhaseId, to: OpaquePhaseId) -> Self {
         Self { from, to }
@@ -100,17 +111,13 @@ pub fn apply_phase_command<M: PhaseTransitionMachine + ?Sized>(
     expected_version: u64,
     command: PhaseCommand,
 ) -> Result<DurableTransactionReceipt, DurableCommandError> {
-    let payload = serde_json::to_value(PhaseTransition {
-        from: command.from,
-        to: command.to,
-    })
-    .map_err(|error| DurableCommandError::Event(EventLogError::Serialization(error.to_string())))?;
+    let event = build_phase_transition_event(command).map_err(DurableCommandError::Event)?;
 
     store.transact(
         request_id,
         expected_version,
-        vec![GameEvent::new(PHASE_TRANSITION_EVENT, payload)],
-        |state, event| reduce_phase_transition(state, event, machine),
+        vec![event],
+        |state, event| reduce_phase_transition_event(state, event, machine),
         |state| validate_phase_state(state, machine),
     )
 }
@@ -125,12 +132,12 @@ pub fn load_phase_state<M: PhaseTransitionMachine + ?Sized>(
         json,
         expected_bundle,
         &MigrationRegistry::new(),
-        |state, event| reduce_phase_transition(state, event, machine),
+        |state, event| reduce_phase_transition_event(state, event, machine),
         |state| validate_phase_state(state, machine),
     )
 }
 
-fn reduce_phase_transition<M: PhaseTransitionMachine + ?Sized>(
+pub fn reduce_phase_transition_event<M: PhaseTransitionMachine + ?Sized>(
     state: &mut PhaseState,
     event: &LoggedEvent,
     machine: &M,

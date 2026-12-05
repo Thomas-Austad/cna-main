@@ -1,5 +1,12 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-05 (P02-10 cross-system durable transaction)
+
+- Reconciled public default `main` at `9715d9e09199c898aba68425cc310a61711dfa10`; exact-SHA Actions run [47557472490](https://github.com/Thomas-Austad/cna-main/actions/runs/47557472490) passed on Windows and Ubuntu before this increment. `main` remains unprotected and repository rulesets are empty. CI is read-only and has no deploy or artifact-publishing step; no settings or workflow changed.
+- Integrated inventory transfer and phase transition into one durable event-store transaction using reusable event builders/reducers. The compiled synthetic headless scenario checks expected balances and phase, pre-publication failure atomicity, illegal second-event rejection without partial resource deduction, retry, request deduplication, stale-version rejection, and exact save/replay equivalence. No game source data or rules are included.
+- Local checks passed in `runtime/`: `cargo fmt --all -- --check`, `cargo test --locked` (12 passed), `cargo clippy --locked --all-targets -- -D warnings`, and `cargo run --locked --bin cna-headless -- --self-test`. Reproduction details and limitations are in `docs/evidence/P02-10-cross-system-transaction-2026-12-05.md`.
+- Exact-SHA Windows/Ubuntu Actions for the resulting commit are required before remote verification. #27 remains open: this is synthetic cross-system transaction coverage only; no authoritative game command, real phase effect, actual save migration, process-kill/power-loss behavior, or G2 is claimed. Existing durability limitations are unchanged. No issue/gate/dependency status was altered.
+
 ## Current checkpoint — 2026-12-04 (generic phase command persistence seam)
 
 - Reconciled public default `main` at `e8a9409c9cb092419286d578fcfdb057d0b5b0aa`; exact-SHA Actions run [47440779192](https://github.com/Thomas-Austad/cna-main/actions/runs/47440779192) passed on Windows and Ubuntu. This increment starts from that verified checkpoint.
