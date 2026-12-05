@@ -3,9 +3,10 @@
 ## Current checkpoint — 2026-12-05 (P02-10 process termination at transaction boundaries)
 
 - Baseline: `8234d0b994db304cb25f22248167b33d653a9734`, with exact-SHA Windows/Ubuntu Actions [run 47559532090](https://github.com/Thomas-Austad/cna-main/actions/runs/47559532090) passed.
+- Implementation commit: `e267f48b5fa29f018ddfaed55061ebae9248d1fd`; exact-SHA Actions [run 47561019363](https://github.com/Thomas-Austad/cna-main/actions/runs/47561019363) passed on Windows and Ubuntu.
 - Added a test-binary-only child-process harness for the combined synthetic transfer-plus-phase transaction. The parent waits for a flushed stdout marker and terminates the child at the final pre-rename boundary and the first post-rename boundary. There is no timer and no hook in the production executable.
 - The pre-rename kill reopened the old complete state; retry published one complete transaction. The post-rename kill reopened the new complete state; retry deduplicated the request. Both replays match balances, phase, log, sequence, canonical hash and save JSON. Details and local reproduction commands are in `docs/evidence/P02-10-process-termination-2026-12-05.md`.
-- Local checks passed: runtime format check, **14** locked runtime tests, Clippy with warnings denied, and the compiled headless self-test. Exact-SHA Windows/Ubuntu hosted CI for this change is pending; the process test has so far run on Linux only.
+- Local checks passed: runtime format check, **14** locked runtime tests, Clippy with warnings denied, and the compiled headless self-test. The process-termination harness ran locally on Linux; hosted CI passed on Windows and Ubuntu.
 - #27 remains open. The process test does not establish kernel-crash or power-loss durability, Windows parent-directory syncing, real campaign commands/rules, game-save migration, or G2. No issue comment, edit, closure, gate change, or release was attempted.
 
 ## Current checkpoint — 2026-12-05 (P02-10 cross-system durable transaction)

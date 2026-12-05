@@ -5,6 +5,7 @@ This partial checkpoint extends the source-neutral synthetic cross-system transa
 ## Baseline and boundaries
 
 - Baseline: public `main` at `8234d0b994db304cb25f22248167b33d653a9734`, with exact-SHA Windows/Ubuntu Actions [run 47559532090](https://github.com/Thomas-Austad/cna-main/actions/runs/47559532090) passed.
+- Implementation: `e267f48b5fa29f018ddfaed55061ebae9248d1fd`; exact-SHA Windows/Ubuntu Actions [run 47561019363](https://github.com/Thomas-Austad/cna-main/actions/runs/47561019363) passed.
 - The harness runs only in the Rust unit-test binary; no hook was added to the production `cna-headless` executable.
 - A child process applies one synthetic `inventory.transfer` plus `phase.transition` transaction. It announces a boundary over stdout and blocks on stdin; the parent waits for that marker and terminates the child. No timer, sleep, or test-only production path is involved.
 - `before_publish` is reached after the complete staged generation has been written and synced as far as the platform supports, immediately before the staged-directory rename. `after_publish` is reached after that rename and the platform's parent-directory sync result, before the coordinator returns and replaces its in-memory store.
@@ -34,4 +35,3 @@ Both paths replay through the event log and compare the reconstructed balances, 
 - These are process-termination and reopen checks on the current filesystem. They do not simulate kernel crash or physical power loss, network/removable filesystems, or Windows hardware behavior. Windows reports parent-directory sync as unsupported; the post-rename check confirms process-level reopen visibility after that platform result, not persistence through power loss.
 - The test does not alter or strengthen filesystem durability semantics. It proves only the old complete save before the rename commit point and the new complete save after publication on the tested host.
 - Values and policies are synthetic. No authoritative game command, rule-specific resource/phase behavior, actual legacy game-save migration, playability, or G2 is claimed. Keep #27 open for its broader original acceptance.
-- The implementation commit and exact-SHA Windows/Ubuntu Actions result are recorded in `docs/agent/PROGRESS.md` after hosted CI completes.
