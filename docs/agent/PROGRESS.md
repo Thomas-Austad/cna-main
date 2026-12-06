@@ -1,5 +1,11 @@
 # Progress checkpoint
 
+## Local checkpoint — 2026-12-06 (source-neutral formation snapshot validator)
+
+- Added `runtime::formation_validation` as a reusable API over opaque typed unit, side and location IDs. Callers supply exact expected membership/parentage and a counted-once aggregation policy; the API rejects missing/extra/duplicate members, conflicting sides/locations/parents, cycles, detached or dangling current-parent links, a non-root counter, and a caller tally above its limit. It does not derive game-specific membership or stacking rules.
+- Validated output is canonically ordered and records one root counter plus separately identified attached-only members. Commands use the existing durable runtime event and save/replay boundary; the compiled `cna-headless --self-test` exercises a fully synthetic rooted tree, exact reopen equivalence, and atomic rejection of an omitted member and conflicting parent.
+- Local checks passed: runtime locked offline suite (**20 tests**); engine locked offline suite (**34 tests**); runtime and engine Clippy with warnings denied; formatting, compiled headless self-test, and `git diff --check`. No scenario data, source-derived values, artifact, or game build is included.
+
 ## Current checkpoint — 2026-12-05 (P02-10 process termination at transaction boundaries)
 
 - Baseline: `8234d0b994db304cb25f22248167b33d653a9734`, with exact-SHA Windows/Ubuntu Actions [run 47559532090](https://github.com/Thomas-Austad/cna-main/actions/runs/47559532090) passed.
