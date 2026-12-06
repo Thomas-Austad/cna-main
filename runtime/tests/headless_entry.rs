@@ -14,6 +14,6 @@ fn headless_entry_point_checks_synthetic_cross_system_formation_transaction_and_
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout).trim(),
-        "headless command/phase/inventory/formation/cross-system/save/replay transaction boundary passed"
+        "headless command/phase/inventory/formation/placement/cross-system/save/replay transaction boundary passed"
     );
 }

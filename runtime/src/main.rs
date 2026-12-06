@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     result?;
     cleanup?;
     println!(
-        "headless command/phase/inventory/formation/cross-system/save/replay transaction boundary passed"
+        "headless command/phase/inventory/formation/placement/cross-system/save/replay transaction boundary passed"
     );
     Ok(())
 }
