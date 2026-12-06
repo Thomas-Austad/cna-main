@@ -1,0 +1,7 @@
+{
+  "schema": "cna-setup-progress/v1",
+  "status": "pending",
+  "fixed_groups": { "verified": 3, "total": 8 },
+  "recorded_choice_count": 2,
+  "blockers": ["fixed_groups_pending", "deployment_choices_pending", "start_blocked"]
+}

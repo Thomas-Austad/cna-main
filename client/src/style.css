@@ -131,6 +131,32 @@ h2 { margin-bottom: 0; font-family: Georgia, "Times New Roman", serif; font-size
 .table-provenance div { min-width: 0; }
 .table-provenance dt { margin-bottom: 5px; color: #88968b; font: 9px "Consolas", "Courier New", monospace; letter-spacing: 0.08em; text-transform: uppercase; }
 .table-provenance dd { overflow-wrap: anywhere; margin: 0; color: #b8c2b4; font: 9px/1.45 "Consolas", "Courier New", monospace; }
+
+.setup-progress {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 22px;
+  border: 1px solid rgba(219, 227, 204, 0.15);
+  background: rgba(240, 240, 223, 0.025);
+}
+.setup-progress-heading { display: flex; align-items: end; justify-content: space-between; gap: 20px; margin-bottom: 12px; }
+.setup-progress-heading .eyebrow { margin-bottom: 8px; }
+.setup-progress-heading h2 { font-size: 24px; }
+.progress-status { padding: 6px 9px; border: 1px solid rgba(189, 155, 85, 0.32); color: #d9bf82; font: 10px "Consolas", "Courier New", monospace; text-transform: uppercase; }
+.progress-status-started { border-color: rgba(147, 180, 135, 0.4); color: #a8c89c; }
+.progress-help { margin-bottom: 14px; color: #a8b2a6; font-size: 12px; line-height: 1.6; }
+.progress-file-label { display: block; margin-bottom: 7px; color: #a8b2a6; font-size: 11px; }
+.progress-file-input { width: min(100%, 430px); min-height: 42px; padding: 8px 10px; border: 1px solid rgba(219, 227, 204, 0.22); color: #e4e7d8; background: #1d3026; }
+.progress-error { margin: 14px 0 0; color: #e0a59a; font-size: 12px; }
+.progress-result { margin-top: 18px; }
+.progress-metrics { display: flex; flex-wrap: wrap; gap: 24px; margin: 0; }
+.progress-metrics div { min-width: 170px; padding-left: 12px; border-left: 1px solid #52634f; }
+.progress-metrics dt { margin-bottom: 5px; color: #88968b; font: 9px "Consolas", "Courier New", monospace; letter-spacing: 0.08em; text-transform: uppercase; }
+.progress-metrics dd { margin: 0; color: #dfe5d5; font-family: Georgia, serif; font-size: 20px; }
+.progress-blockers { margin-top: 16px; color: #b8c2b4; font-size: 12px; }
+.progress-blockers h3 { margin: 0 0 8px; color: #dfe5d5; font-family: Georgia, serif; font-size: 16px; font-weight: 400; }
+.progress-blockers ul { margin: 0; padding-left: 18px; line-height: 1.7; }
+.progress-blockers p { margin: 0; }
 .footer-bar { gap: 12px; border-top: 1px solid rgba(219, 227, 204, 0.13); color: #748277; font-size: 8px; }
 .footer-divider { width: 1px; height: 11px; background: #59685b; }
 .footer-spacer { flex: 1; }

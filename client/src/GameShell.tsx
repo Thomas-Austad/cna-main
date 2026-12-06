@@ -1,4 +1,5 @@
 import { HexMap } from "./HexMap";
+import { SetupProgress } from "./SetupProgress";
 import { TableViewer } from "./TableViewer";
 
 export function GameShell() {
@@ -65,6 +66,7 @@ export function GameShell() {
         </section>
 
         <TableViewer />
+        <SetupProgress />
       </section>
 
       <footer className="footer-bar">
