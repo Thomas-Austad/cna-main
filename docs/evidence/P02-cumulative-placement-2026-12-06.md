@@ -24,4 +24,4 @@ Using the repository-pinned Rust 1.100.1 toolchain and the existing offline crat
 
 A separate, disposable private worktree rebound the already-validated private placement path to this shared reducer. Its existing compiled acceptance regression passed, including cumulative rejection and save preservation. No private source files, identifiers, fixture values, or outputs are included here.
 
-No source data, scenario-specific identifiers, assets, or third-party content were added. This generic fixture does not verify scenario placement rules or game setup acceptance. Remote exact-commit CI remains pending until the reviewed source-neutral commit is pushed.
+No source data, scenario-specific identifiers, assets, or third-party content were added. This generic fixture does not verify scenario placement rules or game setup acceptance. The feature commit `3951b03f65aebf6ce0485b683219d13afa2783dc` was pushed directly to `main`; its first exact-SHA Actions run [47645373890](https://github.com/Thomas-Austad/cna-main/actions/runs/47645373890) was in progress when checked. No CI pass is claimed.
