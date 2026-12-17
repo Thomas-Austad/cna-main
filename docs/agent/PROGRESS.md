@@ -1,5 +1,12 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-17 (P02-10 persistent headless phase command)
+
+- Baseline: fresh public `main` at `f59148a3250b735e0dc1c99f5b4eb0c598dc2669`. Only this public checkout was used; private game worktrees and bundles were untouched.
+- Added `cna-headless phase init/open/advance` against a caller-supplied save directory. It uses the existing durable phase-command API and fingerprints the caller's synthetic policy into the save identity. Separate compiled processes initialize, advance, reject stale and unlisted transitions without changing save bytes, and reopen/replay the accepted phase. The existing `--self-test` path remains unchanged.
+- Local verification: runtime tests (**22 passed**), engine tests (**34 passed**), runtime and engine fmt/Clippy checks, compiled `--self-test`, rights inventory, traceability, SPI trace audit and `git diff --check` passed. Reproduction details are in `docs/evidence/P02-10-headless-phase-cli-2026-12-17.md`.
+- The exact pushed code SHA and hosted CI status are tracked in the #27 delivery comment. This is synthetic phase plumbing only: no authoritative game effects, scenario readiness, G2 or full #27 acceptance. #27 remains open.
+
 ## Local checkpoint — 2026-12-06 (source-neutral formation snapshot validator)
 
 - Added `runtime::formation_validation` as a reusable API over opaque typed unit, side and location IDs. Callers supply exact expected membership/parentage and a counted-once aggregation policy; the API rejects missing/extra/duplicate members, conflicting sides/locations/parents, cycles, detached or dangling current-parent links, a non-root counter, and a caller tally above its limit. It does not derive game-specific membership or stacking rules.
