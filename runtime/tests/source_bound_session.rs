@@ -94,8 +94,7 @@ fn compiled_source_bound_record_reverifies_pins_replays_and_never_starts_partial
     assert_success(&reopened, "reopen source-bound save in a separate process");
     let reopened_output = String::from_utf8_lossy(&reopened.stdout);
     assert!(
-        reopened_output
-            .contains("opened version=1 phase=session.setup started=false missing=none")
+        reopened_output.contains("opened version=1 phase=session.setup started=false missing=none")
     );
     assert!(
         reopened_output
