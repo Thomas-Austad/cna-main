@@ -8,6 +8,7 @@ use cna_runtime::session_handoff::{
     apply_first_order_choice, apply_setup_record, apply_start, load_session_store,
     new_session_store,
 };
+use cna_runtime::source_setup_contract::{SetupSide, VerifiedSetupContract, verify_setup_contract};
 use cna_runtime::{CommandPublication, DurableEventStore, FileSaveRepository};
 
 pub fn run(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
@@ -17,6 +18,14 @@ pub fn run(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     ) {
         print_usage();
         return Ok(());
+    }
+    if arguments.first().is_some_and(|action| {
+        matches!(
+            action.as_str(),
+            "source-init" | "source-open" | "source-record" | "source-start"
+        )
+    }) {
+        return run_source_bound(arguments);
     }
     let options = parse_arguments(arguments)?;
     validate_action(&options)?;
@@ -394,7 +403,7 @@ fn print_status(
         state.phase().as_str(),
         state.is_started(),
         missing_text,
-        state.policy().first_choice_side(),
+        state.policy().first_choice_side_label(),
         choice,
         acting_order,
     );
@@ -452,6 +461,273 @@ fn invalid_input(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
 
+#[derive(Debug)]
+struct SourceSessionArguments {
+    action: String,
+    save_dir: PathBuf,
+    contract_path: PathBuf,
+    scenario_id: String,
+    side: SetupSide,
+    deployment_index: usize,
+    request_id: Option<String>,
+    expected_version: Option<u64>,
+    actor: Option<SessionToken>,
+    value: Option<SessionToken>,
+}
+
+fn run_source_bound(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let options = parse_source_arguments(arguments)?;
+    validate_source_action(&options)?;
+    let contract = verify_setup_contract(
+        &options.contract_path,
+        &options.scenario_id,
+        options.side,
+        options.deployment_index,
+    )
+    .map_err(invalid_input)?;
+    let policy = SessionPolicy::from_verified_setup_contract(&contract)?;
+    match options.action.as_str() {
+        "source-init" => source_initialize(&options, &policy, &contract),
+        "source-open" => source_open(&options, &policy, &contract),
+        "source-record" => source_record(&options, &policy, &contract),
+        "source-start" => source_start(&options, &policy),
+        _ => unreachable!("source-bound action was validated"),
+    }
+}
+
+fn parse_source_arguments(arguments: &[String]) -> Result<SourceSessionArguments, io::Error> {
+    let action = arguments
+        .first()
+        .cloned()
+        .ok_or_else(|| invalid_input("source-bound session action is required"))?;
+    let mut save_dir = None;
+    let mut contract_path = None;
+    let mut scenario_id = None;
+    let mut side = None;
+    let mut deployment_index = None;
+    let mut request_id = None;
+    let mut expected_version = None;
+    let mut actor = None;
+    let mut value = None;
+    let mut index = 1;
+    while index < arguments.len() {
+        let flag = arguments[index].as_str();
+        index += 1;
+        match flag {
+            "--save-dir" => set_once(
+                &mut save_dir,
+                PathBuf::from(next_value(arguments, &mut index, flag)?),
+                flag,
+            )?,
+            "--contract" => set_once(
+                &mut contract_path,
+                PathBuf::from(next_value(arguments, &mut index, flag)?),
+                flag,
+            )?,
+            "--scenario" => set_once(
+                &mut scenario_id,
+                next_value(arguments, &mut index, flag)?,
+                flag,
+            )?,
+            "--side" => {
+                let parsed = match next_value(arguments, &mut index, flag)?.as_str() {
+                    "axis" => SetupSide::Axis,
+                    "cw" => SetupSide::Commonwealth,
+                    _ => return Err(invalid_input("--side must be axis or cw")),
+                };
+                set_once(&mut side, parsed, flag)?;
+            }
+            "--deployment-index" => {
+                let raw = next_value(arguments, &mut index, flag)?;
+                let parsed = raw
+                    .parse::<usize>()
+                    .map_err(|_| invalid_input("--deployment-index must be unsigned"))?;
+                set_once(&mut deployment_index, parsed, flag)?;
+            }
+            "--request-id" => set_once(
+                &mut request_id,
+                next_value(arguments, &mut index, flag)?,
+                flag,
+            )?,
+            "--expected-version" => {
+                let raw = next_value(arguments, &mut index, flag)?;
+                let parsed = raw
+                    .parse::<u64>()
+                    .map_err(|_| invalid_input("--expected-version must be unsigned"))?;
+                set_once(&mut expected_version, parsed, flag)?;
+            }
+            "--actor" => set_once(
+                &mut actor,
+                parse_token(next_value(arguments, &mut index, flag)?)?,
+                flag,
+            )?,
+            "--value" => set_once(
+                &mut value,
+                parse_token(next_value(arguments, &mut index, flag)?)?,
+                flag,
+            )?,
+            _ => return Err(invalid_input(format!("unknown source-session option {flag:?}"))),
+        }
+    }
+    Ok(SourceSessionArguments {
+        action,
+        save_dir: save_dir.ok_or_else(|| invalid_input("--save-dir is required"))?,
+        contract_path: contract_path.ok_or_else(|| invalid_input("--contract is required"))?,
+        scenario_id: scenario_id.ok_or_else(|| invalid_input("--scenario is required"))?,
+        side: side.ok_or_else(|| invalid_input("--side is required"))?,
+        deployment_index: deployment_index
+            .ok_or_else(|| invalid_input("--deployment-index is required"))?,
+        request_id,
+        expected_version,
+        actor,
+        value,
+    })
+}
+
+fn validate_source_action(options: &SourceSessionArguments) -> Result<(), io::Error> {
+    let has_command_args = options.request_id.is_some()
+        || options.expected_version.is_some()
+        || options.actor.is_some()
+        || options.value.is_some();
+    match options.action.as_str() {
+        "source-init" | "source-open" if has_command_args => Err(invalid_input(
+            "source-init/open do not accept command-only options",
+        )),
+        "source-init" | "source-open" => Ok(()),
+        "source-record" => {
+            if options.request_id.is_none()
+                || options.expected_version.is_none()
+                || options.actor.is_none()
+                || options.value.is_none()
+            {
+                return Err(invalid_input(
+                    "source-record requires --request-id, --expected-version, --actor, and --value",
+                ));
+            }
+            Ok(())
+        }
+        "source-start" => {
+            if options.request_id.is_none()
+                || options.expected_version.is_none()
+                || options.actor.is_some()
+                || options.value.is_some()
+            {
+                return Err(invalid_input(
+                    "source-start requires only --request-id and --expected-version",
+                ));
+            }
+            Ok(())
+        }
+        _ => Err(invalid_input(
+            "unsupported source-bound session action; expected source-init, source-open, source-record, or source-start",
+        )),
+    }
+}
+
+fn source_initialize(
+    options: &SourceSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupContract,
+) -> Result<(), Box<dyn std::error::Error>> {
+    fs::create_dir(&options.save_dir)?;
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let store = new_session_store(policy)?;
+    let json = store.save_json()?;
+    let committed = repository.commit_json(store.version(), &json)?;
+    print_source_status("initialized", &store, committed.snapshot().digest(), contract)?;
+    Ok(())
+}
+
+fn source_open(
+    options: &SourceSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupContract,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let (store, snapshot) = load_session_store(&repository, policy)?;
+    ensure_snapshot_matches(&store, snapshot.json())?;
+    print_source_status("opened", store.store(), snapshot.digest(), contract)?;
+    Ok(())
+}
+
+fn source_record(
+    options: &SourceSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupContract,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut store = load_source_durable(options, policy)?;
+    let receipt = apply_setup_record(
+        &mut store,
+        policy,
+        required(&options.request_id, "--request-id")?,
+        options
+            .expected_version
+            .expect("validated expected version"),
+        options.actor.clone().expect("validated actor"),
+        SessionToken::new(contract.requirement_id().to_owned())?,
+        options.value.clone().expect("validated value"),
+    )
+    .map_err(command_error)?;
+    match receipt.publication {
+        CommandPublication::Published(commit) => print_source_status(
+            "accepted",
+            store.store(),
+            commit.snapshot().digest(),
+            contract,
+        )?,
+        CommandPublication::Duplicate => {
+            return Err(invalid_input("duplicate request ID is rejected by the session handoff").into());
+        }
+    }
+    Ok(())
+}
+
+fn source_start(
+    options: &SourceSessionArguments,
+    policy: &SessionPolicy,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut store = load_source_durable(options, policy)?;
+    apply_start(
+        &mut store,
+        policy,
+        required(&options.request_id, "--request-id")?,
+        options
+            .expected_version
+            .expect("validated expected version"),
+    )
+    .map_err(command_error)?;
+    Ok(())
+}
+
+fn load_source_durable(
+    options: &SourceSessionArguments,
+    policy: &SessionPolicy,
+) -> Result<DurableEventStore<SessionState>, Box<dyn std::error::Error>> {
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let (store, _) = load_session_store(&repository, policy)?;
+    Ok(store)
+}
+
+fn print_source_status(
+    label: &str,
+    store: &EventStore<SessionState>,
+    save_digest: &str,
+    contract: &VerifiedSetupContract,
+) -> Result<(), io::Error> {
+    print_status(label, store, save_digest)?;
+    println!(
+        "source_binding scenario={} side={} deployment_index={} unit={} fixed_location={} contract_sha256=sha256:{} bundle_id={} coverage=single-fixed-unit-row complete=false start_eligible=false",
+        contract.scenario_id(),
+        contract.side().as_str(),
+        contract.deployment_index(),
+        contract.unit_id(),
+        contract.location_id(),
+        contract.contract_sha256(),
+        contract.bundle_identity().bundle_id(),
+    );
+    Ok(())
+}
+
 pub(super) fn print_usage() {
     eprintln!(
         "usage: cna-headless session <init|open|record|start|choose-order> --save-dir DIR \\\n\
@@ -459,5 +735,8 @@ pub(super) fn print_usage() {
          record adds --request-id ID --expected-version N --actor SIDE --record ID --value VALUE; \\\n\
          start adds --request-id ID --expected-version N; choose-order adds --request-id ID \\\n\
          --expected-version N --actor SIDE --order first|second."
+    );
+    eprintln!(
+        "source-bound: session source-init|source-open --save-dir DIR --contract FILE \\\n         --scenario ID --side axis|cw --deployment-index N; source-record adds \\\n         --request-id ID --expected-version N --actor SIDE --value HEX; source-start \\\n         adds --request-id ID --expected-version N and is refused for partial contract v1."
     );
 }

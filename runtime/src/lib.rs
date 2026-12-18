@@ -11,6 +11,7 @@ pub mod inventory_transfer;
 pub mod phase_command;
 pub mod schedule_application;
 pub mod session_handoff;
+pub mod source_setup_contract;
 
 use std::collections::BTreeMap;
 use std::error::Error;

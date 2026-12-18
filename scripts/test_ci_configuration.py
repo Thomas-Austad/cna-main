@@ -117,6 +117,10 @@ def test_P02_05_workflow_checks_the_locked_rust_clock_on_both_platforms() -> Non
     assert "cargo fmt -- --check" in content
     assert "cargo test --locked" in content
     assert "cargo clippy --locked --all-targets -- -D warnings" in content
+    assert "UV_PROJECT_ENVIRONMENT: ${{ github.workspace }}/.venv" in content
+    assert content.index("Install locked upstream source dependencies") < content.index(
+        "Check crash-safe headless persistence boundary"
+    )
 
 
 def test_P00_06_workflow_lints_and_formats_the_audit_tools() -> None:

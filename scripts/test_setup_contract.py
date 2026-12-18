@@ -379,6 +379,14 @@ def test_cli_exports_and_verifies_only_the_recomputed_synthetic_contract(
     assert setup_contract.main(["verify", *args, "--contract", str(contract_path)]) == 0
     assert "start_eligible=false" in capsys.readouterr().out
 
+    assert (
+        setup_contract.main(
+            ["verify", *args, "--contract", str(contract_path), "--json"]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out) == expected
+
     produced["requirements"][0]["location"]["id"] = "C0003"
     contract_path.write_text(json.dumps(produced), encoding="utf-8")
     assert setup_contract.main(["verify", *args, "--contract", str(contract_path)]) == 1

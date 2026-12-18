@@ -15,11 +15,13 @@ use cna_clock::event_log::{
     canonical_state_hash,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::phase_command::{
     OpaquePhaseId, PhaseCommand, PhaseState, PhaseTransitionMachine, build_phase_transition_event,
     reduce_phase_transition_event,
 };
+use crate::source_setup_contract::VerifiedSetupContract;
 use crate::{DurableCommandError, DurableEventStore, DurableTransactionReceipt};
 
 const SETUP_PHASE: &str = "session.setup";
@@ -80,6 +82,8 @@ pub struct SessionPolicy {
     sides: [SessionToken; 2],
     first_choice_side: SessionToken,
     requirements: Vec<SetupRequirement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    setup_contract: Option<Value>,
 }
 
 impl SessionPolicy {
@@ -96,7 +100,29 @@ impl SessionPolicy {
             sides,
             first_choice_side,
             requirements,
+            setup_contract: None,
         };
+        policy
+            .validate()
+            .map_err(EventLogError::InvariantRejected)?;
+        Ok(policy)
+    }
+
+    /// Create a policy from a contract that was re-derived by the fixed source
+    /// verifier, never from caller-authored requirement fields.
+    pub fn from_verified_setup_contract(
+        contract: &VerifiedSetupContract,
+    ) -> Result<Self, EventLogError> {
+        let side = SessionToken::new(contract.side().as_str().to_owned())?;
+        let axis = SessionToken::new("axis")?;
+        let cw = SessionToken::new("cw")?;
+        let requirement = SetupRequirement::new(
+            SessionToken::new(contract.requirement_id().to_owned())?,
+            side,
+            vec![SessionToken::new(contract.location_id().to_owned())?],
+        );
+        let mut policy = Self::new([axis.clone(), cw], axis, vec![requirement])?;
+        policy.setup_contract = Some(contract.document().clone());
         policy
             .validate()
             .map_err(EventLogError::InvariantRejected)?;
@@ -111,6 +137,14 @@ impl SessionPolicy {
         &self.first_choice_side
     }
 
+    pub fn first_choice_side_label(&self) -> &str {
+        if self.setup_contract.is_some() {
+            "not-applicable"
+        } else {
+            self.first_choice_side.as_str()
+        }
+    }
+
     pub fn requirements(&self) -> &[SetupRequirement] {
         &self.requirements
     }
@@ -119,9 +153,81 @@ impl SessionPolicy {
         canonical_state_hash(self)
     }
 
+    pub fn has_source_setup_contract(&self) -> bool {
+        self.setup_contract.is_some()
+    }
+
+    /// Contract v1 explicitly declares itself partial, so it can never enable
+    /// Start even after its single placement record is stored.
+    pub fn is_start_eligible(&self) -> bool {
+        self.setup_contract.is_none()
+    }
+
     /// The synthetic identity deliberately uses zero source pins. It must not
     /// be mistaken for a validated CNA content bundle.
     pub fn bundle_identity(&self) -> Result<BundleIdentity, EventLogError> {
+        if let Some(contract) = &self.setup_contract {
+            let content_bundle = contract
+                .get("content_bundle")
+                .and_then(Value::as_object)
+                .ok_or_else(|| {
+                    EventLogError::InvariantRejected(
+                        "source setup contract has no content-bundle identity".to_owned(),
+                    )
+                })?;
+            let source_pin = content_bundle
+                .get("source_pin")
+                .and_then(Value::as_object)
+                .ok_or_else(|| {
+                    EventLogError::InvariantRejected(
+                        "source setup contract has no source pin".to_owned(),
+                    )
+                })?;
+            let content_sha256 = content_bundle
+                .get("content_sha256")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    EventLogError::InvariantRejected(
+                        "source setup contract has no content digest".to_owned(),
+                    )
+                })?;
+            let source_commit = source_pin
+                .get("commit")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    EventLogError::InvariantRejected(
+                        "source setup contract has no source commit".to_owned(),
+                    )
+                })?;
+            let source_tree = source_pin
+                .get("tree")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    EventLogError::InvariantRejected(
+                        "source setup contract has no source tree".to_owned(),
+                    )
+                })?;
+            let identity = BundleIdentity::from_components(
+                1,
+                content_sha256.to_owned(),
+                source_commit.to_owned(),
+                source_tree.to_owned(),
+            )?;
+            let expected = content_bundle
+                .get("bundle_id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    EventLogError::InvariantRejected(
+                        "source setup contract has no bundle ID".to_owned(),
+                    )
+                })?;
+            if identity.bundle_id() != expected {
+                return Err(EventLogError::InvariantRejected(
+                    "source setup contract bundle identity is inconsistent".to_owned(),
+                ));
+            }
+            return Ok(identity);
+        }
         let fingerprint = self.fingerprint()?;
         let content_digest = fingerprint.strip_prefix("sha256:").ok_or_else(|| {
             EventLogError::InvariantRejected("policy hash lacks SHA-256 prefix".to_owned())
@@ -141,6 +247,10 @@ impl SessionPolicy {
         }
         if self.requirements.is_empty() {
             return Err("session policy must declare at least one setup requirement".to_owned());
+        }
+
+        if let Some(contract) = &self.setup_contract {
+            validate_partial_setup_contract(contract, &self.requirements)?;
         }
 
         let mut requirement_ids = BTreeSet::new();
@@ -346,6 +456,11 @@ pub fn apply_start(
 ) -> Result<DurableTransactionReceipt, SessionCommandError> {
     ensure_policy(store.store().state(), policy)?;
     ensure_unused_request_id(store, request_id)?;
+    if !policy.is_start_eligible() {
+        return Err(SessionCommandError::Rejected(
+            "partial source-bound setup contract is not Start-eligible".to_owned(),
+        ));
+    }
     let state = store.store().state();
     if state.phase.current().as_str() != SETUP_PHASE {
         return Err(SessionCommandError::Rejected(
@@ -510,6 +625,11 @@ fn reduce_session_event(
             }
             let payload: StartedPayload = serde_json::from_value(event.payload.clone())
                 .map_err(|error| format!("invalid Start payload: {error}"))?;
+            if !policy.is_start_eligible() {
+                return Err(
+                    "partial source-bound setup contract is not Start-eligible".to_owned(),
+                );
+            }
             if payload.policy_fingerprint != policy.fingerprint().map_err(|e| e.to_string())? {
                 return Err("Start payload does not match immutable setup policy".to_owned());
             }
@@ -610,6 +730,11 @@ fn validate_session_state(
     }
 
     let current = state.phase.current().as_str();
+    if !policy.is_start_eligible()
+        && (state.started || current != SETUP_PHASE || state.first_order.is_some())
+    {
+        return Err("partial source-bound setup contract cannot pass Start".to_owned());
+    }
     match current {
         SETUP_PHASE => {
             if state.started || state.first_order.is_some() {
@@ -760,6 +885,211 @@ fn join_tokens(tokens: &[SessionToken]) -> String {
         .map(SessionToken::as_str)
         .collect::<Vec<_>>()
         .join(",")
+}
+
+fn validate_partial_setup_contract(
+    contract: &Value,
+    requirements: &[SetupRequirement],
+) -> Result<(), String> {
+    let object = contract
+        .as_object()
+        .ok_or_else(|| "source setup contract must be an object".to_owned())?;
+    let expected_keys = [
+        "schema_version",
+        "contract_kind",
+        "selection",
+        "content_bundle",
+        "source",
+        "requirements",
+        "coverage",
+        "contract_sha256",
+    ];
+    if object.len() != expected_keys.len()
+        || expected_keys.iter().any(|key| !object.contains_key(*key))
+    {
+        return Err("source setup contract has an unsupported shape".to_owned());
+    }
+    if object.get("schema_version").and_then(Value::as_u64) != Some(1)
+        || object.get("contract_kind").and_then(Value::as_str)
+            != Some("cna.setup.fixed-single-unit.v1")
+    {
+        return Err("source setup contract version or kind is unsupported".to_owned());
+    }
+
+    let selection = object
+        .get("selection")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "source setup contract has no selection".to_owned())?;
+    let scenario_id = selection
+        .get("scenario_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "source setup contract selection has no scenario".to_owned())?;
+    let side = selection
+        .get("side")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "source setup contract selection has no side".to_owned())?;
+    let deployment_index = selection
+        .get("deployment_index")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "source setup contract selection has no row index".to_owned())?;
+    let slug = scenario_id
+        .strip_prefix("scenario:")
+        .filter(|slug| {
+            !slug.is_empty()
+                && slug
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+        .ok_or_else(|| "source setup contract scenario ID is malformed".to_owned())?;
+    if !matches!(side, "axis" | "cw") {
+        return Err("source setup contract side is unsupported".to_owned());
+    }
+
+    let row_pointer = format!("/sides/{side}/deployments/{deployment_index}");
+    let expected_source_path = format!("data/scenarios/{slug}.json");
+    let source = object
+        .get("source")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "source setup contract has no source binding".to_owned())?;
+    if source.get("path").and_then(Value::as_str) != Some(expected_source_path.as_str())
+        || source.get("row_pointer").and_then(Value::as_str) != Some(row_pointer.as_str())
+        || source.get("block_provenance").and_then(Value::as_str) != Some(scenario_id)
+        || source.get("size_bytes").and_then(Value::as_u64).unwrap_or(0) == 0
+        || !source
+            .get("sha256")
+            .and_then(Value::as_str)
+            .is_some_and(|value| is_lower_hex(value, 64))
+    {
+        return Err("source setup contract source binding is malformed".to_owned());
+    }
+
+    let coverage = object
+        .get("coverage")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "source setup contract has no coverage status".to_owned())?;
+    if coverage.get("kind").and_then(Value::as_str) != Some("single-fixed-unit-row")
+        || coverage.get("complete").and_then(Value::as_bool) != Some(false)
+        || coverage.get("start_eligible").and_then(Value::as_bool) != Some(false)
+    {
+        return Err("source setup contract v1 must remain partial and not Start-eligible".to_owned());
+    }
+
+    let contract_requirements = object
+        .get("requirements")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "source setup contract has no requirements".to_owned())?;
+    if contract_requirements.len() != 1 || requirements.len() != 1 {
+        return Err("source setup contract v1 must contain one requirement".to_owned());
+    }
+    let value = &contract_requirements[0];
+    let expected_id = format!("setup.{side}.deployment.{deployment_index}.unit.0.location");
+    let contract_id = value.get("id").and_then(Value::as_str);
+    let contract_side = value.get("side").and_then(Value::as_str);
+    let unit_id = value.get("unit_id").and_then(Value::as_str);
+    let pointer = value.get("source_pointer").and_then(Value::as_str);
+    let location = value
+        .get("location")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "source setup contract location is malformed".to_owned())?;
+    let location_kind = location.get("kind").and_then(Value::as_str);
+    let location_id = location.get("id").and_then(Value::as_str);
+    if contract_id != Some(expected_id.as_str())
+        || contract_side != Some(side)
+        || pointer != Some(row_pointer.as_str())
+        || !unit_id.is_some_and(is_valid_unit_id)
+        || location_kind != Some("fixed-hex")
+        || !location_id.is_some_and(is_valid_hex_id)
+    {
+        return Err("source setup contract requirement is malformed".to_owned());
+    }
+    let requirement = &requirements[0];
+    if requirement.id.as_str() != expected_id.as_str()
+        || requirement.owner.as_str() != side
+        || requirement.allowed_values.len() != 1
+        || requirement.allowed_values[0].as_str() != location_id.unwrap_or_default()
+    {
+        return Err("session policy does not match its verified contract requirement".to_owned());
+    }
+
+    let content_bundle = object
+        .get("content_bundle")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "source setup contract has no content bundle".to_owned())?;
+    let content_sha256 = content_bundle
+        .get("content_sha256")
+        .and_then(Value::as_str)
+        .filter(|value| is_lower_hex(value, 64))
+        .ok_or_else(|| "source setup contract content digest is malformed".to_owned())?;
+    let bundle_id = content_bundle
+        .get("bundle_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "source setup contract has no bundle ID".to_owned())?;
+    let source_pin = content_bundle
+        .get("source_pin")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "source setup contract has no source pin".to_owned())?;
+    let source_commit = source_pin
+        .get("commit")
+        .and_then(Value::as_str)
+        .filter(|value| is_lower_hex(value, 40))
+        .ok_or_else(|| "source setup contract commit pin is malformed".to_owned())?;
+    let source_tree = source_pin
+        .get("tree")
+        .and_then(Value::as_str)
+        .filter(|value| is_lower_hex(value, 40))
+        .ok_or_else(|| "source setup contract tree pin is malformed".to_owned())?;
+    let bundle_identity = BundleIdentity::from_components(
+        1,
+        content_sha256,
+        source_commit,
+        source_tree,
+    )
+    .map_err(|error| error.to_string())?;
+    if bundle_identity.bundle_id() != bundle_id {
+        return Err("source setup contract bundle identity is inconsistent".to_owned());
+    }
+
+    let digest = object
+        .get("contract_sha256")
+        .and_then(Value::as_str)
+        .filter(|value| is_lower_hex(value, 64))
+        .ok_or_else(|| "source setup contract digest is malformed".to_owned())?;
+    let mut unsigned = contract.clone();
+    unsigned
+        .as_object_mut()
+        .ok_or_else(|| "source setup contract must be an object".to_owned())?
+        .remove("contract_sha256");
+    let recomputed = canonical_state_hash(&unsigned).map_err(|error| error.to_string())?;
+    if recomputed.strip_prefix("sha256:") != Some(digest) {
+        return Err("source setup contract digest does not match its content".to_owned());
+    }
+    Ok(())
+}
+
+fn is_lower_hex(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn is_valid_unit_id(value: &str) -> bool {
+    let Some((nation, slug)) = value.strip_prefix("unit:").and_then(|s| s.split_once(':')) else {
+        return false;
+    };
+    matches!(nation, "cw" | "de" | "it")
+        && !slug.is_empty()
+        && slug.as_bytes()[0].is_ascii_lowercase()
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn is_valid_hex_id(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 5
+        && (matches!(bytes[0], b'A'..=b'E') || bytes[0] == b'M')
+        && bytes[1..].iter().all(u8::is_ascii_digit)
 }
 
 /// Construct an in-memory version-zero store for the caller's synthetic policy.

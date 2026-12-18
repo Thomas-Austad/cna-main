@@ -422,6 +422,11 @@ def main(argv: list[str] | None = None) -> int:
     verify = subparsers.add_parser("verify", help="recompute and verify a contract")
     _selection_args(verify)
     verify.add_argument("--contract", required=True, type=Path)
+    verify.add_argument(
+        "--json",
+        action="store_true",
+        help="write the recomputed verified contract as JSON on stdout",
+    )
     args = parser.parse_args(argv)
     try:
         selection = _selection_from_args(args)
@@ -441,9 +446,12 @@ def main(argv: list[str] | None = None) -> int:
                 "contract differs from the recomputed source-backed result"
             )
         digest = computed["contract_sha256"]
-        print(
-            f"Verified schema v1 partial setup contract; start_eligible=false; sha256:{digest}"
-        )
+        if args.json:
+            print(json.dumps(computed, sort_keys=True, separators=(",", ":")))
+        else:
+            print(
+                f"Verified schema v1 partial setup contract; start_eligible=false; sha256:{digest}"
+            )
         return 0
     except (
         SetupContractError,

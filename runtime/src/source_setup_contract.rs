@@ -1,0 +1,420 @@
+//! Run the fixed setup-contract verifier and retain only its validated result.
+//!
+//! This adapter deliberately uses the Python verifier already responsible for
+//! source, catalog, ledger, and contract validation. It passes typed arguments
+//! directly to a fixed interpreter and script path without a shell. The
+//! returned value is not deserialized into a trusted policy until its shape,
+//! selection, source binding, content-bundle identity, and contract digest are
+//! checked again here.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use cna_clock::event_log::{BundleIdentity, canonical_state_hash};
+use serde::Deserialize;
+use serde_json::Value;
+
+const CONTRACT_VERSION: u64 = 1;
+const CONTRACT_KIND: &str = "cna.setup.fixed-single-unit.v1";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupSide {
+    Axis,
+    Commonwealth,
+}
+
+impl SetupSide {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Axis => "axis",
+            Self::Commonwealth => "cw",
+        }
+    }
+
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedSetupContract {
+    document: Value,
+    scenario_id: String,
+    side: SetupSide,
+    deployment_index: usize,
+    requirement_id: String,
+    unit_id: String,
+    location_id: String,
+    contract_sha256: String,
+    bundle_identity: BundleIdentity,
+}
+
+impl VerifiedSetupContract {
+    pub fn scenario_id(&self) -> &str {
+        &self.scenario_id
+    }
+
+    pub fn side(&self) -> SetupSide {
+        self.side
+    }
+
+    pub fn deployment_index(&self) -> usize {
+        self.deployment_index
+    }
+
+    pub fn requirement_id(&self) -> &str {
+        &self.requirement_id
+    }
+
+    pub fn unit_id(&self) -> &str {
+        &self.unit_id
+    }
+
+    pub fn location_id(&self) -> &str {
+        &self.location_id
+    }
+
+    pub fn contract_sha256(&self) -> &str {
+        &self.contract_sha256
+    }
+
+    pub fn bundle_identity(&self) -> &BundleIdentity {
+        &self.bundle_identity
+    }
+
+    pub(crate) fn document(&self) -> &Value {
+        &self.document
+    }
+
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContractDocument {
+    schema_version: u64,
+    contract_kind: String,
+    selection: ContractSelection,
+    content_bundle: ContractBundle,
+    source: ContractSource,
+    requirements: Vec<ContractRequirement>,
+    coverage: ContractCoverage,
+    contract_sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContractSelection {
+    scenario_id: String,
+    side: String,
+    deployment_index: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContractBundle {
+    bundle_id: String,
+    content_sha256: String,
+    source_pin: ContractSourcePin,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContractSourcePin {
+    commit: String,
+    tree: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContractSource {
+    path: String,
+    sha256: String,
+    size_bytes: u64,
+    block_provenance: String,
+    row_pointer: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContractRequirement {
+    id: String,
+    side: String,
+    unit_id: String,
+    location: ContractLocation,
+    source_pointer: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContractLocation {
+    kind: String,
+    id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContractCoverage {
+    kind: String,
+    complete: bool,
+    start_eligible: bool,
+}
+
+/// Recompute and verify a contract using the repository's fixed Python
+/// verifier. The scenario and contract path are arguments to that process;
+/// neither can change the executable or verifier script path.
+pub fn verify_setup_contract(
+    contract_path: &Path,
+    scenario_id: &str,
+    side: SetupSide,
+    deployment_index: usize,
+) -> Result<VerifiedSetupContract, String> {
+    validate_scenario_id(scenario_id)?;
+    let contract_path = absolute_input_file(contract_path)?;
+    let (upstream_root, verifier, python) = fixed_checkout_paths()?;
+
+    let index = deployment_index.to_string();
+    let output = Command::new(&python)
+        .current_dir(&upstream_root)
+        .env_remove("PYTHONPATH")
+        .env_remove("PYTHONHOME")
+        .arg(&verifier)
+        .arg("verify")
+        .arg("--scenario")
+        .arg(scenario_id)
+        .arg("--side")
+        .arg(side.as_str())
+        .arg("--deployment-index")
+        .arg(index)
+        .arg("--contract")
+        .arg(&contract_path)
+        .arg("--json")
+        .output()
+        .map_err(|error| {
+            format!(
+                "could not run the pinned setup-contract verifier at {}: {error}",
+                verifier.display()
+            )
+        })?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(if detail.is_empty() {
+            format!(
+                "source-bound contract verification failed with {}",
+                output.status
+            )
+        } else {
+            format!("source-bound contract verification failed: {detail}")
+        });
+    }
+
+    let document: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("verified contract output was not JSON: {error}"))?;
+    let parsed: ContractDocument = serde_json::from_value(document.clone())
+        .map_err(|error| format!("verified contract output has an invalid shape: {error}"))?;
+    validate_contract_document(parsed, document, scenario_id, side, deployment_index)
+}
+
+fn fixed_checkout_paths() -> Result<(PathBuf, PathBuf, PathBuf), String> {
+    let runtime_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let project_root = runtime_dir
+        .parent()
+        .ok_or_else(|| "runtime checkout has no project root".to_owned())?
+        .to_path_buf();
+    let upstream_root = project_root.join("vendor/cna");
+    let verifier = project_root.join("scripts/setup_contract.py");
+    let python = pinned_environment_python(&project_root);
+    let upstream_project = upstream_root.join("pyproject.toml");
+
+    for (path, label) in [(&verifier, "setup-contract verifier"), (&upstream_project, "pinned upstream project")] {
+        let metadata = fs::symlink_metadata(path)
+            .map_err(|error| format!("{label} is unavailable at {}: {error}", path.display()))?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(format!("{label} is not a regular file: {}", path.display()));
+        }
+    }
+    // Virtual environments commonly expose their interpreter as a symlink
+    // to the pinned base Python. The path is fixed by this checkout and is
+    // never supplied by the contract or command caller.
+    let metadata = fs::metadata(&python).map_err(|error| {
+        format!(
+            "locked Python environment is unavailable at {}; run the repository's locked upstream environment setup first: {error}",
+            python.display()
+        )
+    })?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "locked Python interpreter does not resolve to a regular file: {}",
+            python.display()
+        ));
+    }
+    Ok((upstream_root, verifier, python))
+}
+
+#[cfg(windows)]
+fn pinned_environment_python(project_root: &Path) -> PathBuf {
+    project_root.join(".venv/Scripts/python.exe")
+}
+
+#[cfg(not(windows))]
+fn pinned_environment_python(project_root: &Path) -> PathBuf {
+    project_root.join(".venv/bin/python")
+}
+
+fn absolute_input_file(path: &Path) -> Result<PathBuf, String> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|error| format!("cannot resolve current directory: {error}"))?
+            .join(path)
+    };
+    let metadata = fs::symlink_metadata(&absolute)
+        .map_err(|error| format!("contract file is unavailable: {error}"))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err("contract path must name a regular, non-symlink file".to_owned());
+    }
+    Ok(absolute)
+}
+
+fn validate_contract_document(
+    parsed: ContractDocument,
+    document: Value,
+    scenario_id: &str,
+    side: SetupSide,
+    deployment_index: usize,
+) -> Result<VerifiedSetupContract, String> {
+    if parsed.schema_version != CONTRACT_VERSION || parsed.contract_kind != CONTRACT_KIND {
+        return Err("verified contract has an unsupported schema version or kind".to_owned());
+    }
+    if parsed.selection.scenario_id != scenario_id
+        || parsed.selection.side != side.as_str()
+        || parsed.selection.deployment_index != deployment_index as u64
+    {
+        return Err("verified contract selection does not match the command".to_owned());
+    }
+    if parsed.coverage.kind != "single-fixed-unit-row"
+        || parsed.coverage.complete
+        || parsed.coverage.start_eligible
+    {
+        return Err("contract v1 must remain incomplete and not Start-eligible".to_owned());
+    }
+    let row_pointer = format!(
+        "/sides/{}/deployments/{deployment_index}",
+        side.as_str()
+    );
+    if parsed.source.block_provenance != scenario_id
+        || parsed.source.row_pointer != row_pointer
+        || parsed.source.path != scenario_source_path(scenario_id)?
+        || parsed.source.size_bytes == 0
+        || !is_lower_hex(&parsed.source.sha256, 64)
+    {
+        return Err("verified contract has an invalid source binding".to_owned());
+    }
+
+    if parsed.requirements.len() != 1 {
+        return Err("contract v1 must contain exactly one verified requirement".to_owned());
+    }
+    let requirement = &parsed.requirements[0];
+    let expected_requirement = format!(
+        "setup.{}.deployment.{deployment_index}.unit.0.location",
+        side.as_str()
+    );
+    if requirement.id != expected_requirement
+        || requirement.side != side.as_str()
+        || requirement.source_pointer != row_pointer
+        || !is_valid_unit_id(&requirement.unit_id)
+        || requirement.location.kind != "fixed-hex"
+        || !is_valid_hex_id(&requirement.location.id)
+    {
+        return Err("verified fixed-placement requirement is malformed".to_owned());
+    }
+    if !is_lower_hex(&parsed.content_bundle.content_sha256, 64)
+        || !is_lower_hex(&parsed.content_bundle.source_pin.commit, 40)
+        || !is_lower_hex(&parsed.content_bundle.source_pin.tree, 40)
+        || !is_lower_hex(&parsed.contract_sha256, 64)
+    {
+        return Err("verified contract contains malformed content identity fields".to_owned());
+    }
+
+    let identity = BundleIdentity::from_components(
+        1,
+        parsed.content_bundle.content_sha256.clone(),
+        parsed.content_bundle.source_pin.commit.clone(),
+        parsed.content_bundle.source_pin.tree.clone(),
+    )
+    .map_err(|error| format!("cannot construct verified content identity: {error}"))?;
+    if identity.bundle_id() != parsed.content_bundle.bundle_id {
+        return Err("verified contract bundle ID does not match its content pins".to_owned());
+    }
+
+    let mut unsigned = document.clone();
+    let object = unsigned
+        .as_object_mut()
+        .ok_or_else(|| "verified contract output must be an object".to_owned())?;
+    object.remove("contract_sha256");
+    let recomputed = canonical_state_hash(&unsigned)
+        .map_err(|error| format!("cannot check verified contract digest: {error}"))?;
+    if recomputed.strip_prefix("sha256:") != Some(parsed.contract_sha256.as_str()) {
+        return Err("verified contract digest does not match its canonical content".to_owned());
+    }
+
+    Ok(VerifiedSetupContract {
+        document,
+        scenario_id: scenario_id.to_owned(),
+        side,
+        deployment_index,
+        requirement_id: requirement.id.clone(),
+        unit_id: requirement.unit_id.clone(),
+        location_id: requirement.location.id.clone(),
+        contract_sha256: parsed.contract_sha256,
+        bundle_identity: identity,
+    })
+}
+
+fn validate_scenario_id(scenario_id: &str) -> Result<(), String> {
+    let slug = scenario_id
+        .strip_prefix("scenario:")
+        .ok_or_else(|| "scenario ID must use the scenario:<slug> form".to_owned())?;
+    if slug.is_empty()
+        || !slug.as_bytes()[0].is_ascii_lowercase() && !slug.as_bytes()[0].is_ascii_digit()
+        || !slug
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        return Err("scenario ID must use the scenario:<slug> form".to_owned());
+    }
+    Ok(())
+}
+
+fn scenario_source_path(scenario_id: &str) -> Result<String, String> {
+    validate_scenario_id(scenario_id)?;
+    Ok(format!(
+        "data/scenarios/{}.json",
+        scenario_id.trim_start_matches("scenario:")
+    ))
+}
+
+fn is_valid_unit_id(value: &str) -> bool {
+    let Some((nation, slug)) = value.strip_prefix("unit:").and_then(|s| s.split_once(':')) else {
+        return false;
+    };
+    matches!(nation, "cw" | "de" | "it")
+        && !slug.is_empty()
+        && slug.as_bytes()[0].is_ascii_lowercase()
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn is_valid_hex_id(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 5
+        && (matches!(bytes[0], b'A'..=b'E') || bytes[0] == b'M')
+        && bytes[1..].iter().all(|byte| byte.is_ascii_digit())
+}
+
+fn is_lower_hex(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+

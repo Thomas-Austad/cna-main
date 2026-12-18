@@ -12,6 +12,7 @@ permissions:
 
 env:
   PYTHONUTF8: "1"
+  UV_PROJECT_ENVIRONMENT: ${{ github.workspace }}/.venv
 
 jobs:
   planning-and-traceability:
@@ -40,6 +41,13 @@ jobs:
           cache: npm
           cache-dependency-path: client/package-lock.json
 
+      - name: Install pinned upstream environment manager
+        run: python -m pip install --disable-pip-version-check --no-input uv==0.13.9
+
+      - name: Install locked upstream source dependencies
+        working-directory: vendor/cna
+        run: uv sync --locked --all-groups
+
       - name: Check deterministic Rust clock engine
         working-directory: engine
         run: |
@@ -57,9 +65,6 @@ jobs:
 
       - name: Install pinned CI tools
         run: python -m pip install --disable-pip-version-check --no-input -r requirements-ci.txt
-
-      - name: Install pinned upstream environment manager
-        run: python -m pip install --disable-pip-version-check --no-input uv==0.13.9
 
       - name: Validate task and source traceability
         run: python scripts/traceability.py validate
@@ -166,10 +171,6 @@ jobs:
           scripts/test_spi_trace_audit.py
           scripts/test_content_bundle.py
           scripts/test_source_quarantine.py
-
-      - name: Install locked upstream source dependencies
-        working-directory: vendor/cna
-        run: uv sync --locked --all-groups
 
       - name: Test source-bound setup contract producer
         working-directory: vendor/cna
