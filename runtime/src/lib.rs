@@ -10,6 +10,7 @@ pub mod formation_validation;
 pub mod inventory_transfer;
 pub mod phase_command;
 pub mod schedule_application;
+pub mod session_handoff;
 
 use std::collections::BTreeMap;
 use std::error::Error;

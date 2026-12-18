@@ -14,6 +14,8 @@ use cna_runtime::{
 };
 use serde::Serialize;
 
+mod session_cli;
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("error: {error}");
@@ -30,6 +32,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             Ok(())
         }
         [command, rest @ ..] if command == "phase" => run_phase_command(rest),
+        [command, rest @ ..] if command == "session" => session_cli::run(rest),
         _ => {
             print_usage();
             std::process::exit(2);
@@ -497,6 +500,8 @@ fn print_usage() {
         "usage: cna-headless --self-test\n       cna-headless phase <init|open|advance> [options]"
     );
     print_phase_usage();
+    eprintln!("       cna-headless session <init|open|record|start|choose-order> [options]");
+    session_cli::print_usage();
 }
 
 fn print_phase_usage() {

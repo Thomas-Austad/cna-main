@@ -1,5 +1,12 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-18 (P07-03 generic setup/Start/first-order handoff)
+
+- Baseline: fresh public `main` at `e034bc7635c2b70d69b369088a0adb0328871ef2`; exact-SHA Actions run 50072502343 passed on Windows and Ubuntu before this change. No private worktrees, bundles, source or fixtures were read or changed.
+- Added a source-neutral `session` command path to the compiled `cna-headless`. A fingerprinted immutable policy declares sides, setup-record requirements, owners, allowed values, and the side eligible for the first-order choice. Start derives readiness from persisted validated records in the same durable transaction, then enters the choice phase. The designated side's explicit first/second choice and derived acting order persist atomically.
+- Compiled subprocess acceptance exercises incomplete Start with specific missing IDs and byte-identical rejection, complete setup and one-time Start, before-Start/wrong-side/repeated/stale rejections, both independent order choices, and exact separate-process reopen/replay. All fixture IDs and values are invented.
+- Detailed scope, commands and limitations are in `docs/evidence/P07-03-setup-start-choice-2026-12-18.md`. This does not provide game-specific requirements, scenario playability, G2 or full #88 acceptance. Exact delivery SHA and hosted CI are to be recorded in the #88 issue comment after publication.
+
 ## Current checkpoint — 2026-12-17 (P02-10 persistent headless phase command)
 
 - Baseline: fresh public `main` at `f59148a3250b735e0dc1c99f5b4eb0c598dc2669`. Only this public checkout was used; private game worktrees and bundles were untouched.

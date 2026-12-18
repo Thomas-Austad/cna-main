@@ -1,0 +1,463 @@
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+
+use cna_clock::event_log::{EventStore, canonical_state_hash};
+use cna_runtime::session_handoff::{
+    FirstOrderChoice, SessionPolicy, SessionState, SessionToken, SetupRequirement,
+    apply_first_order_choice, apply_setup_record, apply_start, load_session_store,
+    new_session_store,
+};
+use cna_runtime::{CommandPublication, DurableEventStore, FileSaveRepository};
+
+pub fn run(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    if matches!(
+        arguments.first().map(String::as_str),
+        None | Some("--help") | Some("-h")
+    ) {
+        print_usage();
+        return Ok(());
+    }
+    let options = parse_arguments(arguments)?;
+    validate_action(&options)?;
+    let policy = build_policy(&options)?;
+    match options.action.as_str() {
+        "init" => initialize(&options, &policy),
+        "open" => open(&options, &policy),
+        "record" => record(&options, &policy),
+        "start" => start(&options, &policy),
+        "choose-order" => choose_order(&options, &policy),
+        _ => unreachable!("session action was validated"),
+    }
+}
+
+#[derive(Debug)]
+struct SessionArguments {
+    action: String,
+    save_dir: PathBuf,
+    sides: Vec<SessionToken>,
+    choice_side: Option<SessionToken>,
+    needs: Vec<String>,
+    request_id: Option<String>,
+    expected_version: Option<u64>,
+    actor: Option<SessionToken>,
+    record: Option<SessionToken>,
+    value: Option<SessionToken>,
+    order: Option<FirstOrderChoice>,
+}
+
+fn parse_arguments(arguments: &[String]) -> Result<SessionArguments, io::Error> {
+    let Some(action) = arguments.first().cloned() else {
+        return Err(invalid_input(
+            "session requires init, open, record, start, or choose-order",
+        ));
+    };
+    let mut save_dir = None;
+    let mut sides = Vec::new();
+    let mut choice_side = None;
+    let mut needs = Vec::new();
+    let mut request_id = None;
+    let mut expected_version = None;
+    let mut actor = None;
+    let mut record = None;
+    let mut value = None;
+    let mut order = None;
+    let mut index = 1;
+
+    while index < arguments.len() {
+        let flag = arguments[index].as_str();
+        index += 1;
+        match flag {
+            "--save-dir" => {
+                set_once(
+                    &mut save_dir,
+                    PathBuf::from(next_value(arguments, &mut index, flag)?),
+                    flag,
+                )?;
+            }
+            "--side" => sides.push(parse_token(next_value(arguments, &mut index, flag)?)?),
+            "--choice-side" => {
+                set_once(
+                    &mut choice_side,
+                    parse_token(next_value(arguments, &mut index, flag)?)?,
+                    flag,
+                )?;
+            }
+            "--need" => needs.push(next_value(arguments, &mut index, flag)?),
+            "--request-id" => {
+                set_once(
+                    &mut request_id,
+                    next_value(arguments, &mut index, flag)?,
+                    flag,
+                )?;
+            }
+            "--expected-version" => {
+                let raw = next_value(arguments, &mut index, flag)?;
+                let version = raw
+                    .parse::<u64>()
+                    .map_err(|_| invalid_input("--expected-version must be an unsigned integer"))?;
+                set_once(&mut expected_version, version, flag)?;
+            }
+            "--actor" => {
+                set_once(
+                    &mut actor,
+                    parse_token(next_value(arguments, &mut index, flag)?)?,
+                    flag,
+                )?;
+            }
+            "--record" => {
+                set_once(
+                    &mut record,
+                    parse_token(next_value(arguments, &mut index, flag)?)?,
+                    flag,
+                )?;
+            }
+            "--value" => {
+                set_once(
+                    &mut value,
+                    parse_token(next_value(arguments, &mut index, flag)?)?,
+                    flag,
+                )?;
+            }
+            "--order" => {
+                let raw = next_value(arguments, &mut index, flag)?;
+                let choice = match raw.as_str() {
+                    "first" => FirstOrderChoice::First,
+                    "second" => FirstOrderChoice::Second,
+                    _ => return Err(invalid_input("--order must be first or second")),
+                };
+                set_once(&mut order, choice, flag)?;
+            }
+            _ => return Err(invalid_input(format!("unknown session option {flag:?}"))),
+        }
+    }
+
+    Ok(SessionArguments {
+        action,
+        save_dir: save_dir.ok_or_else(|| invalid_input("--save-dir is required"))?,
+        sides,
+        choice_side,
+        needs,
+        request_id,
+        expected_version,
+        actor,
+        record,
+        value,
+        order,
+    })
+}
+
+fn validate_action(options: &SessionArguments) -> Result<(), io::Error> {
+    if !matches!(
+        options.action.as_str(),
+        "init" | "open" | "record" | "start" | "choose-order"
+    ) {
+        return Err(invalid_input(
+            "unsupported session action; expected init, open, record, start, or choose-order",
+        ));
+    }
+    if options.sides.len() != 2 {
+        return Err(invalid_input("exactly two --side values are required"));
+    }
+    if options.choice_side.is_none() {
+        return Err(invalid_input("--choice-side is required"));
+    }
+    if options.needs.is_empty() {
+        return Err(invalid_input("at least one --need is required"));
+    }
+
+    let has_command_args = options.request_id.is_some()
+        || options.expected_version.is_some()
+        || options.actor.is_some()
+        || options.record.is_some()
+        || options.value.is_some()
+        || options.order.is_some();
+
+    match options.action.as_str() {
+        "init" | "open" if has_command_args => Err(invalid_input(
+            "session init/open do not accept command-only options",
+        )),
+        "init" | "open" => Ok(()),
+        "record" => {
+            if options.request_id.is_none()
+                || options.expected_version.is_none()
+                || options.actor.is_none()
+                || options.record.is_none()
+                || options.value.is_none()
+                || options.order.is_some()
+            {
+                return Err(invalid_input(
+                    "session record requires --request-id, --expected-version, --actor, --record, and --value",
+                ));
+            }
+            Ok(())
+        }
+        "start" => {
+            if options.request_id.is_none()
+                || options.expected_version.is_none()
+                || options.actor.is_some()
+                || options.record.is_some()
+                || options.value.is_some()
+                || options.order.is_some()
+            {
+                return Err(invalid_input(
+                    "session start requires only --request-id and --expected-version",
+                ));
+            }
+            Ok(())
+        }
+        "choose-order" => {
+            if options.request_id.is_none()
+                || options.expected_version.is_none()
+                || options.actor.is_none()
+                || options.order.is_none()
+                || options.record.is_some()
+                || options.value.is_some()
+            {
+                return Err(invalid_input(
+                    "session choose-order requires --request-id, --expected-version, --actor, and --order",
+                ));
+            }
+            Ok(())
+        }
+        _ => unreachable!("session action was validated"),
+    }
+}
+
+fn build_policy(options: &SessionArguments) -> Result<SessionPolicy, io::Error> {
+    let [side_a, side_b] = options.sides.as_slice() else {
+        return Err(invalid_input("exactly two --side values are required"));
+    };
+    let choice_side = options
+        .choice_side
+        .clone()
+        .ok_or_else(|| invalid_input("--choice-side is required"))?;
+    let mut requirements = Vec::new();
+    for raw in &options.needs {
+        let mut fields = raw.split(':');
+        let id = fields.next().unwrap_or_default();
+        let owner = fields.next().unwrap_or_default();
+        let values = fields.next().unwrap_or_default();
+        if id.is_empty() || owner.is_empty() || values.is_empty() || fields.next().is_some() {
+            return Err(invalid_input("--need must use ID:OWNER:VALUE[,VALUE...]"));
+        }
+        let allowed = values
+            .split(',')
+            .map(|value| parse_token(value.to_owned()))
+            .collect::<Result<Vec<_>, _>>()?;
+        requirements.push(SetupRequirement::new(
+            parse_token(id.to_owned())?,
+            parse_token(owner.to_owned())?,
+            allowed,
+        ));
+    }
+    SessionPolicy::new([side_a.clone(), side_b.clone()], choice_side, requirements)
+        .map_err(|error| invalid_input(error.to_string()))
+}
+
+fn initialize(
+    options: &SessionArguments,
+    policy: &SessionPolicy,
+) -> Result<(), Box<dyn std::error::Error>> {
+    fs::create_dir(&options.save_dir)?;
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let store = new_session_store(policy)?;
+    let json = store.save_json()?;
+    let committed = repository.commit_json(store.version(), &json)?;
+    print_status("initialized", &store, committed.snapshot().digest())?;
+    Ok(())
+}
+
+fn open(
+    options: &SessionArguments,
+    policy: &SessionPolicy,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let (store, snapshot) = load_session_store(&repository, policy)?;
+    ensure_snapshot_matches(&store, snapshot.json())?;
+    print_status("opened", store.store(), snapshot.digest())?;
+    Ok(())
+}
+
+fn record(
+    options: &SessionArguments,
+    policy: &SessionPolicy,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut store = load_durable(options, policy)?;
+    let receipt = apply_setup_record(
+        &mut store,
+        policy,
+        required(&options.request_id, "--request-id")?,
+        options
+            .expected_version
+            .expect("validated expected version"),
+        options.actor.clone().expect("validated actor"),
+        options.record.clone().expect("validated record id"),
+        options.value.clone().expect("validated setup value"),
+    )
+    .map_err(command_error)?;
+    print_receipt("accepted", receipt.publication, &store)?;
+    Ok(())
+}
+
+fn start(
+    options: &SessionArguments,
+    policy: &SessionPolicy,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut store = load_durable(options, policy)?;
+    let receipt = apply_start(
+        &mut store,
+        policy,
+        required(&options.request_id, "--request-id")?,
+        options
+            .expected_version
+            .expect("validated expected version"),
+    )
+    .map_err(command_error)?;
+    print_receipt("started", receipt.publication, &store)?;
+    Ok(())
+}
+
+fn choose_order(
+    options: &SessionArguments,
+    policy: &SessionPolicy,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut store = load_durable(options, policy)?;
+    let receipt = apply_first_order_choice(
+        &mut store,
+        policy,
+        required(&options.request_id, "--request-id")?,
+        options
+            .expected_version
+            .expect("validated expected version"),
+        options.actor.clone().expect("validated actor"),
+        options.order.clone().expect("validated order"),
+    )
+    .map_err(command_error)?;
+    print_receipt("accepted", receipt.publication, &store)?;
+    Ok(())
+}
+
+fn load_durable(
+    options: &SessionArguments,
+    policy: &SessionPolicy,
+) -> Result<DurableEventStore<SessionState>, Box<dyn std::error::Error>> {
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let (store, _) = load_session_store(&repository, policy)?;
+    Ok(store)
+}
+
+fn print_receipt(
+    label: &str,
+    publication: CommandPublication,
+    store: &DurableEventStore<SessionState>,
+) -> Result<(), io::Error> {
+    match publication {
+        CommandPublication::Published(commit) => {
+            print_status(label, store.store(), commit.snapshot().digest())
+        }
+        CommandPublication::Duplicate => Err(invalid_input(
+            "duplicate command request is rejected by the session handoff",
+        )),
+    }
+}
+
+fn print_status(
+    label: &str,
+    store: &EventStore<SessionState>,
+    save_digest: &str,
+) -> Result<(), io::Error> {
+    let state = store.state();
+    let missing = state.missing_requirements();
+    let missing_text = if missing.is_empty() {
+        "none".to_owned()
+    } else {
+        missing
+            .iter()
+            .map(SessionToken::as_str)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let choice = state
+        .first_order_choice()
+        .map(FirstOrderChoice::as_str)
+        .unwrap_or("none");
+    let acting_order = state
+        .acting_order()
+        .map(|order| format!("{},{}", order[0], order[1]))
+        .unwrap_or_else(|| "none".to_owned());
+    let state_hash =
+        canonical_state_hash(state).map_err(|error| invalid_input(error.to_string()))?;
+    println!(
+        "{label} version={} phase={} started={} missing={} choice_side={} order_choice={} acting_order={} state_sha256={state_hash} save_sha256={save_digest}",
+        store.version(),
+        state.phase().as_str(),
+        state.is_started(),
+        missing_text,
+        state.policy().first_choice_side(),
+        choice,
+        acting_order,
+    );
+    Ok(())
+}
+
+fn ensure_snapshot_matches(
+    store: &DurableEventStore<SessionState>,
+    committed_json: &str,
+) -> Result<(), io::Error> {
+    let memory_json = store
+        .store()
+        .save_json()
+        .map_err(|error| invalid_input(error.to_string()))?;
+    if memory_json != committed_json {
+        return Err(invalid_input(
+            "replayed session state did not match the committed save generation",
+        ));
+    }
+    Ok(())
+}
+
+fn required<'a, T>(value: &'a Option<T>, name: &str) -> Result<&'a T, io::Error> {
+    value
+        .as_ref()
+        .ok_or_else(|| invalid_input(format!("{name} is required")))
+}
+
+fn parse_token(raw: String) -> Result<SessionToken, io::Error> {
+    SessionToken::new(raw).map_err(|error| invalid_input(error.to_string()))
+}
+
+fn next_value(arguments: &[String], index: &mut usize, flag: &str) -> Result<String, io::Error> {
+    let value = arguments
+        .get(*index)
+        .cloned()
+        .ok_or_else(|| invalid_input(format!("{flag} requires a value")))?;
+    *index += 1;
+    Ok(value)
+}
+
+fn set_once<T>(slot: &mut Option<T>, value: T, flag: &str) -> Result<(), io::Error> {
+    if slot.is_some() {
+        return Err(invalid_input(format!("{flag} may be supplied only once")));
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+fn command_error(error: impl std::fmt::Display) -> io::Error {
+    invalid_input(error.to_string())
+}
+
+fn invalid_input(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
+
+pub(super) fn print_usage() {
+    eprintln!(
+        "usage: cna-headless session <init|open|record|start|choose-order> --save-dir DIR \\\n\
+         --side SIDE --side SIDE --choice-side SIDE --need ID:OWNER:VALUE[,VALUE...] (repeat) \\\n\
+         record adds --request-id ID --expected-version N --actor SIDE --record ID --value VALUE; \\\n\
+         start adds --request-id ID --expected-version N; choose-order adds --request-id ID \\\n\
+         --expected-version N --actor SIDE --order first|second."
+    );
+}
