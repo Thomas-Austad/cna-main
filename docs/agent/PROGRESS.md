@@ -1,5 +1,12 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-18 (P07-03 partial setup-contract producer)
+
+- Baseline was rechecked at public `main` `cf686725fb7a81092d7705c26e1bd98e61a9d68a`; the worktree was clean and the exact-SHA baseline workflow passed on Windows and Ubuntu. No private workspace, game-specific save, private bundle, or private ancestry was accessed.
+- Added a versioned producer/verifier for one directly authored single-unit, single-fixed-hex deployment row. It requires the verified source tree, fresh scenario catalog, current validated bundle and exact content-ledger source file; the verifier derives the complete expected contract again from explicit selection arguments. Inherited or unsupported row forms are rejected. Produced contracts are explicitly incomplete and cannot mark Start eligible; output is kept outside the checkout.
+- Synthetic tests use invented fixtures and cover deterministic export/verify, edited requirements (including a recomputed digest), selection mismatch, changed source bytes, absent ledger entry, source-pin mismatch, inherited/unsupported rows, Start-promotion tampering and duplicate JSON keys. No scenario contract or generated scenario data is checked in.
+- This producer is not yet consumed by the durable session runtime and does not establish full setup validity, a playable scenario, G2, or original #86/#88 acceptance. #86 remains open; exact-SHA CI and issue evidence are to be recorded after review/push.
+
 ## Current checkpoint — 2026-12-18 (P07-03 generic setup/Start/first-order handoff)
 
 - Baseline: fresh public `main` at `e034bc7635c2b70d69b369088a0adb0328871ef2`; exact-SHA Actions run 50072502343 passed on Windows and Ubuntu before this change. No private worktrees, bundles, source or fixtures were read or changed.

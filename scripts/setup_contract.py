@@ -1,0 +1,460 @@
+"""Produce and verify a deliberately partial, source-bound setup contract.
+
+The current contract version supports exactly one directly authored deployment
+row with one typed unit reference and one fixed hex. It does not establish that
+the whole scenario setup is valid or ready to start.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+import cna_source_import
+import content_bundle
+import scenario_manifest
+
+ROOT = Path(__file__).resolve().parents[1]
+CONTRACT_SCHEMA_VERSION = 1
+CONTRACT_KIND = "cna.setup.fixed-single-unit.v1"
+HEX_ID = scenario_manifest.HEX_ID
+UNIT_ID = scenario_manifest.UNIT_ID
+SCENARIO_ID = re.compile(r"^scenario:[a-z0-9][a-z0-9-]*$")
+SIDES = frozenset({"axis", "cw"})
+
+
+class SetupContractError(ValueError):
+    """A setup contract is unsupported or does not match validated inputs."""
+
+
+@dataclass(frozen=True)
+class Selection:
+    scenario_id: str
+    side: str
+    deployment_index: int
+
+
+def _strict_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise SetupContractError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def _strict_json_bytes(data: bytes, label: str) -> Any:
+    try:
+        return json.loads(data.decode("utf-8"), object_pairs_hook=_strict_object)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SetupContractError(f"{label}: invalid UTF-8 JSON: {exc}") from exc
+
+
+def _read_json(path: Path, label: str) -> Any:
+    if path.is_symlink() or not path.is_file():
+        raise SetupContractError(f"{label}: expected a regular file")
+    try:
+        return _strict_json_bytes(path.read_bytes(), label)
+    except OSError as exc:
+        raise SetupContractError(f"{label}: cannot read file: {exc}") from exc
+
+
+def _selection_dict(selection: Selection) -> dict[str, Any]:
+    if (
+        not isinstance(selection.scenario_id, str)
+        or SCENARIO_ID.fullmatch(selection.scenario_id) is None
+        or not isinstance(selection.side, str)
+        or selection.side not in SIDES
+        or not isinstance(selection.deployment_index, int)
+        or isinstance(selection.deployment_index, bool)
+        or selection.deployment_index < 0
+    ):
+        raise SetupContractError("invalid scenario, side, or deployment selection")
+    return {
+        "scenario_id": selection.scenario_id,
+        "side": selection.side,
+        "deployment_index": selection.deployment_index,
+    }
+
+
+def _safe_source_path(value: str) -> PurePosixPath:
+    if (
+        not isinstance(value, str)
+        or "\\" in value
+        or value.startswith("/")
+        or "\x00" in value
+    ):
+        raise SetupContractError("scenario source path is unsafe")
+    path = PurePosixPath(value)
+    if path.as_posix() != value or any(part in {"", ".", ".."} for part in path.parts):
+        raise SetupContractError("scenario source path is unsafe")
+    return path
+
+
+def _project_file(root: Path, relative: str, label: str) -> Path:
+    safe = _safe_source_path(relative)
+    path = root
+    for part in safe.parts:
+        path /= part
+        if path.is_symlink():
+            raise SetupContractError(f"{label}: refusing symlink path")
+    if not path.is_file():
+        raise SetupContractError(f"{label}: expected a regular file")
+    return path
+
+
+def _ledger_record(bundle: dict[str, Any], source_path: str) -> dict[str, Any]:
+    records = [entry for entry in bundle["files"] if entry["path"] == source_path]
+    if len(records) != 1:
+        raise SetupContractError(
+            "selected scenario source is not uniquely in the bundle ledger"
+        )
+    return records[0]
+
+
+def _derive_contract(
+    selection: Selection,
+    *,
+    scenario_record: scenario_manifest.ScenarioRecord,
+    scenario_source_pin: dict[str, str],
+    source_document: dict[str, Any],
+    source_bytes: bytes,
+    bundle_manifest: dict[str, Any],
+) -> dict[str, Any]:
+    """Derive a contract from catalog output and the exact authored source bytes.
+
+    Production callers must first validate the full source tree, source catalog,
+    and current content bundle. This lower-level function also verifies the
+    exact source bytes against both the scenario catalog and content ledger.
+    """
+    selected = _selection_dict(selection)
+    try:
+        content_bundle.validate_manifest(bundle_manifest)
+    except content_bundle.ContentBundleError as exc:
+        raise SetupContractError(f"invalid content bundle manifest: {exc}") from exc
+    if bundle_manifest["source_pin"] != scenario_source_pin:
+        raise SetupContractError(
+            "scenario catalog and content bundle source pins differ"
+        )
+    if scenario_record.scenario_id != selection.scenario_id:
+        raise SetupContractError(
+            "selected scenario does not match the resolved catalog record"
+        )
+    parsed_source = _strict_json_bytes(source_bytes, "selected scenario source")
+    if not isinstance(parsed_source, dict) or parsed_source != source_document:
+        raise SetupContractError(
+            "selected scenario document does not match its exact bytes"
+        )
+    source_document = parsed_source
+
+    expected_path = (
+        f"data/scenarios/{selection.scenario_id.removeprefix('scenario:')}.json"
+    )
+    source_path = str(_safe_source_path(scenario_record.source_file))
+    if source_path != expected_path:
+        raise SetupContractError("selected scenario source path does not match its ID")
+    source_digest = content_bundle._sha256(source_bytes)
+    if (
+        source_digest != scenario_record.source_sha256
+        or source_document.get("id") != selection.scenario_id
+    ):
+        raise SetupContractError(
+            "selected scenario bytes do not match the resolved catalog"
+        )
+    ledger = _ledger_record(bundle_manifest, source_path)
+    if ledger["sha256"] != source_digest or ledger["size_bytes"] != len(source_bytes):
+        raise SetupContractError(
+            "selected scenario bytes do not match the content ledger"
+        )
+
+    side = selection.side
+    side_provenance = scenario_record.block_provenance.get("sides", {})
+    if side_provenance.get(side, {}).get("deployments") != selection.scenario_id:
+        raise SetupContractError(
+            "inherited deployment blocks are unsupported by contract v1"
+        )
+    authored_side = source_document.get("sides", {}).get(side)
+    resolved_side = scenario_record.effective.get("sides", {}).get(side)
+    if not isinstance(authored_side, dict) or not isinstance(resolved_side, dict):
+        raise SetupContractError(
+            "selected side has no directly authored deployment block"
+        )
+    authored_rows = authored_side.get("deployments")
+    resolved_rows = resolved_side.get("deployments")
+    index = selection.deployment_index
+    if (
+        not isinstance(authored_rows, list)
+        or not isinstance(resolved_rows, list)
+        or index >= len(authored_rows)
+        or index >= len(resolved_rows)
+    ):
+        raise SetupContractError("selected deployment row does not exist")
+    if authored_rows != resolved_rows:
+        raise SetupContractError("authored and resolved deployment rows differ")
+
+    row = authored_rows[index]
+    if not isinstance(row, dict) or set(row) != {"placement", "units"}:
+        raise SetupContractError("deployment row shape is unsupported by contract v1")
+    placement = row["placement"]
+    if not isinstance(placement, dict) or set(placement) != {"hexes"}:
+        raise SetupContractError("deployment placement is not one fixed hex")
+    hexes = placement["hexes"]
+    if (
+        not isinstance(hexes, list)
+        or len(hexes) != 1
+        or not isinstance(hexes[0], str)
+        or HEX_ID.fullmatch(hexes[0]) is None
+    ):
+        raise SetupContractError(
+            "deployment placement must contain exactly one valid hex"
+        )
+    units = row["units"]
+    if (
+        not isinstance(units, list)
+        or len(units) != 1
+        or not isinstance(units[0], dict)
+        or set(units[0]) != {"unit"}
+        or not isinstance(units[0]["unit"], str)
+        or UNIT_ID.fullmatch(units[0]["unit"]) is None
+    ):
+        raise SetupContractError(
+            "deployment row must contain exactly one typed unit ID"
+        )
+
+    row_pointer = f"/sides/{side}/deployments/{index}"
+    body: dict[str, Any] = {
+        "schema_version": CONTRACT_SCHEMA_VERSION,
+        "contract_kind": CONTRACT_KIND,
+        "selection": selected,
+        "content_bundle": {
+            "bundle_id": bundle_manifest["bundle_id"],
+            "content_sha256": bundle_manifest["content_sha256"],
+            "source_pin": bundle_manifest["source_pin"],
+        },
+        "source": {
+            "path": source_path,
+            "sha256": source_digest,
+            "size_bytes": len(source_bytes),
+            "block_provenance": selection.scenario_id,
+            "row_pointer": row_pointer,
+        },
+        "requirements": [
+            {
+                "id": f"setup.{side}.deployment.{index}.unit.0.location",
+                "side": side,
+                "unit_id": units[0]["unit"],
+                "location": {"kind": "fixed-hex", "id": hexes[0]},
+                "source_pointer": row_pointer,
+            }
+        ],
+        "coverage": {
+            "kind": "single-fixed-unit-row",
+            "complete": False,
+            "start_eligible": False,
+        },
+    }
+    body["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(body)
+    )
+    return body
+
+
+def verify_contract(
+    contract: Any,
+    selection: Selection,
+    *,
+    scenario_record: scenario_manifest.ScenarioRecord,
+    scenario_source_pin: dict[str, str],
+    source_document: dict[str, Any],
+    source_bytes: bytes,
+    bundle_manifest: dict[str, Any],
+) -> str:
+    """Recompute a contract and require exact equality, including its digest."""
+    expected = _derive_contract(
+        selection,
+        scenario_record=scenario_record,
+        scenario_source_pin=scenario_source_pin,
+        source_document=source_document,
+        source_bytes=source_bytes,
+        bundle_manifest=bundle_manifest,
+    )
+    if contract != expected:
+        raise SetupContractError(
+            "contract differs from the recomputed source-backed result"
+        )
+    return expected["contract_sha256"]
+
+
+def _validated_project_inputs(
+    root: Path,
+) -> tuple[scenario_manifest.ScenarioCatalog, dict[str, Any]]:
+    root = root.resolve()
+    try:
+        cna_source_import.verify_source_tree(root)
+        bundle_report = content_bundle.check_bundle(root)
+        pointer_path = _project_file(
+            root,
+            "docs/data/content-bundle-current.json",
+            "current content bundle pointer",
+        )
+        pointer = _read_json(pointer_path, "current content bundle pointer")
+        relative = pointer.get("manifest_path")
+        if (
+            not isinstance(relative, str)
+            or relative.startswith("/")
+            or "\\" in relative
+            or ".." in PurePosixPath(relative).parts
+        ):
+            raise SetupContractError("current content bundle path is unsafe")
+        manifest_path = _project_file(
+            root, f"docs/data/{relative}", "current content bundle manifest"
+        )
+        bundle = _read_json(manifest_path, "current content bundle manifest")
+        content_bundle.validate_manifest(bundle)
+        if pointer.get("bundle_id") != bundle["bundle_id"] or bundle[
+            "bundle_id"
+        ] != bundle_report.get("candidate_bundle_id"):
+            raise SetupContractError(
+                "current content bundle is not the verified candidate"
+            )
+        catalog = scenario_manifest.load_catalog(root / "vendor/cna/data")
+        generated_scenario_catalog = _project_file(
+            root, "docs/data/scenario-manifest.json", "generated scenario catalog"
+        )
+        scenario_manifest.check_output(
+            generated_scenario_catalog, root / "vendor/cna/data"
+        )
+        if catalog.source_pin != bundle["source_pin"]:
+            raise SetupContractError("scenario catalog and bundle source pins differ")
+        return catalog, bundle
+    except (
+        cna_source_import.SourceImportError,
+        content_bundle.ContentBundleError,
+        scenario_manifest.ScenarioManifestError,
+        OSError,
+    ) as exc:
+        raise SetupContractError(
+            f"validated source inputs are unavailable: {exc}"
+        ) from exc
+
+
+def _produce_from_project(
+    selection: Selection, root: Path = ROOT
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    catalog, bundle = _validated_project_inputs(root)
+    record = next(
+        (item for item in catalog.records if item.scenario_id == selection.scenario_id),
+        None,
+    )
+    if record is None:
+        raise SetupContractError("selected scenario is not in the validated catalog")
+    relative = str(_safe_source_path(record.source_file))
+    source_path = _project_file(
+        root.resolve(), f"vendor/cna/{relative}", "selected scenario source"
+    )
+    try:
+        source_bytes = source_path.read_bytes()
+    except OSError as exc:
+        raise SetupContractError("selected scenario source cannot be read") from exc
+    source_document = _strict_json_bytes(source_bytes, "selected scenario source")
+    if not isinstance(source_document, dict):
+        raise SetupContractError("selected scenario source must be an object")
+    contract = _derive_contract(
+        selection,
+        scenario_record=record,
+        scenario_source_pin=catalog.source_pin,
+        source_document=source_document,
+        source_bytes=source_bytes,
+        bundle_manifest=bundle,
+    )
+    return contract, bundle
+
+
+def _write_contract(path: Path, payload: dict[str, Any], root: Path) -> None:
+    path = path.expanduser()
+    if path.is_symlink():
+        raise SetupContractError("refusing to write through a symlink")
+    parent = path.parent.resolve()
+    path = parent / path.name
+    if path == root.resolve() or root.resolve() in path.parents:
+        raise SetupContractError(
+            "refusing to write generated scenario data inside the repository"
+        )
+    encoded = (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    if path.exists():
+        try:
+            existing = path.read_bytes()
+        except OSError as exc:
+            raise SetupContractError("existing contract cannot be read") from exc
+        if existing != encoded:
+            raise SetupContractError(
+                "refusing to replace an existing contract with different bytes"
+            )
+    try:
+        content_bundle._write_atomic(path, encoded, immutable=True)
+    except (OSError, content_bundle.ContentBundleError) as exc:
+        raise SetupContractError(f"cannot write contract: {exc}") from exc
+
+
+def _selection_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--scenario", required=True, help="validated scenario ID")
+    parser.add_argument("--side", required=True, choices=sorted(SIDES))
+    parser.add_argument("--deployment-index", required=True, type=int)
+
+
+def _selection_from_args(args: argparse.Namespace) -> Selection:
+    selection = Selection(args.scenario, args.side, args.deployment_index)
+    _selection_dict(selection)
+    return selection
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    produce = subparsers.add_parser("produce", help="derive a partial contract")
+    _selection_args(produce)
+    produce.add_argument("--out", required=True, type=Path)
+    verify = subparsers.add_parser("verify", help="recompute and verify a contract")
+    _selection_args(verify)
+    verify.add_argument("--contract", required=True, type=Path)
+    args = parser.parse_args(argv)
+    try:
+        selection = _selection_from_args(args)
+        if args.command == "produce":
+            contract, _bundle = _produce_from_project(selection)
+            _write_contract(args.out, contract, ROOT)
+            print(
+                "Produced schema v1 partial setup contract; "
+                f"start_eligible=false; sha256:{contract['contract_sha256']}"
+            )
+            return 0
+        contract_path = args.contract.expanduser()
+        contract = _read_json(contract_path, "setup contract")
+        computed, _bundle = _produce_from_project(selection)
+        if contract != computed:
+            raise SetupContractError(
+                "contract differs from the recomputed source-backed result"
+            )
+        digest = computed["contract_sha256"]
+        print(
+            f"Verified schema v1 partial setup contract; start_eligible=false; sha256:{digest}"
+        )
+        return 0
+    except (
+        SetupContractError,
+        StopIteration,
+        cna_source_import.SourceImportError,
+        content_bundle.ContentBundleError,
+        scenario_manifest.ScenarioManifestError,
+    ) as exc:
+        print(f"setup contract: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
