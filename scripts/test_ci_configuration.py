@@ -88,6 +88,20 @@ def test_P00_06_workflow_runs_every_repository_test_file() -> None:
         "scripts/test_source_quarantine.py",
     ):
         assert path in content
+    assert (
+        "scripts/test_setup_contract.py"
+        not in content.split("- name: Test repository checks", 1)[1].split(
+            "- name:", 1
+        )[0]
+    )
+    assert "uv sync --locked --all-groups" in content
+    assert (
+        "uv run --locked --all-groups python -m pytest ../../scripts/test_setup_contract.py"
+        in content
+    )
+    assert content.index("uv sync --locked --all-groups") < content.index(
+        "../../scripts/test_setup_contract.py"
+    )
 
 
 def test_P00_02_workflow_verifies_the_pinned_vendor_tree() -> None:

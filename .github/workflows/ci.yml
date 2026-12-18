@@ -165,12 +165,15 @@ jobs:
           scripts/test_map_pipeline.py
           scripts/test_spi_trace_audit.py
           scripts/test_content_bundle.py
-          scripts/test_setup_contract.py
           scripts/test_source_quarantine.py
 
       - name: Install locked upstream source dependencies
         working-directory: vendor/cna
         run: uv sync --locked --all-groups
+
+      - name: Test source-bound setup contract producer
+        working-directory: vendor/cna
+        run: uv run --locked --all-groups python -m pytest ../../scripts/test_setup_contract.py -q -p no:cacheprovider
 
       - name: Validate pinned upstream data
         working-directory: vendor/cna
