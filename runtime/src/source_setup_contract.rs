@@ -31,7 +31,6 @@ impl SetupSide {
             Self::Commonwealth => "cw",
         }
     }
-
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,7 +82,6 @@ impl VerifiedSetupContract {
     pub(crate) fn document(&self) -> &Value {
         &self.document
     }
-
 }
 
 #[derive(Debug, Deserialize)]
@@ -223,7 +221,10 @@ fn fixed_checkout_paths() -> Result<(PathBuf, PathBuf, PathBuf), String> {
     let python = pinned_environment_python(&project_root);
     let upstream_project = upstream_root.join("pyproject.toml");
 
-    for (path, label) in [(&verifier, "setup-contract verifier"), (&upstream_project, "pinned upstream project")] {
+    for (path, label) in [
+        (&verifier, "setup-contract verifier"),
+        (&upstream_project, "pinned upstream project"),
+    ] {
         let metadata = fs::symlink_metadata(path)
             .map_err(|error| format!("{label} is unavailable at {}: {error}", path.display()))?;
         if metadata.file_type().is_symlink() || !metadata.is_file() {
@@ -296,10 +297,7 @@ fn validate_contract_document(
     {
         return Err("contract v1 must remain incomplete and not Start-eligible".to_owned());
     }
-    let row_pointer = format!(
-        "/sides/{}/deployments/{deployment_index}",
-        side.as_str()
-    );
+    let row_pointer = format!("/sides/{}/deployments/{deployment_index}", side.as_str());
     if parsed.source.block_provenance != scenario_id
         || parsed.source.row_pointer != row_pointer
         || parsed.source.path != scenario_source_path(scenario_id)?
@@ -368,7 +366,6 @@ fn validate_contract_document(
         bundle_identity: identity,
     })
 }
-
 fn validate_scenario_id(scenario_id: &str) -> Result<(), String> {
     let slug = scenario_id
         .strip_prefix("scenario:")

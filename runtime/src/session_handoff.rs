@@ -626,9 +626,7 @@ fn reduce_session_event(
             let payload: StartedPayload = serde_json::from_value(event.payload.clone())
                 .map_err(|error| format!("invalid Start payload: {error}"))?;
             if !policy.is_start_eligible() {
-                return Err(
-                    "partial source-bound setup contract is not Start-eligible".to_owned(),
-                );
+                return Err("partial source-bound setup contract is not Start-eligible".to_owned());
             }
             if payload.policy_fingerprint != policy.fingerprint().map_err(|e| e.to_string())? {
                 return Err("Start payload does not match immutable setup policy".to_owned());
@@ -954,7 +952,11 @@ fn validate_partial_setup_contract(
     if source.get("path").and_then(Value::as_str) != Some(expected_source_path.as_str())
         || source.get("row_pointer").and_then(Value::as_str) != Some(row_pointer.as_str())
         || source.get("block_provenance").and_then(Value::as_str) != Some(scenario_id)
-        || source.get("size_bytes").and_then(Value::as_u64).unwrap_or(0) == 0
+        || source
+            .get("size_bytes")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            == 0
         || !source
             .get("sha256")
             .and_then(Value::as_str)
@@ -971,7 +973,9 @@ fn validate_partial_setup_contract(
         || coverage.get("complete").and_then(Value::as_bool) != Some(false)
         || coverage.get("start_eligible").and_then(Value::as_bool) != Some(false)
     {
-        return Err("source setup contract v1 must remain partial and not Start-eligible".to_owned());
+        return Err(
+            "source setup contract v1 must remain partial and not Start-eligible".to_owned(),
+        );
     }
 
     let contract_requirements = object
@@ -1038,13 +1042,9 @@ fn validate_partial_setup_contract(
         .and_then(Value::as_str)
         .filter(|value| is_lower_hex(value, 40))
         .ok_or_else(|| "source setup contract tree pin is malformed".to_owned())?;
-    let bundle_identity = BundleIdentity::from_components(
-        1,
-        content_sha256,
-        source_commit,
-        source_tree,
-    )
-    .map_err(|error| error.to_string())?;
+    let bundle_identity =
+        BundleIdentity::from_components(1, content_sha256, source_commit, source_tree)
+            .map_err(|error| error.to_string())?;
     if bundle_identity.bundle_id() != bundle_id {
         return Err("source setup contract bundle identity is inconsistent".to_owned());
     }

@@ -27,13 +27,7 @@ fn compiled_source_bound_record_reverifies_pins_replays_and_never_starts_partial
     let selection = produce_first_public_supported_contract(root, &contract_path);
     let save_dir = temporary.path().join("scenario-session");
 
-    let initialized = invoke(
-        &save_dir,
-        &contract_path,
-        &selection,
-        "source-init",
-        &[],
-    );
+    let initialized = invoke(&save_dir, &contract_path, &selection, "source-init", &[]);
     assert_success(&initialized, "initialize source-bound save");
     let initial_state = capture_tree(&save_dir).expect("capture initialized save");
     let initial_output = String::from_utf8_lossy(&initialized.stdout);
@@ -76,26 +70,37 @@ fn compiled_source_bound_record_reverifies_pins_replays_and_never_starts_partial
         &contract_path,
         &selection,
         "source-record",
-        &record_arguments("record-fixed-placement", 0, &selection.side, &selection.value),
+        &record_arguments(
+            "record-fixed-placement",
+            0,
+            &selection.side,
+            &selection.value,
+        ),
     );
     assert_success(&accepted, "record verified fixed placement");
     let accepted_output = String::from_utf8_lossy(&accepted.stdout);
-    assert!(accepted_output.contains("accepted version=1 phase=session.setup started=false missing=none"));
+    assert!(
+        accepted_output
+            .contains("accepted version=1 phase=session.setup started=false missing=none")
+    );
     assert!(accepted_output.contains(&format!("fixed_location={}", selection.value)));
-    assert!(accepted_output.contains("coverage=single-fixed-unit-row complete=false start_eligible=false"));
+    assert!(
+        accepted_output
+            .contains("coverage=single-fixed-unit-row complete=false start_eligible=false")
+    );
     let accepted_state = capture_tree(&save_dir).expect("capture accepted save");
 
-    let reopened = invoke(
-        &save_dir,
-        &contract_path,
-        &selection,
-        "source-open",
-        &[],
-    );
+    let reopened = invoke(&save_dir, &contract_path, &selection, "source-open", &[]);
     assert_success(&reopened, "reopen source-bound save in a separate process");
     let reopened_output = String::from_utf8_lossy(&reopened.stdout);
-    assert!(reopened_output.contains("opened version=1 phase=session.setup started=false missing=none"));
-    assert!(reopened_output.contains("coverage=single-fixed-unit-row complete=false start_eligible=false"));
+    assert!(
+        reopened_output
+            .contains("opened version=1 phase=session.setup started=false missing=none")
+    );
+    assert!(
+        reopened_output
+            .contains("coverage=single-fixed-unit-row complete=false start_eligible=false")
+    );
     assert_eq!(
         state_hash(&accepted_output),
         state_hash(&reopened_output),
@@ -112,7 +117,12 @@ fn compiled_source_bound_record_reverifies_pins_replays_and_never_starts_partial
         &contract_path,
         &selection,
         "source-record",
-        &record_arguments("record-fixed-placement-again", 1, &selection.side, &selection.value),
+        &record_arguments(
+            "record-fixed-placement-again",
+            1,
+            &selection.side,
+            &selection.value,
+        ),
     );
     assert_failure_contains(&duplicate, "already has a record");
     assert_eq!(
@@ -128,7 +138,10 @@ fn compiled_source_bound_record_reverifies_pins_replays_and_never_starts_partial
         "source-start",
         &start_arguments("partial-contract-start", 1),
     );
-    assert_failure_contains(&incomplete_start, "partial source-bound setup contract is not Start-eligible");
+    assert_failure_contains(
+        &incomplete_start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
     assert_eq!(
         capture_tree(&save_dir).expect("capture after partial Start"),
         accepted_state,
@@ -188,13 +201,7 @@ fn compiled_source_bound_record_reverifies_pins_replays_and_never_starts_partial
         serde_json::to_vec_pretty(&edited).expect("encode edited contract"),
     )
     .expect("write tampered contract for rejection test");
-    let changed_source_identity = invoke(
-        &save_dir,
-        &contract_path,
-        &selection,
-        "source-open",
-        &[],
-    );
+    let changed_source_identity = invoke(&save_dir, &contract_path, &selection, "source-open", &[]);
     assert_failure_contains(
         &changed_source_identity,
         "source-bound contract verification failed",
@@ -223,14 +230,12 @@ fn produce_first_public_supported_contract(root: &Path, output: &Path) -> Select
             continue;
         };
         for side in ["axis", "cw"] {
-            if scenario["block_provenance"]["sides"][side]["deployments"]
-                .as_str()
+            if scenario["block_provenance"]["sides"][side]["deployments"].as_str()
                 != Some(scenario_id)
             {
                 continue;
             }
-            let Some(rows) = scenario["scenario"]["sides"][side]["deployments"].as_array()
-            else {
+            let Some(rows) = scenario["scenario"]["sides"][side]["deployments"].as_array() else {
                 continue;
             };
             for (index, row) in rows.iter().enumerate() {
@@ -256,10 +261,9 @@ fn produce_first_public_supported_contract(root: &Path, output: &Path) -> Select
                 if !command.status.success() {
                     continue;
                 }
-                let contract: Value = serde_json::from_slice(
-                    &fs::read(output).expect("read produced contract"),
-                )
-                .expect("parse produced contract");
+                let contract: Value =
+                    serde_json::from_slice(&fs::read(output).expect("read produced contract"))
+                        .expect("parse produced contract");
                 return Selection {
                     scenario: scenario_id.to_owned(),
                     side: side.to_owned(),
@@ -280,7 +284,9 @@ fn produce_first_public_supported_contract(root: &Path, output: &Path) -> Select
 }
 
 fn is_supported_source_shape(row: &Value) -> bool {
-    row["placement"]["hexes"].as_array().is_some_and(|hexes| hexes.len() == 1)
+    row["placement"]["hexes"]
+        .as_array()
+        .is_some_and(|hexes| hexes.len() == 1)
         && row["units"]
             .as_array()
             .is_some_and(|units| units.len() == 1 && units[0]["unit"].is_string())
@@ -308,7 +314,12 @@ fn invoke(
         .arg(save_dir)
         .arg("--contract")
         .arg(contract)
-        .args(["--scenario", selection.scenario.as_str(), "--side", selection.side.as_str()])
+        .args([
+            "--scenario",
+            selection.scenario.as_str(),
+            "--side",
+            selection.side.as_str(),
+        ])
         .arg("--deployment-index")
         .arg(selection.index.to_string())
         .args(command_args)
@@ -347,7 +358,10 @@ fn other_side(side: &str) -> &'static str {
 fn state_hash(output: &str) -> &str {
     output
         .lines()
-        .find_map(|line| line.split_whitespace().find(|field| field.starts_with("state_sha256=")))
+        .find_map(|line| {
+            line.split_whitespace()
+                .find(|field| field.starts_with("state_sha256="))
+        })
         .expect("session output includes state hash")
 }
 
@@ -385,12 +399,18 @@ fn capture_tree_inner(
         let path = entry.path();
         let metadata = fs::symlink_metadata(&path)?;
         if metadata.file_type().is_symlink() {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "save contains symlink"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "save contains symlink",
+            ));
         }
         if metadata.is_dir() {
             capture_tree_inner(root, &path, files)?;
         } else if metadata.is_file() {
-            files.insert(path.strip_prefix(root).unwrap().to_path_buf(), fs::read(path)?);
+            files.insert(
+                path.strip_prefix(root).unwrap().to_path_buf(),
+                fs::read(path)?,
+            );
         }
     }
     Ok(())

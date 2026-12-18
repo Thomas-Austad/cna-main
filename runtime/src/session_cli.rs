@@ -566,7 +566,11 @@ fn parse_source_arguments(arguments: &[String]) -> Result<SourceSessionArguments
                 parse_token(next_value(arguments, &mut index, flag)?)?,
                 flag,
             )?,
-            _ => return Err(invalid_input(format!("unknown source-session option {flag:?}"))),
+            _ => {
+                return Err(invalid_input(format!(
+                    "unknown source-session option {flag:?}"
+                )));
+            }
         }
     }
     Ok(SourceSessionArguments {
@@ -634,7 +638,12 @@ fn source_initialize(
     let store = new_session_store(policy)?;
     let json = store.save_json()?;
     let committed = repository.commit_json(store.version(), &json)?;
-    print_source_status("initialized", &store, committed.snapshot().digest(), contract)?;
+    print_source_status(
+        "initialized",
+        &store,
+        committed.snapshot().digest(),
+        contract,
+    )?;
     Ok(())
 }
 
@@ -676,7 +685,9 @@ fn source_record(
             contract,
         )?,
         CommandPublication::Duplicate => {
-            return Err(invalid_input("duplicate request ID is rejected by the session handoff").into());
+            return Err(
+                invalid_input("duplicate request ID is rejected by the session handoff").into(),
+            );
         }
     }
     Ok(())
