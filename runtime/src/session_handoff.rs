@@ -1079,7 +1079,7 @@ fn is_valid_unit_id(value: &str) -> bool {
     };
     matches!(nation, "cw" | "de" | "it")
         && !slug.is_empty()
-        && slug.as_bytes()[0].is_ascii_lowercase()
+        && (slug.as_bytes()[0].is_ascii_lowercase() || slug.as_bytes()[0].is_ascii_digit())
         && slug
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
