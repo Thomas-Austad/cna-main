@@ -5,7 +5,7 @@ import {
   parseHotseatSideView,
   type HotseatSide,
   type HotseatSideView as HotseatSideViewSnapshot,
-} from "./hotseatSideView.js";
+} from "./hotseat-side-view-parser.js";
 
 export function HotseatSideView() {
   const [requestedSide, setRequestedSide] = useState<HotseatSide | "">("");

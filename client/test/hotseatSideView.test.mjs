@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { createHotseatReadGate, parseHotseatSideView } from "../src/hotseatSideView.js";
+import { createHotseatReadGate, parseHotseatSideView } from "../src/hotseat-side-view-parser.js";
 
 const fixturePath = new URL("./fixtures/hotseat-side-view-synthetic.json", import.meta.url);
 const fixture = JSON.parse(await readFile(fixturePath, "utf8"));

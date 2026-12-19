@@ -1425,7 +1425,7 @@ fn assert_hotseat_side_view(
 fn validate_client_hotseat_view(root: &Path, output: &str, viewer_side: &str) -> Value {
     let module_path = serde_json::to_string(
         &root
-            .join("client/src/hotseatSideView.js")
+            .join("client/src/hotseat-side-view-parser.js")
             .to_string_lossy()
             .to_string(),
     )
