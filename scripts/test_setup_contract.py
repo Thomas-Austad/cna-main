@@ -165,6 +165,7 @@ def _derive_selection(
         bytes,
         dict[str, Any],
     ],
+    named_place_locations: dict[str, tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     _selection, record, document, source_bytes, manifest = fixture
     return setup_contract._derive_selection_contract(
@@ -174,6 +175,7 @@ def _derive_selection(
         source_document=document,
         source_bytes=source_bytes,
         bundle_manifest=manifest,
+        named_place_locations=named_place_locations,
     )
 
 
@@ -373,6 +375,110 @@ def test_selection_contract_rejects_changed_source_or_inherited_scope() -> None:
             source_bytes=source_bytes,
             bundle_manifest=manifest,
         )
+
+
+def test_named_place_rows_require_exact_single_cell_catalog_identity() -> None:
+    row = {
+        "placement": {"place": "sample-town"},
+        "units": [{"unit": "unit:it:fixture-named"}],
+        "notes": ["Printed as Sample Town (A0003)."],
+    }
+    mapping = {"sample-town": ("Sample Town", "A0003")}
+    assert setup_contract._fixed_single_named_place_values(row, mapping) == (
+        "unit:it:fixture-named",
+        "A0003",
+    )
+    assert (
+        setup_contract._fixed_single_named_place_values(
+            {**row, "placement": {"place": "Sample Town"}}, mapping
+        )
+        is None
+    )
+    assert (
+        setup_contract._fixed_single_named_place_values(
+            {**row, "notes": ["Printed as Sample Town (A0004)."]}, mapping
+        )
+        is None
+    )
+    assert (
+        setup_contract._fixed_single_named_place_values(
+            row, {"sample-town": ("Sample Town", "A0004")}
+        )
+        is None
+    )
+    assert setup_contract._fixed_single_named_place_values(row, {}) is None
+
+
+def test_selection_contract_resolves_only_verified_named_place_rows() -> None:
+    named_row = {
+        "placement": {"place": "sample-town"},
+        "units": [{"unit": "unit:it:fixture-named"}],
+        "notes": ["Printed as Sample Town (A0003)."],
+    }
+    fixture = _fixture(third_row=named_row)
+    contract = _derive_selection(fixture, {"sample-town": ("Sample Town", "A0003")})
+    assert contract["requirements"][-1] == {
+        "id": "setup.axis.deployment.2.unit.0.location",
+        "side": "axis",
+        "unit_id": "unit:it:fixture-named",
+        "location": {"kind": "fixed-hex", "id": "A0003"},
+        "source_pointer": "/sides/axis/deployments/2",
+    }
+    assert contract["coverage"]["uninterpreted_row_indexes"] == []
+
+    unresolved = _derive_selection(fixture, {})
+    assert len(unresolved["requirements"]) == 2
+    assert unresolved["coverage"]["uninterpreted_row_indexes"] == [2]
+
+
+def test_named_place_catalog_is_bundle_bound_and_multicell_places_stay_unresolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "vendor/cna/data"
+    (data_dir / "map").mkdir(parents=True)
+    map_bytes = json.dumps(
+        {"hexes": [{"id": "A0001"}, {"id": "A0002"}, {"id": "A0003"}]}
+    ).encode()
+    places_bytes = json.dumps(
+        {
+            "sources": ["scan:p1"],
+            "places": [
+                {
+                    "id": "sample-town",
+                    "hex": "A0001",
+                    "name": "Sample Town",
+                    "kind": "village",
+                    "port": False,
+                },
+                {
+                    "id": "sample-city",
+                    "hex": "A0002",
+                    "name": "Sample City",
+                    "kind": "major-city",
+                    "port": False,
+                    "hexes": ["A0002", "A0003"],
+                },
+            ],
+        }
+    ).encode()
+    (data_dir / "map/hexes.json").write_bytes(map_bytes)
+    (data_dir / "map/places.json").write_bytes(places_bytes)
+    bundle = _manifest(
+        [
+            _file_record(setup_contract.MAP_HEXES_PATH, map_bytes),
+            _file_record(setup_contract.MAP_PLACES_PATH, places_bytes),
+        ]
+    )
+    monkeypatch.setattr(setup_contract.map_build, "check", lambda _data: [])
+
+    assert setup_contract._verified_single_cell_named_places(bundle, tmp_path) == {
+        "sample-town": ("Sample Town", "A0001")
+    }
+
+    changed = places_bytes.replace(b"A0001", b"A0099")
+    (data_dir / "map/places.json").write_bytes(changed)
+    with pytest.raises(setup_contract.SetupContractError, match="ledger"):
+        setup_contract._verified_single_cell_named_places(bundle, tmp_path)
 
 
 def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
@@ -613,7 +719,7 @@ def test_hotseat_cli_exports_and_recomputes_two_side_contract(
     monkeypatch.setattr(
         setup_contract,
         "_produce_hotseat_from_project",
-        lambda _selection: (expected, {}),
+        lambda _selection, **_kwargs: (expected, {}),
     )
     contract_path = tmp_path / "synthetic-hotseat.json"
     args = ["--scenario", "scenario:fixture-a", "--mode", "land-only"]
@@ -761,7 +867,7 @@ def test_hotseat_verifier_can_return_ephemeral_map_resolution(
     monkeypatch.setattr(
         setup_contract,
         "_produce_hotseat_from_project",
-        lambda _selection: (expected, bundle),
+        lambda _selection, **_kwargs: (expected, bundle),
     )
     monkeypatch.setattr(
         setup_contract,

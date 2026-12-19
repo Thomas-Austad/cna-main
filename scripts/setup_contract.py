@@ -50,9 +50,11 @@ MODULE_MODES = {
 }
 HEX_ID = scenario_manifest.HEX_ID
 UNIT_ID = scenario_manifest.UNIT_ID
+PLACE_ID = re.compile(r"^[a-z0-9-]+$")
 SCENARIO_ID = re.compile(r"^scenario:[a-z0-9][a-z0-9-]*$")
 SIDES = frozenset({"axis", "cw"})
 MAP_HEXES_PATH = "data/map/hexes.json"
+MAP_PLACES_PATH = "data/map/places.json"
 
 
 class SetupContractError(ValueError):
@@ -364,6 +366,50 @@ def _fixed_single_unit_values(row: Any) -> tuple[str, str] | None:
     return units[0]["unit"], hexes[0]
 
 
+def _fixed_single_named_place_values(
+    row: Any, named_place_locations: dict[str, tuple[str, str]]
+) -> tuple[str, str] | None:
+    """Resolve only a directly authored, single-unit canonical place ID."""
+    if (
+        not isinstance(row, dict)
+        or not {"placement", "units"}.issubset(row)
+        or not set(row).issubset({"placement", "units", "notes"})
+    ):
+        return None
+    placement = row["placement"]
+    if (
+        not isinstance(placement, dict)
+        or set(placement) != {"place"}
+        or not isinstance(placement["place"], str)
+        or PLACE_ID.fullmatch(placement["place"]) is None
+    ):
+        return None
+    resolved = named_place_locations.get(placement["place"])
+    if (
+        not isinstance(resolved, tuple)
+        or len(resolved) != 2
+        or not isinstance(resolved[0], str)
+        or not isinstance(resolved[1], str)
+        or HEX_ID.fullmatch(resolved[1]) is None
+    ):
+        return None
+    name, hex_id = resolved
+    notes = row.get("notes")
+    if notes is not None and notes != [f"Printed as {name} ({hex_id})."]:
+        return None
+    units = row["units"]
+    if (
+        not isinstance(units, list)
+        or len(units) != 1
+        or not isinstance(units[0], dict)
+        or set(units[0]) != {"unit"}
+        or not isinstance(units[0]["unit"], str)
+        or UNIT_ID.fullmatch(units[0]["unit"]) is None
+    ):
+        return None
+    return units[0]["unit"], hex_id
+
+
 def _derive_selection_contract(
     scope: SelectionScope,
     *,
@@ -372,6 +418,7 @@ def _derive_selection_contract(
     source_document: dict[str, Any],
     source_bytes: bytes,
     bundle_manifest: dict[str, Any],
+    named_place_locations: dict[str, tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Derive all directly-authored fixed one-unit rows without interpreting extras."""
     selected = _selection_scope_dict(scope)
@@ -400,6 +447,8 @@ def _derive_selection_contract(
     used_fields: set[str] = set()
     for index, row in enumerate(rows):
         values = _fixed_single_unit_values(row)
+        if values is None and named_place_locations is not None:
+            values = _fixed_single_named_place_values(row, named_place_locations)
         if values is None:
             continue
         unit_id, location_id = values
@@ -671,6 +720,7 @@ def _derive_hotseat_contract(
     bundle_manifest: dict[str, Any],
     mode_authority: dict[str, Any],
     oa_records: dict[str, dict[str, Any]] | None = None,
+    named_place_locations: dict[str, tuple[str, str]] | None = None,
     root: Path = ROOT,
 ) -> dict[str, Any]:
     """Compose both directly authored side contracts under one checked selection."""
@@ -694,6 +744,7 @@ def _derive_hotseat_contract(
             source_document=source_document,
             source_bytes=source_bytes,
             bundle_manifest=bundle_manifest,
+            named_place_locations=named_place_locations,
         )
     first = side_inputs[min(SIDES)]
     if any(
@@ -899,6 +950,106 @@ def _verified_bundle_bytes(
             f"{label}: bytes differ from the verified bundle ledger"
         )
     return source_bytes, ledger_record
+
+
+def _verified_single_cell_named_places(
+    bundle: dict[str, Any], root: Path
+) -> dict[str, tuple[str, str]]:
+    """Load exact canonical place IDs whose authored location is one map cell."""
+    places_bytes, _places_ledger = _verified_bundle_bytes(
+        bundle, root, MAP_PLACES_PATH, "bundle-bound named place catalog"
+    )
+    map_bytes, _map_ledger = _verified_bundle_bytes(
+        bundle, root, MAP_HEXES_PATH, "bundle-bound map hex catalog"
+    )
+    data_dir = root.resolve() / "vendor/cna/data"
+    map_errors = map_build.check(data_dir)
+    if map_errors:
+        raise SetupContractError(
+            "map hex catalog is stale against its pinned raw sheets/corrections"
+        )
+
+    map_document = _strict_json_bytes(map_bytes, "bundle-bound map hex catalog")
+    hex_rows = map_document.get("hexes") if isinstance(map_document, dict) else None
+    if not isinstance(hex_rows, list):
+        raise SetupContractError("bundle-bound map catalog has no validated cells")
+    map_hexes: set[str] = set()
+    for row in hex_rows:
+        cell_id = row.get("id") if isinstance(row, dict) else None
+        if (
+            not isinstance(cell_id, str)
+            or HEX_ID.fullmatch(cell_id) is None
+            or cell_id in map_hexes
+        ):
+            raise SetupContractError(
+                "bundle-bound map catalog contains an invalid or duplicate cell"
+            )
+        map_hexes.add(cell_id)
+
+    document = _strict_json_bytes(places_bytes, "bundle-bound named place catalog")
+    if (
+        not isinstance(document, dict)
+        or set(document) != {"sources", "places"}
+        or not isinstance(document.get("sources"), list)
+        or not document["sources"]
+        or any(
+            not isinstance(source, str) or not source for source in document["sources"]
+        )
+        or not isinstance(document.get("places"), list)
+    ):
+        raise SetupContractError("bundle-bound named place catalog is malformed")
+
+    locations: dict[str, tuple[str, str]] = {}
+    seen_ids: set[str] = set()
+    allowed_kinds = {"major-city", "village", "bir", "oasis", "feature"}
+    for place in document["places"]:
+        if not isinstance(place, dict):
+            raise SetupContractError("bundle-bound named place row is malformed")
+        required = {"id", "hex", "name", "kind", "port"}
+        if not required.issubset(place) or not set(place).issubset(
+            required | {"hexes"}
+        ):
+            raise SetupContractError("bundle-bound named place row is malformed")
+        place_id = place["id"]
+        primary_hex = place["hex"]
+        name = place["name"]
+        kind = place["kind"]
+        if (
+            not isinstance(place_id, str)
+            or PLACE_ID.fullmatch(place_id) is None
+            or place_id in seen_ids
+            or not isinstance(primary_hex, str)
+            or HEX_ID.fullmatch(primary_hex) is None
+            or primary_hex not in map_hexes
+            or not isinstance(name, str)
+            or not name.strip()
+            or not isinstance(kind, str)
+            or kind not in allowed_kinds
+            or not isinstance(place.get("port"), bool)
+        ):
+            raise SetupContractError(
+                "bundle-bound named place catalog contains an invalid or duplicate entry"
+            )
+        seen_ids.add(place_id)
+        all_hexes = place.get("hexes")
+        if all_hexes is not None:
+            if (
+                not isinstance(all_hexes, list)
+                or len(all_hexes) < 2
+                or any(not isinstance(hex_id, str) for hex_id in all_hexes)
+                or len(set(all_hexes)) != len(all_hexes)
+                or primary_hex not in all_hexes
+                or any(
+                    HEX_ID.fullmatch(hex_id) is None or hex_id not in map_hexes
+                    for hex_id in all_hexes
+                )
+            ):
+                raise SetupContractError(
+                    "bundle-bound named place has an invalid multi-cell definition"
+                )
+            continue
+        locations[place_id] = (name, primary_hex)
+    return locations
 
 
 def _derive_initial_unit_projection(
@@ -1173,7 +1324,10 @@ def _legacy_hotseat_v3_contract(contract_v4: dict[str, Any]) -> dict[str, Any]:
 
 
 def _produce_hotseat_from_project(
-    selection: HotseatSelection, root: Path = ROOT
+    selection: HotseatSelection,
+    root: Path = ROOT,
+    *,
+    include_named_places: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     _hotseat_selection_dict(selection)
     catalog, bundle = _validated_project_inputs(root)
@@ -1221,6 +1375,11 @@ def _produce_hotseat_from_project(
         }
         for record in oa_catalog.records
     }
+    named_place_locations = (
+        _verified_single_cell_named_places(bundle, root)
+        if include_named_places
+        else None
+    )
     contract = _derive_hotseat_contract(
         selection,
         scenario_record=record,
@@ -1230,6 +1389,7 @@ def _produce_hotseat_from_project(
         bundle_manifest=bundle,
         mode_authority=mode_authority,
         oa_records=oa_records,
+        named_place_locations=named_place_locations,
         root=root,
     )
     return contract, bundle
@@ -1504,16 +1664,22 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
-            legacy_v4 = _legacy_hotseat_v4_contract(computed)
-            legacy_v3 = _legacy_hotseat_v3_contract(legacy_v4)
-            if submitted == legacy_v4:
-                verified = legacy_v4
-            elif submitted == legacy_v3:
-                verified = legacy_v3
-            elif submitted != computed:
-                raise SetupContractError(
-                    "contract differs from the recomputed source-backed hotseat result"
+            if submitted != computed:
+                previous_v5, _previous_bundle = _produce_hotseat_from_project(
+                    selection, include_named_places=False
                 )
+                legacy_v4 = _legacy_hotseat_v4_contract(previous_v5)
+                legacy_v3 = _legacy_hotseat_v3_contract(legacy_v4)
+                if submitted == previous_v5:
+                    verified = previous_v5
+                elif submitted == legacy_v4:
+                    verified = legacy_v4
+                elif submitted == legacy_v3:
+                    verified = legacy_v3
+                else:
+                    raise SetupContractError(
+                        "contract differs from the recomputed source-backed hotseat result"
+                    )
             if args.resolve_map_cells:
                 cells, map_record = _resolve_hotseat_map_cells(verified, bundle, ROOT)
                 if verified["schema_version"] == HOTSEAT_CONTRACT_SCHEMA_VERSION:
