@@ -6,6 +6,7 @@ const HOTSEAT_VIEW_SCHEMAS = new Set([
   "cna-local-hotseat-view/v5",
   "cna-local-hotseat-view/v6",
   "cna-local-hotseat-view/v7",
+  "cna-local-hotseat-view/v8",
 ]);
 const SIDES = new Set(["axis", "cw"]);
 const MAX_ITEMS = 10000;
@@ -51,8 +52,9 @@ function uniqueStrings(values, field, maximum) {
 }
 
 function validateOwnState(own, viewerSide, schema) {
-  const v7 = schema === "cna-local-hotseat-view/v7";
-  const v6OrLater = schema === "cna-local-hotseat-view/v6" || v7;
+  const v8 = schema === "cna-local-hotseat-view/v8";
+  const v7OrLater = schema === "cna-local-hotseat-view/v7" || v8;
+  const v6OrLater = schema === "cna-local-hotseat-view/v6" || v7OrLater;
   const v5OrLater = schema === "cna-local-hotseat-view/v5" || v6OrLater;
   const v4OrLater = schema === "cna-local-hotseat-view/v4" || v5OrLater;
   const ownKeys = ["required", "recorded", "requirements", "fixed_groups", "initial_units"];
@@ -62,7 +64,7 @@ function validateOwnState(own, viewerSide, schema) {
   if (schema === "cna-local-hotseat-view/v3" || v4OrLater) ownKeys.push("conditional_opening_reserve_candidates");
   if (v4OrLater) ownKeys.push("first_line_truck_splits");
   if (v6OrLater) ownKeys.push("setup_coverage", "readiness_reasons");
-  if (v7) ownKeys.push("opening_headquarters");
+  if (v7OrLater) ownKeys.push("opening_headquarters");
   if (!hasExactKeys(own, ownKeys)) {
     throw new Error("The selected side's setup details have an unsupported shape.");
   }
@@ -94,14 +96,39 @@ function validateOwnState(own, viewerSide, schema) {
   }
 
   const fixedGroups = own.fixed_groups.map((group) => {
-    if (!hasExactKeys(group, ["id", "location", "unit_ids"])) {
+    const groupKeys = v8
+      ? ["id", "location", "unit_ids", "attachments"]
+      : ["id", "location", "unit_ids"];
+    if (!hasExactKeys(group, groupKeys)) {
       throw new Error("A fixed group has an unsupported shape.");
     }
-    return {
-      id: boundedId(group.id, "fixed-group ID"),
-      location: boundedId(group.location, "fixed-group location"),
-      unit_ids: uniqueStrings(group.unit_ids, "fixed-group unit ID", MAX_ITEMS),
+    const id = boundedId(group.id, "fixed-group ID");
+    const location = boundedId(group.location, "fixed-group location");
+    const unitIds = uniqueStrings(group.unit_ids, "fixed-group unit ID", MAX_ITEMS);
+    const result = {
+      id,
+      location,
+      unit_ids: unitIds,
     };
+    if (v8) {
+      if (!Array.isArray(group.attachments) || group.attachments.length > 1) {
+        throw new Error("A fixed group's opening attachments are invalid.");
+      }
+      result.attachments = group.attachments.map((attachment) => {
+        if (!hasExactKeys(attachment, ["unit_id", "attached_to", "assigned_parent"])) {
+          throw new Error("A fixed-group opening attachment has an unsupported shape.");
+        }
+        const unitId = boundedId(attachment.unit_id, "attached unit ID");
+        const attachedTo = boundedId(attachment.attached_to, "active attachment parent");
+        const assignedParent = boundedId(attachment.assigned_parent, "assigned parent");
+        if (unitId === attachedTo || assignedParent === attachedTo || assignedParent === unitId ||
+            unitIds.length !== 2 || unitIds[0] !== attachedTo || unitIds[1] !== unitId) {
+          throw new Error("A fixed-group attachment conflicts with its direct unit pair.");
+        }
+        return { unit_id: unitId, attached_to: attachedTo, assigned_parent: assignedParent };
+      });
+    }
+    return result;
   });
   if (new Set(fixedGroups.map(({ id }) => id)).size !== fixedGroups.length) {
     throw new Error("The selected side's fixed groups repeat an identifier.");
@@ -321,7 +348,7 @@ function validateOwnState(own, viewerSide, schema) {
   const readinessReasons = v6OrLater
     ? validateReadinessReasons(own.readiness_reasons, setupCoverage, firstLineTruckSplits, conditionalReserves)
     : null;
-  const openingHeadquarters = v7
+  const openingHeadquarters = v7OrLater
     ? validateOpeningHeadquarters(own.opening_headquarters, viewerSide)
     : [];
   const recorded = requirements.filter(({ recorded_value }) => recorded_value !== null).length;
@@ -343,7 +370,7 @@ function validateOwnState(own, viewerSide, schema) {
     normalized.setup_coverage = setupCoverage;
     normalized.readiness_reasons = readinessReasons;
   }
-  if (v7) normalized.opening_headquarters = openingHeadquarters;
+  if (v7OrLater) normalized.opening_headquarters = openingHeadquarters;
   return normalized;
 }
 
@@ -675,8 +702,9 @@ function validateFirstLineTruckSplits(value, viewerSide, requirements, fixedGrou
 /** Validate and copy a deliberately small local hotseat handoff snapshot. */
 export function parseHotseatSideView(value, requestedSide) {
   if (!SIDES.has(requestedSide)) throw new Error("Choose a side before loading a local snapshot.");
-  const v7 = isRecord(value) && value.schema === "cna-local-hotseat-view/v7";
-  const v6OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v6" || v7);
+  const v8 = isRecord(value) && value.schema === "cna-local-hotseat-view/v8";
+  const v7OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v7" || v8);
+  const v6OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v6" || v7OrLater);
   const v5OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v5" || v6OrLater);
   const rootKeys = [
     "schema", "viewer_side", "phase", "started", "start_eligible", "own", "opponent_readiness",
@@ -805,8 +833,8 @@ export function recordedFixedGroupExcerpts(snapshot) {
 export function prepareFirstLineTruckCommand(snapshot, selectedSide, requirementId, value, requestId) {
   if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
   const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
-  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6" && verifiedShape.schema !== "cna-local-hotseat-view/v7") || !verifiedShape.session_binding) {
-    throw new Error("Load a current compiled v5, v6, or v7 snapshot for the selected side first.");
+  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6" && verifiedShape.schema !== "cna-local-hotseat-view/v7" && verifiedShape.schema !== "cna-local-hotseat-view/v8") || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v5, v6, v7, or v8 snapshot for the selected side first.");
   }
   const split = verifiedShape.own.first_line_truck_splits.find((candidate) => candidate.requirement_id === requirementId);
   if (!split || split.recorded_value !== null || !split.choices.some((choice) => choice.value === value)) {

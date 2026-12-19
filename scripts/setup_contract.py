@@ -11,7 +11,9 @@ opening supply-stock projection; v7 adds conditional opening reserve candidates
 and a nested source-verified recipient-identity projection without activating
 stock or selecting a player branch. Schema v8 adds a source-derived choice to
 split one supported fixed-hex first-line truck allotment into Land-only
-motorisation points. No schema establishes
+motorisation points. Schema v9 adds supported HQ-counter-only opening rows.
+Schema v10 adds a directly authored opening attachment relation distinct from
+its assigned OA parent. No schema establishes
 that the whole scenario setup is valid or ready to start.
 """
 
@@ -41,8 +43,8 @@ CONTRACT_SCHEMA_VERSION = 1
 CONTRACT_KIND = "cna.setup.fixed-single-unit.v1"
 SELECTION_CONTRACT_SCHEMA_VERSION = 2
 SELECTION_CONTRACT_KIND = "cna.setup.direct-fixed-single-unit-selection.v2"
-HOTSEAT_CONTRACT_SCHEMA_VERSION = 9
-HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-and-opening-hq.v9"
+HOTSEAT_CONTRACT_SCHEMA_VERSION = 10
+HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-opening-hq-and-attachments.v10"
 HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION = 1
 HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 1
 HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION = 1
@@ -57,6 +59,8 @@ LEGACY_HOTSEAT_V7_SCHEMA_VERSION = 7
 LEGACY_HOTSEAT_V7_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7"
 LEGACY_HOTSEAT_V8_SCHEMA_VERSION = 8
 LEGACY_HOTSEAT_V8_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-and-truck-splits.v8"
+LEGACY_HOTSEAT_V9_SCHEMA_VERSION = 9
+LEGACY_HOTSEAT_V9_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-and-opening-hq.v9"
 LEGACY_HOTSEAT_V5_SCHEMA_VERSION = 5
 LEGACY_HOTSEAT_V5_KIND = (
     "cna.setup.two-side-fixed-selection-groups-and-initial-units.v5"
@@ -645,6 +649,118 @@ def _fixed_multi_unit_values(
     return unit_ids, hexes[0], sorted(set(row) - {"placement", "units"})
 
 
+def _fixed_attached_unit_values(
+    row: Any,
+) -> tuple[str, str, str, list[str]] | None:
+    """Read one literal, one-hex parent with one directly listed attachment."""
+    if (
+        not isinstance(row, dict)
+        or not {"placement", "units"}.issubset(row)
+        or not set(row).issubset({"placement", "units", "trucks"})
+    ):
+        return None
+    placement = row["placement"]
+    units = row["units"]
+    if (
+        not isinstance(placement, dict)
+        or set(placement) != {"hexes"}
+        or not isinstance(placement["hexes"], list)
+        or len(placement["hexes"]) != 1
+        or not isinstance(placement["hexes"][0], str)
+        or HEX_ID.fullmatch(placement["hexes"][0]) is None
+        or not isinstance(units, list)
+        or len(units) != 1
+    ):
+        return None
+    unit = units[0]
+    if (
+        not isinstance(unit, dict)
+        or set(unit) != {"unit", "attached"}
+        or not isinstance(unit["unit"], str)
+        or UNIT_ID.fullmatch(unit["unit"]) is None
+        or not isinstance(unit["attached"], list)
+        or len(unit["attached"]) != 1
+        or not isinstance(unit["attached"][0], str)
+        or UNIT_ID.fullmatch(unit["attached"][0]) is None
+        or unit["unit"] == unit["attached"][0]
+    ):
+        return None
+    return (
+        unit["unit"],
+        unit["attached"][0],
+        placement["hexes"][0],
+        sorted(set(row) - {"placement", "units"}),
+    )
+
+
+def _project_direct_opening_attachment(
+    row: Any,
+    side: str,
+    index: int,
+    oa_records: dict[str, dict[str, Any]],
+) -> tuple[list[str], str, list[str], list[dict[str, Any]]] | None:
+    """Resolve one row only when its active OA relation is source-pinned."""
+    values = _fixed_attached_unit_values(row)
+    if values is None:
+        return None
+    parent_id, child_id, location_id, ignored_fields = values
+    parent_record = oa_records.get(parent_id)
+    child_record = oa_records.get(child_id)
+    assigned_parent = (
+        child_record.get("parent") if isinstance(child_record, dict) else None
+    )
+    assigned_parent_record = (
+        oa_records.get(assigned_parent) if isinstance(assigned_parent, str) else None
+    )
+    relations = (
+        child_record.get("opening_attachment_relations")
+        if isinstance(child_record, dict)
+        else None
+    )
+    if (
+        not isinstance(parent_record, dict)
+        or not isinstance(child_record, dict)
+        or not isinstance(assigned_parent_record, dict)
+        or parent_record.get("nation") != parent_id.split(":", 2)[1]
+        or child_record.get("nation") != child_id.split(":", 2)[1]
+        or assigned_parent_record.get("nation") != child_record.get("nation")
+        or parent_record.get("arrives") != "deployed"
+        or child_record.get("arrives") != "deployed"
+        or not isinstance(relations, list)
+        or len(relations) != 1
+        or not isinstance(assigned_parent, str)
+        or UNIT_ID.fullmatch(assigned_parent) is None
+        or assigned_parent in {parent_id, child_id}
+    ):
+        return None
+    relation = relations[0]
+    if (
+        not isinstance(relation, dict)
+        or relation.get("attached_to") != parent_id
+        or relation.get("source_path") != child_record.get("source_file")
+        or not isinstance(relation.get("source_sha256"), str)
+        or re.fullmatch(r"[0-9a-f]{64}", relation["source_sha256"]) is None
+        or not isinstance(relation.get("source_pointer"), str)
+        or not re.fullmatch(
+            r"/formations/[0-9]+/attached/[0-9]+", relation["source_pointer"]
+        )
+    ):
+        return None
+    pointer = f"/sides/{side}/deployments/{index}"
+    attachment = {
+        "unit_id": child_id,
+        "attached_to": parent_id,
+        "assigned_parent": assigned_parent,
+        "scenario_source_pointer": f"{pointer}/units/0/attached/0",
+        "oa_source": {
+            "path": relation["source_path"],
+            "sha256": relation["source_sha256"],
+            "pointer": relation["source_pointer"],
+        },
+    }
+    return [parent_id, child_id], location_id, ignored_fields, [attachment]
+
+
 def _derive_atomic_fixed_groups(
     source_document: dict[str, Any],
     side: str,
@@ -652,6 +768,7 @@ def _derive_atomic_fixed_groups(
     oa_records: dict[str, dict[str, Any]],
     duplicate_source_units: set[str],
     already_supported_units: set[str],
+    attached_source_pointer: str | None = None,
 ) -> list[dict[str, Any]]:
     """Project exact direct rows without expanding listed members' OA children."""
     side_document = source_document.get("sides", {}).get(side)
@@ -668,9 +785,19 @@ def _derive_atomic_fixed_groups(
     groups: list[dict[str, Any]] = []
     for index, row in enumerate(rows):
         values = _fixed_multi_unit_values(row)
+        attachments: list[dict[str, Any]] = []
         if values is None:
-            continue
-        unit_ids, location_id, ignored_fields = values
+            pointer = f"/sides/{side}/deployments/{index}"
+            if pointer != attached_source_pointer:
+                continue
+            projection = _project_direct_opening_attachment(
+                row, side, index, oa_records
+            )
+            if projection is None:
+                continue
+            unit_ids, location_id, ignored_fields, attachments = projection
+        else:
+            unit_ids, location_id, ignored_fields = values
         if any(
             unit_id in duplicate_source_units or unit_id in already_supported_units
             for unit_id in unit_ids
@@ -681,7 +808,8 @@ def _derive_atomic_fixed_groups(
             continue
         resolved_records = [record for record in records if record is not None]
         if any(
-            record.get("nation") != unit_id.split(":", 2)[1] or children.get(unit_id)
+            record.get("nation") != unit_id.split(":", 2)[1]
+            or (not attachments and children.get(unit_id))
             for unit_id, record in zip(unit_ids, resolved_records, strict=True)
         ):
             continue
@@ -695,6 +823,7 @@ def _derive_atomic_fixed_groups(
                 "location": {"kind": "fixed-hex", "id": location_id},
                 "source_pointer": pointer,
                 "ignored_fields": ignored_fields,
+                "attachments": attachments,
             }
         )
     return groups
@@ -1168,6 +1297,15 @@ def _derive_hotseat_contract(
                 unit_id = unit.get("unit") if isinstance(unit, dict) else None
                 if isinstance(unit_id, str) and UNIT_ID.fullmatch(unit_id):
                     source_unit_counts[unit_id] = source_unit_counts.get(unit_id, 0) + 1
+                attached = unit.get("attached") if isinstance(unit, dict) else None
+                if isinstance(attached, list):
+                    for attached_id in attached:
+                        if isinstance(attached_id, str) and UNIT_ID.fullmatch(
+                            attached_id
+                        ):
+                            source_unit_counts[attached_id] = (
+                                source_unit_counts.get(attached_id, 0) + 1
+                            )
 
     already_supported_units = {
         requirement["unit_id"]
@@ -1177,6 +1315,37 @@ def _derive_hotseat_contract(
     duplicate_source_units = {
         unit_id for unit_id, count in source_unit_counts.items() if count > 1
     }
+    attached_source_pointer = None
+    if (
+        selection.scenario_id == "scenario:grazianis-offensive"
+        and selection.mode == "land-only"
+    ):
+        for side in sorted(SIDES):
+            side_document = source_document.get("sides", {}).get(side)
+            rows = (
+                side_document.get("deployments")
+                if isinstance(side_document, dict)
+                else None
+            )
+            if not isinstance(rows, list):
+                continue
+            for index, row in enumerate(rows):
+                projection = _project_direct_opening_attachment(
+                    row, side, index, oa_records or {}
+                )
+                if projection is None:
+                    continue
+                unit_ids = projection[0]
+                if any(
+                    unit_id in duplicate_source_units
+                    or unit_id in already_supported_units
+                    for unit_id in unit_ids
+                ):
+                    continue
+                attached_source_pointer = f"/sides/{side}/deployments/{index}"
+                break
+            if attached_source_pointer is not None:
+                break
     groups_by_side = {
         side: _derive_atomic_fixed_groups(
             source_document,
@@ -1184,6 +1353,7 @@ def _derive_hotseat_contract(
             oa_records=oa_records or {},
             duplicate_source_units=duplicate_source_units,
             already_supported_units=already_supported_units,
+            attached_source_pointer=attached_source_pointer,
         )
         for side in sorted(SIDES)
     }
@@ -1253,7 +1423,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    legacy_v8 = _legacy_hotseat_v8_contract(expected)
+    legacy_v9 = _legacy_hotseat_v9_contract(expected)
+    if contract == legacy_v9:
+        return legacy_v9["contract_sha256"]
+    legacy_v8 = _legacy_hotseat_v8_contract(legacy_v9)
     if contract == legacy_v8:
         return legacy_v8["contract_sha256"]
     legacy_v7 = _legacy_hotseat_v7_contract(legacy_v8)
@@ -1267,13 +1440,38 @@ def verify_hotseat_contract(
     )
 
 
-def _legacy_hotseat_v8_contract(current: dict[str, Any]) -> dict[str, Any]:
-    """Reconstruct the exact v8 contract without the HQ opening projection."""
+def _legacy_hotseat_v9_contract(current: dict[str, Any]) -> dict[str, Any]:
+    """Reconstruct schema v9, which predates typed fixed-group attachments."""
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
     ):
-        raise SetupContractError("current hotseat contract is not schema v9")
+        raise SetupContractError("current hotseat contract is not schema v10")
+    legacy = copy.deepcopy(
+        {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    for groups in legacy.get("fixed_groups", {}).get("by_side", {}).values():
+        for group in groups:
+            group.pop("attachments", None)
+    legacy["schema_version"] = LEGACY_HOTSEAT_V9_SCHEMA_VERSION
+    legacy["contract_kind"] = LEGACY_HOTSEAT_V9_KIND
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(
+            {key: value for key, value in legacy.items() if key != "contract_sha256"}
+        )
+    )
+    return legacy
+
+
+def _legacy_hotseat_v8_contract(current: dict[str, Any]) -> dict[str, Any]:
+    """Reconstruct the exact v8 contract without the HQ opening projection."""
+    if current.get("schema_version") == HOTSEAT_CONTRACT_SCHEMA_VERSION:
+        current = _legacy_hotseat_v9_contract(current)
+    if (
+        current.get("schema_version") != LEGACY_HOTSEAT_V9_SCHEMA_VERSION
+        or current.get("contract_kind") != LEGACY_HOTSEAT_V9_KIND
+    ):
+        raise SetupContractError("legacy hotseat contract is not schema v9")
     legacy = {
         key: value
         for key, value in current.items()
@@ -1292,7 +1490,7 @@ def _legacy_hotseat_v8_contract(current: dict[str, Any]) -> dict[str, Any]:
 def _legacy_hotseat_v7_contract(current: dict[str, Any]) -> dict[str, Any]:
     """Reconstruct the prior v7 projection without the new truck-split field."""
     if current.get("schema_version") == HOTSEAT_CONTRACT_SCHEMA_VERSION:
-        current = _legacy_hotseat_v8_contract(current)
+        current = _legacy_hotseat_v8_contract(_legacy_hotseat_v9_contract(current))
     if (
         current.get("schema_version") != LEGACY_HOTSEAT_V8_SCHEMA_VERSION
         or current.get("contract_kind") != LEGACY_HOTSEAT_V8_KIND
@@ -2353,6 +2551,7 @@ def _resolve_hotseat_initial_units(
         contract.get("schema_version")
         not in {
             HOTSEAT_CONTRACT_SCHEMA_VERSION,
+            LEGACY_HOTSEAT_V9_SCHEMA_VERSION,
             LEGACY_HOTSEAT_V8_SCHEMA_VERSION,
             LEGACY_HOTSEAT_V6_SCHEMA_VERSION,
             LEGACY_HOTSEAT_V5_SCHEMA_VERSION,
@@ -2527,6 +2726,7 @@ def _resolve_hotseat_initial_supplies(
         contract.get("schema_version")
         not in {
             HOTSEAT_CONTRACT_SCHEMA_VERSION,
+            LEGACY_HOTSEAT_V9_SCHEMA_VERSION,
             LEGACY_HOTSEAT_V8_SCHEMA_VERSION,
             LEGACY_HOTSEAT_V6_SCHEMA_VERSION,
         }
@@ -2936,6 +3136,76 @@ def _produce_hotseat_from_project(
         if isinstance(row, dict)
     }
     oa_records = {}
+    oa_attachment_relations: dict[str, list[dict[str, Any]]] = {}
+    oa_source_documents: dict[str, dict[str, Any]] = {}
+    oa_source_formation_indices: dict[str, dict[str, int]] = {}
+    for formation in oa_catalog.formations:
+        relation_path = formation.get("source_file")
+        relations = formation.get("attached")
+        if not isinstance(relation_path, str) or not isinstance(relations, list):
+            continue
+        if relation_path not in oa_source_documents:
+            relation_bytes, _relation_ledger = _verified_bundle_bytes(
+                bundle, root, relation_path, "organization attachment source"
+            )
+            relation_document = _strict_json_bytes(
+                relation_bytes, "organization attachment source"
+            )
+            source_formations = relation_document.get("formations")
+            if not isinstance(source_formations, list):
+                raise SetupContractError(
+                    "organization attachment source has no formations"
+                )
+            source_indices: dict[str, int] = {}
+            for source_index, source_formation in enumerate(source_formations):
+                formation_id = (
+                    source_formation.get("id")
+                    if isinstance(source_formation, dict)
+                    else None
+                )
+                if not isinstance(formation_id, str) or formation_id in source_indices:
+                    raise SetupContractError(
+                        "organization attachment source has an invalid formation identity"
+                    )
+                source_indices[formation_id] = source_index
+            oa_source_documents[relation_path] = relation_document
+            oa_source_formation_indices[relation_path] = source_indices
+        formation_id = formation.get("id")
+        source_index = oa_source_formation_indices[relation_path].get(formation_id)
+        if source_index is None:
+            raise SetupContractError(
+                "organization attachment formation is absent from its pinned source"
+            )
+        source_formation = oa_source_documents[relation_path]["formations"][
+            source_index
+        ]
+        if source_formation.get("attached", []) != relations:
+            raise SetupContractError(
+                "organization attachment rows differ from their pinned source"
+            )
+        relation_ledger = _ledger_record(bundle, relation_path)
+        for relation_index, relation in enumerate(relations):
+            if not isinstance(relation, dict):
+                continue
+            child_id = relation.get("unit")
+            attached_to = relation.get("to")
+            if (
+                not isinstance(child_id, str)
+                or UNIT_ID.fullmatch(child_id) is None
+                or not isinstance(attached_to, str)
+                or UNIT_ID.fullmatch(attached_to) is None
+            ):
+                continue
+            oa_attachment_relations.setdefault(child_id, []).append(
+                {
+                    "attached_to": attached_to,
+                    "source_path": relation_path,
+                    "source_sha256": relation_ledger["sha256"],
+                    "source_pointer": (
+                        f"/formations/{source_index}/attached/{relation_index}"
+                    ),
+                }
+            )
     for oa_record in oa_catalog.records:
         code = oa_record.payload.get("id_code")
         characteristic = characteristics.get((oa_record.nation, code))
@@ -2949,6 +3219,9 @@ def _produce_hotseat_from_project(
             "characteristics": characteristic,
             "weapon_refs": list(oa_record.weapon_refs),
             "special_kind": oa_record.special_kind,
+            "opening_attachment_relations": oa_attachment_relations.get(
+                oa_record.unit_id, []
+            ),
         }
     named_place_locations = (
         _verified_single_cell_named_places(bundle, root)
@@ -3241,12 +3514,15 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
-                legacy_v8 = _legacy_hotseat_v8_contract(computed)
+                legacy_v9 = _legacy_hotseat_v9_contract(computed)
+                legacy_v8 = _legacy_hotseat_v8_contract(legacy_v9)
                 legacy_v7 = _legacy_hotseat_v7_contract(legacy_v8)
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_v8:
+                if submitted == legacy_v9:
+                    verified = legacy_v9
+                elif submitted == legacy_v8:
                     verified = legacy_v8
                 elif submitted == legacy_v7:
                     verified = legacy_v7
@@ -3288,6 +3564,7 @@ def main(argv: list[str] | None = None) -> int:
                 cells, map_record = _resolve_hotseat_map_cells(verified, bundle, ROOT)
                 if verified["schema_version"] in {
                     HOTSEAT_CONTRACT_SCHEMA_VERSION,
+                    LEGACY_HOTSEAT_V9_SCHEMA_VERSION,
                     LEGACY_HOTSEAT_V8_SCHEMA_VERSION,
                     LEGACY_HOTSEAT_V6_SCHEMA_VERSION,
                     LEGACY_HOTSEAT_V5_SCHEMA_VERSION,
@@ -3306,6 +3583,7 @@ def main(argv: list[str] | None = None) -> int:
                     }
                 if verified["schema_version"] in {
                     HOTSEAT_CONTRACT_SCHEMA_VERSION,
+                    LEGACY_HOTSEAT_V9_SCHEMA_VERSION,
                     LEGACY_HOTSEAT_V8_SCHEMA_VERSION,
                     LEGACY_HOTSEAT_V6_SCHEMA_VERSION,
                 }:

@@ -209,7 +209,7 @@ export function HotseatSideView() {
                   ))}
                 </ul>
               ) : <p>No own setup records are listed.</p>}
-              {(snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7") && (
+              {(snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8") && (
                 <>
                   <h4>Setup readiness · Start unavailable</h4>
                   <ul className="hotseat-view-list">
@@ -238,6 +238,11 @@ export function HotseatSideView() {
                         <strong>{group.id}</strong>
                         <span>{group.recorded ? `Recorded at ${group.location}` : `Not recorded · expected at ${group.location}`}</span>
                         <span>{group.unit_ids.join(", ")}</span>
+                        {group.attachments?.map((attachment) => (
+                          <span key={`${group.id}:${attachment.unit_id}`}>
+                            Active attachment: {attachment.unit_id} to {attachment.attached_to}; assigned parent: {attachment.assigned_parent}
+                          </span>
+                        ))}
                       </li>
                     ))}
                   </ul>
@@ -258,7 +263,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {snapshot.schema === "cna-local-hotseat-view/v7" && snapshot.own.opening_headquarters.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8") && snapshot.own.opening_headquarters.length > 0 && (
                 <>
                   <h4>Opening HQ counters · separate from attached units</h4>
                   <ul className="hotseat-view-list">
@@ -292,7 +297,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7") && snapshot.own.initial_supplies.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8") && snapshot.own.initial_supplies.length > 0 && (
                 <>
                   <h4>Opening supply stock</h4>
                   <ul className="hotseat-view-list">
@@ -305,7 +310,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7") && snapshot.own.conditional_opening_reserve_candidates.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8") && snapshot.own.conditional_opening_reserve_candidates.length > 0 && (
                 <>
                   <h4>Conditional opening reserve · unresolved</h4>
                   <ul className="hotseat-view-list">
@@ -343,7 +348,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {(snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7") && snapshot.own.first_line_truck_splits.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8") && snapshot.own.first_line_truck_splits.length > 0 && (
                 <>
                   <h4>First-line truck allocation · player choice</h4>
                   <ul className="hotseat-view-list">
@@ -363,7 +368,7 @@ export function HotseatSideView() {
                         <ul>
                           {split.choices.map((choice) => (
                             <li key={choice.value}>
-                              {(snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7") && split.recorded_value === null ? (
+                              {(snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8") && split.recorded_value === null ? (
                                 <label>
                                   <input
                                     type="radio"
@@ -380,7 +385,7 @@ export function HotseatSideView() {
                             </li>
                           ))}
                         </ul>
-                        {(snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7") && split.recorded_value === null && (
+                        {(snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8") && split.recorded_value === null && (
                           <button
                             type="button"
                             disabled={!selectedSplits[split.requirement_id]}

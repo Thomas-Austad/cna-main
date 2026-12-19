@@ -24,8 +24,10 @@ const CONTRACT_VERSION: u64 = 1;
 const CONTRACT_KIND: &str = "cna.setup.fixed-single-unit.v1";
 const SELECTION_CONTRACT_VERSION: u64 = 2;
 const SELECTION_CONTRACT_KIND: &str = "cna.setup.direct-fixed-single-unit-selection.v2";
-const HOTSEAT_CONTRACT_VERSION: u64 = 9;
-const HOTSEAT_CONTRACT_KIND: &str = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-and-opening-hq.v9";
+const HOTSEAT_CONTRACT_VERSION: u64 = 10;
+const HOTSEAT_CONTRACT_KIND: &str = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-opening-hq-and-attachments.v10";
+const LEGACY_HOTSEAT_V9_VERSION: u64 = 9;
+const LEGACY_HOTSEAT_V9_KIND: &str = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-and-opening-hq.v9";
 const LEGACY_HOTSEAT_V8_VERSION: u64 = 8;
 const LEGACY_HOTSEAT_V8_KIND: &str =
     "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-and-truck-splits.v8";
@@ -629,6 +631,14 @@ pub struct VerifiedSetupAtomicGroup {
     unit_ids: Vec<String>,
     location_id: String,
     ignored_fields: Vec<String>,
+    attachments: Vec<VerifiedSetupAttachment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VerifiedSetupAttachment {
+    pub(crate) unit_id: String,
+    pub(crate) attached_to: String,
+    pub(crate) assigned_parent: String,
 }
 
 impl VerifiedSetupAtomicGroup {
@@ -650,6 +660,10 @@ impl VerifiedSetupAtomicGroup {
 
     pub fn ignored_fields(&self) -> &[String] {
         &self.ignored_fields
+    }
+
+    pub(crate) fn attachments(&self) -> &[VerifiedSetupAttachment] {
+        &self.attachments
     }
 }
 
@@ -1121,6 +1135,26 @@ struct HotseatFixedGroup {
     location: ContractLocation,
     source_pointer: String,
     ignored_fields: Vec<String>,
+    #[serde(default)]
+    attachments: Option<Vec<HotseatFixedGroupAttachment>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatFixedGroupAttachment {
+    unit_id: String,
+    attached_to: String,
+    assigned_parent: String,
+    scenario_source_pointer: String,
+    oa_source: HotseatFixedGroupAttachmentSource,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatFixedGroupAttachmentSource {
+    path: String,
+    sha256: String,
+    pointer: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2062,6 +2096,16 @@ fn validate_hotseat_contract_document(
         && parsed.conditional_opening_reserve_candidates.is_some()
         && parsed.first_line_truck_splits.is_some()
         && parsed.opening_headquarters.is_none();
+    let is_legacy_v9 = parsed.schema_version == LEGACY_HOTSEAT_V9_VERSION
+        && parsed.contract_kind == LEGACY_HOTSEAT_V9_KIND
+        && parsed.fixed_groups.is_some()
+        && parsed.initial_unit_state_schema_version
+            == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION)
+        && parsed.initial_supply_state_schema_version
+            == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
+        && parsed.conditional_opening_reserve_candidates.is_some()
+        && parsed.first_line_truck_splits.is_some()
+        && parsed.opening_headquarters.is_some();
     let is_current = parsed.schema_version == HOTSEAT_CONTRACT_VERSION
         && parsed.contract_kind == HOTSEAT_CONTRACT_KIND
         && parsed.fixed_groups.is_some()
@@ -2078,6 +2122,7 @@ fn validate_hotseat_contract_document(
         || is_legacy_v6
         || is_legacy_v7
         || is_legacy_v8
+        || is_legacy_v9
         || is_current)
         || parsed.selection.scenario_id != scenario_id
         || parsed.selection.mode != mode
@@ -2088,7 +2133,7 @@ fn validate_hotseat_contract_document(
         .conditional_opening_reserve_candidates
         .clone()
         .unwrap_or_default();
-    if is_current || is_legacy_v7 || is_legacy_v8 {
+    if is_current || is_legacy_v7 || is_legacy_v8 || is_legacy_v9 {
         validate_conditional_opening_reserve_candidates(
             &reserve_candidates,
             scenario_id,
@@ -2263,6 +2308,62 @@ fn validate_hotseat_contract_document(
                 {
                     return Err("hotseat contains an invalid fixed-group requirement".to_owned());
                 }
+                let verified_attachments = match group.attachments.as_ref() {
+                    Some(attachments) if is_current => {
+                        if attachments.len() > 1 {
+                            return Err(
+                                "hotseat fixed group has too many opening attachments".to_owned()
+                            );
+                        }
+                        let mut seen_children = BTreeSet::new();
+                        let mut verified = Vec::with_capacity(attachments.len());
+                        for attachment in attachments {
+                            let nation = attachment
+                                .unit_id
+                                .strip_prefix("unit:")
+                                .and_then(|value| value.split_once(':'))
+                                .map(|(nation, _)| nation)
+                                .ok_or_else(|| {
+                                    "hotseat attachment unit identity is malformed".to_owned()
+                                })?;
+                            let expected_oa_path = format!("data/oa/{nation}.json");
+                            let expected_attachment_pointer =
+                                format!("{expected_pointer}/units/0/attached/0");
+                            if group.unit_ids.len() != 2
+                                || attachment.unit_id == attachment.attached_to
+                                || group.unit_ids[0] != attachment.attached_to
+                                || group.unit_ids[1] != attachment.unit_id
+                                || !is_valid_unit_id(&attachment.unit_id)
+                                || !is_valid_unit_id(&attachment.attached_to)
+                                || !is_valid_unit_id(&attachment.assigned_parent)
+                                || attachment.assigned_parent == attachment.attached_to
+                                || attachment.assigned_parent == attachment.unit_id
+                                || !seen_children.insert(attachment.unit_id.clone())
+                                || attachment.scenario_source_pointer != expected_attachment_pointer
+                                || attachment.oa_source.path != expected_oa_path
+                                || !is_lower_hex(&attachment.oa_source.sha256, 64)
+                                || !is_oa_attachment_pointer(&attachment.oa_source.pointer)
+                            {
+                                return Err(
+                                    "hotseat fixed-group attachment is invalid or ambiguous"
+                                        .to_owned(),
+                                );
+                            }
+                            verified.push(VerifiedSetupAttachment {
+                                unit_id: attachment.unit_id.clone(),
+                                attached_to: attachment.attached_to.clone(),
+                                assigned_parent: attachment.assigned_parent.clone(),
+                            });
+                        }
+                        verified
+                    }
+                    None if !is_current => Vec::new(),
+                    _ => {
+                        return Err(
+                            "hotseat fixed-group attachment schema is unsupported".to_owned()
+                        );
+                    }
+                };
                 previous_index = Some(index);
                 for unit_id in &group.unit_ids {
                     if !is_valid_unit_id(unit_id) || !unit_ids.insert(unit_id.clone()) {
@@ -2277,6 +2378,7 @@ fn validate_hotseat_contract_document(
                     unit_ids: group.unit_ids.clone(),
                     location_id: group.location.id.clone(),
                     ignored_fields: group.ignored_fields.clone(),
+                    attachments: verified_attachments,
                 });
             }
         }
@@ -2286,18 +2388,18 @@ fn validate_hotseat_contract_document(
     };
 
     let first_line_truck_splits = match parsed.first_line_truck_splits {
-        Some(splits) if is_current || is_legacy_v8 => {
+        Some(splits) if is_current || is_legacy_v8 || is_legacy_v9 => {
             validate_first_line_truck_splits(splits, &groups, scenario_id, mode, &parsed.source)?
         }
-        None if !is_current && !is_legacy_v8 => Vec::new(),
+        None if !is_current && !is_legacy_v8 && !is_legacy_v9 => Vec::new(),
         _ => return Err("first-line truck splits do not match the hotseat schema".to_owned()),
     };
 
     let opening_headquarters = match parsed.opening_headquarters {
-        Some(document) if is_current => {
+        Some(document) if is_current || is_legacy_v9 => {
             validate_opening_headquarters(document, scenario_id, mode, &parsed.source)?
         }
-        None if !is_current => Vec::new(),
+        None if !is_current && !is_legacy_v9 => Vec::new(),
         _ => return Err("opening headquarters do not match the hotseat schema".to_owned()),
     };
 
@@ -2900,6 +3002,19 @@ fn is_valid_unit_id(value: &str) -> bool {
         && slug
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn is_oa_attachment_pointer(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("/formations/") else {
+        return false;
+    };
+    let Some((formation, attachment)) = rest.split_once("/attached/") else {
+        return false;
+    };
+    !formation.is_empty()
+        && formation.bytes().all(|byte| byte.is_ascii_digit())
+        && !attachment.is_empty()
+        && attachment.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn is_valid_hex_id(value: &str) -> bool {

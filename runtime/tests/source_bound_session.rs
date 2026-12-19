@@ -1425,7 +1425,7 @@ fn compiled_hotseat_reopens_a_source_explicit_hq_counter_without_subordinates() 
     );
     assert_success(&axis_view, "emit owning-side HQ view");
     let axis_view: Value = serde_json::from_slice(&axis_view.stdout).expect("parse axis HQ view");
-    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v7");
+    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v8");
     assert_eq!(
         axis_view["own"]["opening_headquarters"]
             .as_array()
@@ -1687,7 +1687,7 @@ fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split(
     assert_success(&side_view, "emit current compiled side snapshot");
     let view_text = String::from_utf8_lossy(&side_view.stdout);
     let pending_view: Value = serde_json::from_str(view_text.trim()).expect("parse readiness view");
-    assert_eq!(pending_view["schema"], "cna-local-hotseat-view/v7");
+    assert_eq!(pending_view["schema"], "cna-local-hotseat-view/v8");
     assert_eq!(pending_view["own"]["setup_coverage"]["complete"], false);
     assert_eq!(
         pending_view["own"]["setup_coverage"]["start_eligible"],
@@ -2698,6 +2698,296 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
     fs::write(contract_path, contract_bytes).expect("restore verified group contract");
 }
 
+#[test]
+fn compiled_hotseat_reopens_one_pinned_direct_attachment_without_exposing_it_to_opponent() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary.path().join("verified-hotseat.json");
+    let selection = produce_first_public_hotseat(root, &contract_path);
+    assert_eq!(selection.scenario, "scenario:grazianis-offensive");
+    assert_eq!(selection.mode, "land-only");
+
+    let contract_bytes = fs::read(&contract_path).expect("read verified contract bytes");
+    let contract: Value = serde_json::from_slice(&contract_bytes).expect("parse contract");
+    assert_eq!(contract["schema_version"], 10);
+    let attachments = ["axis", "cw"]
+        .into_iter()
+        .flat_map(|side| {
+            contract["fixed_groups"]["by_side"][side]
+                .as_array()
+                .expect("side fixed groups")
+                .iter()
+                .filter(move |group| {
+                    group["attachments"]
+                        .as_array()
+                        .is_some_and(|items| !items.is_empty())
+                })
+                .map(move |group| (side, group))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        attachments.len(),
+        1,
+        "only one directly authored opening relation is supported"
+    );
+    let (side, group) = attachments[0];
+    assert_eq!(side, "axis");
+    let group_source_pointer = group["source_pointer"]
+        .as_str()
+        .expect("authored scenario row pointer");
+    let location = group["location"]["id"]
+        .as_str()
+        .expect("fixed opening location");
+    let relation = &group["attachments"][0];
+    let parent = relation["attached_to"].as_str().expect("active parent ID");
+    let child = relation["unit_id"].as_str().expect("attached unit ID");
+    let assigned_parent = relation["assigned_parent"]
+        .as_str()
+        .expect("separate assigned parent ID");
+    assert_eq!(group["unit_ids"], json!([parent, child]));
+    assert_ne!(assigned_parent, parent);
+    assert_eq!(
+        relation["scenario_source_pointer"],
+        format!("{group_source_pointer}/units/0/attached/0")
+    );
+
+    let scenario: Value = serde_json::from_slice(
+        &fs::read(root.join("vendor/cna/data/scenarios/grazianis-offensive.json"))
+            .expect("read pinned scenario source"),
+    )
+    .expect("parse pinned scenario source");
+    assert_eq!(
+        scenario
+            .pointer(&format!("{group_source_pointer}/placement/hexes/0"))
+            .and_then(Value::as_str),
+        Some(location),
+        "the fixed location is the one authored by the verified scenario row"
+    );
+    assert_eq!(
+        scenario
+            .pointer(relation["scenario_source_pointer"].as_str().unwrap())
+            .and_then(Value::as_str),
+        Some(child),
+        "scenario source pointer names the actual directly attached child"
+    );
+    let oa_path = relation["oa_source"]["path"]
+        .as_str()
+        .expect("OA source path");
+    let oa_pointer = relation["oa_source"]["pointer"]
+        .as_str()
+        .expect("OA source pointer");
+    let oa: Value = serde_json::from_slice(
+        &fs::read(root.join("vendor/cna").join(oa_path)).expect("read pinned OA source"),
+    )
+    .expect("parse pinned OA source");
+    let pointed_relation = oa
+        .pointer(oa_pointer)
+        .expect("OA pointer resolves within the pinned nation file");
+    assert_eq!(pointed_relation["unit"], child);
+    assert_eq!(pointed_relation["to"], parent);
+    let oa_relations = oa["formations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|formation| formation["attached"].as_array().into_iter().flatten())
+        .filter(|candidate| candidate["unit"] == child)
+        .collect::<Vec<_>>();
+    assert_eq!(oa_relations.len(), 1);
+    assert_eq!(oa_relations[0]["to"], parent);
+    let assigned_rows = oa["formations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|formation| formation["units"].as_array().into_iter().flatten())
+        .filter(|candidate| candidate["id"] == child)
+        .collect::<Vec<_>>();
+    assert_eq!(assigned_rows.len(), 1);
+    assert_eq!(assigned_rows[0]["parent"], assigned_parent);
+    assert_eq!(contract["fixed_groups"]["complete"], false);
+    assert_eq!(contract["fixed_groups"]["start_eligible"], false);
+
+    let save_dir = temporary.path().join("attached-opening-session");
+    let initialized = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(
+        &initialized,
+        "initialize source-bound attached opening session",
+    );
+    let initial_bytes = capture_tree(&save_dir).expect("capture initialized session");
+    let group_requirement = HotseatRequirement {
+        id: group["id"].as_str().unwrap().to_owned(),
+        side: side.to_owned(),
+        value: group["location"]["id"].as_str().unwrap().to_owned(),
+    };
+    let accepted = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &group_requirement,
+            "attached-opening-location",
+            0,
+            side,
+            &group_requirement.value,
+        ),
+    );
+    assert_success(&accepted, "record the authored fixed-group location");
+    assert!(String::from_utf8_lossy(&accepted.stdout).contains("started=false"));
+    assert_ne!(capture_tree(&save_dir).unwrap(), initial_bytes);
+    let accepted_bytes = capture_tree(&save_dir).expect("capture recorded group location");
+
+    let opened = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(
+        &opened,
+        "reopen attached opening session in a fresh process",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+
+    let axis_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments(side),
+    );
+    assert_success(&axis_view, "emit owning-side attachment view");
+    let axis_view: Value = serde_json::from_slice(&axis_view.stdout).expect("parse owner view");
+    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v8");
+    let visible_group = axis_view["own"]["fixed_groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|candidate| candidate["id"] == group["id"])
+        .expect("owning side sees the verified fixed group");
+    assert_eq!(visible_group["unit_ids"], group["unit_ids"]);
+    assert_eq!(visible_group["attachments"][0]["unit_id"], child);
+    assert_eq!(visible_group["attachments"][0]["attached_to"], parent);
+    assert_eq!(
+        visible_group["attachments"][0]["assigned_parent"],
+        assigned_parent
+    );
+    assert!(
+        axis_view["own"]["requirements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|requirement| {
+                requirement["id"] == group_requirement.id
+                    && requirement["recorded_value"] == group_requirement.value
+            })
+    );
+
+    let opponent_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments(other_side(side)),
+    );
+    assert_success(&opponent_view, "emit opposing-side redacted view");
+    let opponent_view = String::from_utf8_lossy(&opponent_view.stdout);
+    assert!(!opponent_view.contains(parent));
+    assert!(!opponent_view.contains(child));
+    assert!(!opponent_view.contains(assigned_parent));
+
+    for tamper in [
+        "attached_to",
+        "assigned_parent",
+        "scenario_source_pointer",
+        "oa_sha256",
+        "cycle",
+    ] {
+        let mut edited: Value = serde_json::from_slice(&contract_bytes).unwrap();
+        let edited_relation = &mut edited["fixed_groups"]["by_side"][side]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|candidate| candidate["id"] == group["id"])
+            .unwrap()["attachments"][0];
+        match tamper {
+            "attached_to" => {
+                edited_relation["attached_to"] = Value::String(assigned_parent.to_owned())
+            }
+            "assigned_parent" => {
+                edited_relation["assigned_parent"] =
+                    Value::String("unit:it:forged-parent".to_owned())
+            }
+            "scenario_source_pointer" => {
+                edited_relation["scenario_source_pointer"] =
+                    Value::String("/sides/axis/deployments/4/units/0/attached/0".to_owned())
+            }
+            "oa_sha256" => edited_relation["oa_source"]["sha256"] = Value::String("0".repeat(64)),
+            "cycle" => edited_relation["assigned_parent"] = Value::String(child.to_owned()),
+            _ => unreachable!(),
+        }
+        refresh_hotseat_contract_digest(&mut edited);
+        fs::write(&contract_path, serde_json::to_vec(&edited).unwrap()).unwrap();
+        let rejected = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-open",
+            &[],
+        );
+        assert_failure_contains(&rejected, "source-bound hotseat verification failed");
+        assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+    }
+    let mut duplicate: Value = serde_json::from_slice(&contract_bytes).unwrap();
+    let duplicate_group = duplicate["fixed_groups"]["by_side"][side]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|candidate| candidate["id"] == group["id"])
+        .unwrap();
+    let duplicate_attachment = duplicate_group["attachments"][0].clone();
+    duplicate_group["attachments"]
+        .as_array_mut()
+        .unwrap()
+        .push(duplicate_attachment);
+    refresh_hotseat_contract_digest(&mut duplicate);
+    fs::write(&contract_path, serde_json::to_vec(&duplicate).unwrap()).unwrap();
+    let duplicate_rejected = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_failure_contains(
+        &duplicate_rejected,
+        "source-bound hotseat verification failed",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+    fs::write(&contract_path, &contract_bytes).expect("restore verified contract");
+
+    let start = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-start",
+        &start_arguments("attached-opening-premature-start", 0),
+    );
+    assert_failure_contains(
+        &start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+}
+
 struct SelectionRequirement {
     id: String,
     unit: String,
@@ -2743,6 +3033,14 @@ fn assert_hotseat_output_redacted(output: &str, contract: &Value) {
                     "paired hotseat status must not reveal group members"
                 );
             }
+            for attachment in group["attachments"].as_array().into_iter().flatten() {
+                for field in ["unit_id", "attached_to", "assigned_parent"] {
+                    assert!(
+                        !output.contains(attachment[field].as_str().expect("attachment identity")),
+                        "paired hotseat status must not reveal attachment identities"
+                    );
+                }
+            }
         }
     }
 }
@@ -2781,7 +3079,7 @@ fn assert_hotseat_side_view(
         .map(str::to_owned)
         .collect()
     );
-    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v7"));
+    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v8"));
     assert_eq!(view["viewer_side"].as_str(), Some(viewer_side));
     assert_eq!(view["phase"].as_str(), Some("session.setup"));
     assert_eq!(
@@ -2891,9 +3189,22 @@ fn assert_hotseat_side_view(
             .expect("own fixed group is visible to its side");
         assert_eq!(visible["location"], group["location"]["id"]);
         assert_eq!(visible["unit_ids"], group["unit_ids"]);
+        let expected_attachments = group["attachments"]
+            .as_array()
+            .expect("verified attachment list")
+            .iter()
+            .map(|attachment| {
+                json!({
+                    "unit_id": attachment["unit_id"],
+                    "attached_to": attachment["attached_to"],
+                    "assigned_parent": attachment["assigned_parent"],
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(visible["attachments"], json!(expected_attachments));
         assert_eq!(
             object_keys(visible),
-            ["id", "location", "unit_ids"]
+            ["id", "location", "unit_ids", "attachments"]
                 .into_iter()
                 .map(str::to_owned)
                 .collect()
@@ -3795,12 +4106,16 @@ fn is_supported_source_shape(row: &Value) -> bool {
 
 #[cfg(windows)]
 fn venv_python(root: &Path) -> PathBuf {
-    root.join(".venv/Scripts/python.exe")
+    std::env::var_os("CNA_TEST_PYTHON")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join(".venv/Scripts/python.exe"))
 }
 
 #[cfg(not(windows))]
 fn venv_python(root: &Path) -> PathBuf {
-    root.join(".venv/bin/python")
+    std::env::var_os("CNA_TEST_PYTHON")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join(".venv/bin/python"))
 }
 
 fn invoke(

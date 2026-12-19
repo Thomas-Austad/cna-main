@@ -727,10 +727,10 @@ def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
     )
     contract = _derive_hotseat(fixture, tmp_path)
     assert contract == _derive_hotseat(fixture, tmp_path)
-    assert contract["schema_version"] == 9
+    assert contract["schema_version"] == 10
     assert (
         contract["contract_kind"]
-        == "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-and-opening-hq.v9"
+        == "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-opening-hq-and-attachments.v10"
     )
     assert contract["initial_unit_state_schema_version"] == 1
     assert contract["initial_supply_state_schema_version"] == 1
@@ -946,6 +946,7 @@ def test_hotseat_contract_adds_only_unambiguous_atomic_fixed_groups(
             "location": {"kind": "fixed-hex", "id": "C0006"},
             "source_pointer": "/sides/cw/deployments/2",
             "ignored_fields": ["trucks"],
+            "attachments": [],
         }
     ]
     assert contract["fixed_groups"]["complete"] is False
@@ -970,6 +971,103 @@ def test_hotseat_contract_adds_only_unambiguous_atomic_fixed_groups(
                 group_a: {"nation": "cw", "parent": None},
                 group_b: {"nation": "cw", "parent": None},
             },
+        )
+
+
+def test_hotseat_projects_one_direct_attachment_without_expanding_oa_children(
+    tmp_path: Path,
+) -> None:
+    parent = "unit:it:fixture-parent"
+    attached = "unit:it:fixture-attached"
+    assigned_parent = "unit:it:fixture-assigned-parent"
+    fixture = _fixture(
+        row={
+            "placement": {"hexes": ["C0001"]},
+            "units": [{"unit": parent, "attached": [attached]}],
+        },
+        third_row={
+            "placement": {"hexes": ["C0003"]},
+            "units": [{"unit": "unit:it:fixture-independent"}],
+        },
+    )
+    oa_records = {
+        parent: {
+            "nation": "it",
+            "parent": None,
+            "arrives": "deployed",
+        },
+        attached: {
+            "nation": "it",
+            "parent": assigned_parent,
+            "arrives": "deployed",
+            "source_file": "data/oa/it.json",
+            "opening_attachment_relations": [
+                {
+                    "attached_to": parent,
+                    "source_path": "data/oa/it.json",
+                    "source_sha256": "a" * 64,
+                    "source_pointer": "/formations/4/attached/0",
+                }
+            ],
+        },
+        assigned_parent: {
+            "nation": "it",
+            "parent": None,
+            "arrives": "deployed",
+        },
+    }
+    _selection, _record, source_document, _source_bytes, _manifest = fixture
+    group = setup_contract._derive_atomic_fixed_groups(
+        source_document,
+        "axis",
+        oa_records=oa_records,
+        duplicate_source_units=set(),
+        already_supported_units=set(),
+        attached_source_pointer="/sides/axis/deployments/0",
+    )[0]
+    assert group["unit_ids"] == [parent, attached]
+    assert group["location"] == {"kind": "fixed-hex", "id": "C0001"}
+    assert group["attachments"] == [
+        {
+            "unit_id": attached,
+            "attached_to": parent,
+            "assigned_parent": assigned_parent,
+            "scenario_source_pointer": "/sides/axis/deployments/0/units/0/attached/0",
+            "oa_source": {
+                "path": "data/oa/it.json",
+                "sha256": "a" * 64,
+                "pointer": "/formations/4/attached/0",
+            },
+        }
+    ]
+    rejected_rows = [
+        {
+            "placement": {"hexes": ["C0001"]},
+            "units": [{"unit": parent, "detached": [attached]}],
+        },
+        {
+            "placement": {"hexes": ["C0001"]},
+            "units": [{"unit": parent, "alone": True}],
+        },
+        {
+            "placement": {"hexes": ["C0001"]},
+            "units": [{"unit": parent, "alone": True, "attached": [attached]}],
+        },
+        {
+            "placement": {"hexes": ["C0001"]},
+            "units": [{"unit": parent, "attached": [attached, attached]}],
+        },
+    ]
+    for row in rejected_rows:
+        rejected_fixture = _fixture(row=row)
+        _, _, rejected_document, _, _ = rejected_fixture
+        assert not setup_contract._derive_atomic_fixed_groups(
+            rejected_document,
+            "axis",
+            oa_records=oa_records,
+            duplicate_source_units=set(),
+            already_supported_units=set(),
+            attached_source_pointer="/sides/axis/deployments/0",
         )
 
 

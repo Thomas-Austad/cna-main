@@ -20,6 +20,79 @@ test("accepts and copies a versioned side-scoped local snapshot", () => {
   assert.equal(parsed.opponent_readiness.complete, false);
 });
 
+test("v8 exposes only one typed active attachment distinct from assigned parent", () => {
+  const relation = {
+    unit_id: "unit:it:synthetic-child",
+    attached_to: "unit:it:synthetic-active-parent",
+    assigned_parent: "unit:it:synthetic-assigned-parent",
+  };
+  const v8 = {
+    ...fixture,
+    schema: "cna-local-hotseat-view/v8",
+    session_binding: {
+      scenario_id: "scenario:synthetic",
+      mode: "land-only",
+      contract_sha256: "a".repeat(64),
+      bundle_id: `sha256:${"b".repeat(64)}`,
+      content_sha256: "c".repeat(64),
+      source_commit: "d".repeat(40),
+      source_tree: "e".repeat(40),
+      policy_fingerprint: `sha256:${"f".repeat(64)}`,
+      snapshot_digest: `sha256:${"1".repeat(64)}`,
+      store_version: 1,
+    },
+    own: {
+      ...fixture.own,
+      required: 0,
+      recorded: 0,
+      requirements: [],
+      fixed_groups: [{
+        id: "synthetic-attached-group",
+        location: "synthetic-hex-one",
+        unit_ids: [relation.attached_to, relation.unit_id],
+        attachments: [relation],
+      }],
+      initial_supplies: [],
+      conditional_opening_reserve_candidates: [],
+      first_line_truck_splits: [],
+      setup_coverage: {
+        single_unit_deployment_rows: 0,
+        single_unit_supported_rows: 0,
+        single_unit_uninterpreted_rows: 0,
+        verified_fixed_groups: 1,
+        complete: false,
+        start_eligible: false,
+      },
+      readiness_reasons: [{ code: "setup_coverage_unverified", reference_id: null }],
+      opening_headquarters: [],
+    },
+  };
+  const parsed = parseHotseatSideView(v8, "axis");
+  assert.deepEqual(parsed.own.fixed_groups[0].attachments, [relation]);
+  assert.throws(() => parseHotseatSideView(v8, "cw"), /does not match/);
+
+  for (const invalid of [
+    { ...relation, attached_to: relation.assigned_parent },
+    { ...relation, assigned_parent: relation.unit_id },
+    { ...relation, hidden: true },
+  ]) {
+    assert.throws(() => parseHotseatSideView({
+      ...v8,
+      own: {
+        ...v8.own,
+        fixed_groups: [{ ...v8.own.fixed_groups[0], attachments: [invalid] }],
+      },
+    }, "axis"));
+  }
+  assert.throws(() => parseHotseatSideView({
+    ...v8,
+    own: {
+      ...v8.own,
+      fixed_groups: [{ ...v8.own.fixed_groups[0], attachments: [relation, relation] }],
+    },
+  }, "axis"), /invalid/);
+});
+
 test("accepts typed opening supply stock only in the v2 local snapshot", () => {
   const v2 = {
     ...fixture,

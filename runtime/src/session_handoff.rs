@@ -421,7 +421,7 @@ fn validate_initial_units(
         .ok_or_else(|| "source setup contract must be an object".to_owned())?;
     if !matches!(
         object.get("schema_version").and_then(Value::as_u64),
-        Some(5..=9)
+        Some(5..=10)
     ) || object
         .get("initial_unit_state_schema_version")
         .and_then(Value::as_u64)
@@ -714,7 +714,7 @@ fn validate_initial_supplies(
         .ok_or_else(|| "initial supply requires a source-verified setup contract".to_owned())?;
     if !matches!(
         contract.get("schema_version").and_then(Value::as_u64),
-        Some(6..=9)
+        Some(6..=10)
     ) || contract
         .get("initial_supply_state_schema_version")
         .and_then(Value::as_u64)
@@ -1009,6 +1009,14 @@ pub struct LocalHotseatFixedGroup {
     pub id: String,
     pub location: String,
     pub unit_ids: Vec<String>,
+    pub attachments: Vec<LocalHotseatFixedGroupAttachment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatFixedGroupAttachment {
+    pub unit_id: String,
+    pub attached_to: String,
+    pub assigned_parent: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1400,6 +1408,15 @@ impl SessionState {
                     id: group.id().to_owned(),
                     location: group.location_id().to_owned(),
                     unit_ids: group.unit_ids().to_vec(),
+                    attachments: group
+                        .attachments()
+                        .iter()
+                        .map(|attachment| LocalHotseatFixedGroupAttachment {
+                            unit_id: attachment.unit_id.clone(),
+                            attached_to: attachment.attached_to.clone(),
+                            assigned_parent: attachment.assigned_parent.clone(),
+                        })
+                        .collect(),
                 })
                 .collect(),
             initial_units,
@@ -1517,7 +1534,7 @@ impl SessionState {
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
-            schema: "cna-local-hotseat-view/v7",
+            schema: "cna-local-hotseat-view/v8",
             viewer_side: viewer_side.as_str().to_owned(),
             phase: self.phase.current().as_str().to_owned(),
             started: self.started,
@@ -2068,7 +2085,7 @@ fn validate_partial_setup_contract(
     }
     if matches!(
         object.get("schema_version").and_then(Value::as_u64),
-        Some(3..=9)
+        Some(3..=10)
     ) {
         return validate_hotseat_setup_contract(contract, object, requirements);
     }
@@ -2619,10 +2636,30 @@ fn validate_hotseat_setup_contract(
             .is_some()
         && object.get("first_line_truck_splits").is_some()
         && !object.contains_key("opening_headquarters");
-    let is_current = schema_version == Some(9)
+    let is_v9_legacy = schema_version == Some(9)
         && object.get("contract_kind").and_then(Value::as_str)
             == Some(
                 "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-and-opening-hq.v9",
+            )
+        && object.contains_key("fixed_groups")
+        && object
+            .get("initial_unit_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(1)
+        && object
+            .get("initial_supply_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(1)
+        && object
+            .get("conditional_opening_reserve_candidates")
+            .and_then(Value::as_array)
+            .is_some()
+        && object.get("first_line_truck_splits").is_some()
+        && object.get("opening_headquarters").is_some();
+    let is_current = schema_version == Some(10)
+        && object.get("contract_kind").and_then(Value::as_str)
+            == Some(
+                "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-opening-hq-and-attachments.v10",
             )
         && object.contains_key("fixed_groups")
         && object
@@ -2737,7 +2774,7 @@ fn validate_hotseat_setup_contract(
         "coverage",
         "contract_sha256",
     ];
-    let expected_keys: &[&str] = if is_current {
+    let expected_keys: &[&str] = if is_current || is_v9_legacy {
         &v9_keys
     } else if is_v8_legacy {
         &v8_keys
@@ -2757,6 +2794,7 @@ fn validate_hotseat_setup_contract(
         || is_v6_legacy
         || is_v7_legacy
         || is_v8_legacy
+        || is_v9_legacy
         || is_current;
     if !(is_legacy || has_groups)
         || object.len() != expected_keys.len()
@@ -3062,7 +3100,23 @@ fn validate_hotseat_setup_contract(
                     .get("ignored_fields")
                     .and_then(Value::as_array)
                     .ok_or_else(|| "hotseat fixed-group ignored fields are malformed".to_owned())?;
-                if item.len() != 6
+                let attachments = if is_current {
+                    Some(
+                        item.get("attachments")
+                            .and_then(Value::as_array)
+                            .ok_or_else(|| {
+                                "hotseat fixed-group attachment list is malformed".to_owned()
+                            })?,
+                    )
+                } else {
+                    if item.contains_key("attachments") {
+                        return Err(
+                            "legacy hotseat group cannot carry opening attachments".to_owned()
+                        );
+                    }
+                    None
+                };
+                if item.len() != if is_current { 7 } else { 6 }
                     || id != expected_id
                     || owner != side
                     || pointer != expected_pointer
@@ -3097,6 +3151,75 @@ fn validate_hotseat_setup_contract(
                         );
                     }
                 }
+                if let Some(attachments) = attachments {
+                    if attachments.len() > 1 {
+                        return Err("hotseat fixed group contains too many attachments".to_owned());
+                    }
+                    for attachment in attachments {
+                        let attachment = attachment
+                            .as_object()
+                            .ok_or_else(|| "hotseat opening attachment is malformed".to_owned())?;
+                        let unit_id = attachment
+                            .get("unit_id")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| "attached unit identity is malformed".to_owned())?;
+                        let attached_to = attachment
+                            .get("attached_to")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| "active attachment parent is malformed".to_owned())?;
+                        let assigned_parent = attachment
+                            .get("assigned_parent")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| "assigned parent identity is malformed".to_owned())?;
+                        let scenario_pointer = attachment
+                            .get("scenario_source_pointer")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| "scenario attachment source is malformed".to_owned())?;
+                        let oa_source = attachment
+                            .get("oa_source")
+                            .and_then(Value::as_object)
+                            .ok_or_else(|| "OA attachment source is malformed".to_owned())?;
+                        let nation = unit_id
+                            .strip_prefix("unit:")
+                            .and_then(|value| value.split_once(':'))
+                            .map(|(nation, _)| nation)
+                            .ok_or_else(|| "attached unit identity is malformed".to_owned())?;
+                        let oa_path = oa_source
+                            .get("path")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| "OA attachment path is malformed".to_owned())?;
+                        let oa_sha256 = oa_source
+                            .get("sha256")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| "OA attachment digest is malformed".to_owned())?;
+                        let oa_pointer = oa_source
+                            .get("pointer")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| "OA attachment pointer is malformed".to_owned())?;
+                        if attachment.len() != 5
+                            || oa_source.len() != 3
+                            || group_unit_ids.len() != 2
+                            || group_unit_ids[0].as_str() != Some(attached_to)
+                            || group_unit_ids[1].as_str() != Some(unit_id)
+                            || unit_id == attached_to
+                            || assigned_parent == attached_to
+                            || assigned_parent == unit_id
+                            || !is_valid_unit_id(unit_id)
+                            || !is_valid_unit_id(attached_to)
+                            || !is_valid_unit_id(assigned_parent)
+                            || !member_ids.contains(unit_id)
+                            || !member_ids.contains(attached_to)
+                            || scenario_pointer != format!("{expected_pointer}/units/0/attached/0")
+                            || oa_path != format!("data/oa/{nation}.json")
+                            || !is_lower_hex(oa_sha256, 64)
+                            || !is_valid_oa_attachment_pointer(oa_pointer)
+                        {
+                            return Err(
+                                "hotseat opening attachment is invalid or ambiguous".to_owned()
+                            );
+                        }
+                    }
+                }
                 expected_policy.insert(
                     (id.to_owned(), side.to_owned()),
                     vec![location_id.to_owned()],
@@ -3105,7 +3228,7 @@ fn validate_hotseat_setup_contract(
         }
     }
 
-    if is_current {
+    if is_current || is_v9_legacy {
         let split_projection = object
             .get("first_line_truck_splits")
             .and_then(Value::as_object)
@@ -3248,6 +3371,19 @@ fn is_lower_hex(value: &str, length: usize) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn is_valid_oa_attachment_pointer(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("/formations/") else {
+        return false;
+    };
+    let Some((formation, attachment)) = rest.split_once("/attached/") else {
+        return false;
+    };
+    !formation.is_empty()
+        && formation.bytes().all(|byte| byte.is_ascii_digit())
+        && !attachment.is_empty()
+        && attachment.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn is_valid_unit_id(value: &str) -> bool {

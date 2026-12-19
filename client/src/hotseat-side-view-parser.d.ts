@@ -17,7 +17,12 @@ type HotseatSideViewBase = {
       allowed_values: string[];
       recorded_value: string | null;
     }>;
-    fixed_groups: Array<{ id: string; location: string; unit_ids: string[] }>;
+    fixed_groups: Array<{
+      id: string;
+      location: string;
+      unit_ids: string[];
+      attachments?: Array<{ unit_id: string; attached_to: string; assigned_parent: string }>;
+    }>;
     initial_units: Array<{
       unit_id: string;
       side: HotseatSide;
@@ -234,6 +239,24 @@ export type HotseatSideView =
       schema: "cna-local-hotseat-view/v7";
       session_binding: HotseatSessionBinding;
       own: HotseatSideViewBase["own"] & {
+        initial_supplies: NonNullable<HotseatSideViewBase["own"]["initial_supplies"]>;
+        conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
+        first_line_truck_splits: NonNullable<HotseatSideViewBase["own"]["first_line_truck_splits"]>;
+        setup_coverage: NonNullable<HotseatSideViewBase["own"]["setup_coverage"]>;
+        readiness_reasons: NonNullable<HotseatSideViewBase["own"]["readiness_reasons"]>;
+        opening_headquarters: NonNullable<HotseatSideViewBase["own"]["opening_headquarters"]>;
+      };
+    })
+  | (HotseatSideViewBase & {
+      schema: "cna-local-hotseat-view/v8";
+      session_binding: HotseatSessionBinding;
+      own: HotseatSideViewBase["own"] & {
+        fixed_groups: Array<{
+          id: string;
+          location: string;
+          unit_ids: string[];
+          attachments: Array<{ unit_id: string; attached_to: string; assigned_parent: string }>;
+        }>;
         initial_supplies: NonNullable<HotseatSideViewBase["own"]["initial_supplies"]>;
         conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
         first_line_truck_splits: NonNullable<HotseatSideViewBase["own"]["first_line_truck_splits"]>;
