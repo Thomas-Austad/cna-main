@@ -151,11 +151,14 @@ function validateOwnState(own, viewerSide, schema) {
 
   const conditionalReserves = schema === "cna-local-hotseat-view/v3"
     ? own.conditional_opening_reserve_candidates.map((candidate) => {
-      if (!hasExactKeys(candidate, [
+      const legacyRecipientProjection = !Object.hasOwn(candidate, "recipient_identities");
+      const candidateKeys = [
         "candidate_id", "owner", "state", "allocation_status", "unresolved_reason", "selected_alternative",
         "rule_reference", "source_pointer", "replacement_class", "equipment_model", "equipment_id_code", "points",
         "location", "trained", "fuelled", "active", "alternatives", "source",
-      ])) throw new Error("A conditional reserve candidate has an unsupported shape.");
+        ...(legacyRecipientProjection ? [] : ["recipient_identities"]),
+      ];
+      if (!hasExactKeys(candidate, candidateKeys)) throw new Error("A conditional reserve candidate has an unsupported shape.");
       if (boundedText(candidate.owner, "reserve owner", 16) !== viewerSide ||
           candidate.state !== "conditional" || candidate.allocation_status !== "unresolved" ||
           boundedText(candidate.unresolved_reason, "reserve blocker") === "" ||
@@ -209,15 +212,67 @@ function validateOwnState(own, viewerSide, schema) {
         return copied;
       });
       if (alternatives[0].kind === alternatives[1].kind) throw new Error("A conditional reserve repeats an alternative.");
+      const recipientIdentities = legacyRecipientProjection
+        ? []
+        : (() => {
+          if (!Array.isArray(candidate.recipient_identities) || candidate.recipient_identities.length < 2) {
+            throw new Error("A verified recipient projection needs two distinct opening units.");
+          }
+          const recipients = candidate.recipient_identities.map((recipient) => {
+            if (!hasExactKeys(recipient, [
+              "unit_id", "side", "owner", "id_code", "identity_status", "opening_status", "assigned_parent",
+              "current_strength_status", "location_id", "source_pointer", "oa_formation_id",
+            ])) throw new Error("A reserve recipient identity has an unsupported shape.");
+            const sourcePointer = boundedText(recipient.source_pointer, "recipient source pointer");
+            if (!/^\/sides\/axis\/deployments\/\d+\/units\/0$/.test(sourcePointer) ||
+                recipient.side !== "axis" || recipient.owner !== "it" ||
+                recipient.identity_status !== "verified-opening-recipient-identity-only" ||
+                recipient.opening_status !== "deployed" || recipient.assigned_parent !== null ||
+                recipient.current_strength_status !== "not-derived" ||
+                ["ss", "tt", "uu"].includes(recipient.id_code)) {
+              throw new Error("A reserve recipient identity is not a verified Land-only opening unit.");
+            }
+            return {
+              unit_id: boundedId(recipient.unit_id, "recipient unit ID"),
+              side: recipient.side,
+              owner: recipient.owner,
+              id_code: boundedId(recipient.id_code, "recipient unit code"),
+              identity_status: recipient.identity_status,
+              opening_status: recipient.opening_status,
+              assigned_parent: null,
+              current_strength_status: recipient.current_strength_status,
+              location_id: boundedId(recipient.location_id, "recipient opening location"),
+              source_pointer: sourcePointer,
+              oa_formation_id: boundedId(recipient.oa_formation_id, "recipient OA formation ID"),
+            };
+          });
+          if (new Set(recipients.map(({ unit_id }) => unit_id)).size !== recipients.length ||
+              new Set(recipients.map(({ source_pointer }) => source_pointer)).size !== recipients.length) {
+            throw new Error("The reserve recipient projection repeats a unit or source row.");
+          }
+          return recipients;
+        })();
       const source = candidate.source;
-      if (!hasExactKeys(source, ["scenario_path", "scenario_sha256", "places_path", "places_sha256", "map_path", "map_sha256"])) {
+      const sourceKeys = legacyRecipientProjection
+        ? ["scenario_path", "scenario_sha256", "places_path", "places_sha256", "map_path", "map_sha256"]
+        : ["scenario_path", "scenario_sha256", "rule_path", "rule_sha256", "oa_path", "oa_sha256", "places_path", "places_sha256", "map_path", "map_sha256"];
+      if (!hasExactKeys(source, sourceKeys)) {
         throw new Error("A conditional reserve source binding is invalid.");
       }
       const normalizedSource = {};
       for (const key of ["scenario_path", "places_path", "map_path"]) normalizedSource[key] = boundedText(source[key], "reserve source path");
+      if (!legacyRecipientProjection) {
+        for (const key of ["rule_path", "oa_path"]) normalizedSource[key] = boundedText(source[key], "reserve source path");
+      }
       for (const key of ["scenario_sha256", "places_sha256", "map_sha256"]) {
         if (typeof source[key] !== "string" || !/^[0-9a-f]{64}$/.test(source[key])) throw new Error("A reserve source digest is invalid.");
         normalizedSource[key] = source[key];
+      }
+      if (!legacyRecipientProjection) {
+        for (const key of ["rule_sha256", "oa_sha256"]) {
+          if (typeof source[key] !== "string" || !/^[0-9a-f]{64}$/.test(source[key])) throw new Error("A reserve source digest is invalid.");
+          normalizedSource[key] = source[key];
+        }
       }
       const sourcePointer = boundedText(candidate.source_pointer, "reserve source pointer");
       if (!/^\/sides\/[a-z]+\/special\/\d+$/.test(sourcePointer)) throw new Error("A reserve source pointer is invalid.");
@@ -239,6 +294,7 @@ function validateOwnState(own, viewerSide, schema) {
         fuelled: true,
         active: false,
         alternatives,
+        ...(legacyRecipientProjection ? {} : { recipient_identities: recipientIdentities }),
         source: normalizedSource,
       };
     })

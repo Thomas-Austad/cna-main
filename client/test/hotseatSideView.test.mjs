@@ -75,9 +75,27 @@ test("shows an own conditional reserve without activating either branch", () => 
           { kind: "synthetic-recipient-branch", points: 2, points_per_recipient: 1, recipient_count: 2, composition_limits_ignored: true },
           { kind: "synthetic-reserve-branch", points: 2, replacement_class: "synthetic-class", trained: true, fuelled: true },
         ],
+        recipient_identities: [
+          {
+            unit_id: "unit:it:synthetic-one", side: "axis", owner: "it", id_code: "r",
+            identity_status: "verified-opening-recipient-identity-only", opening_status: "deployed",
+            assigned_parent: null, current_strength_status: "not-derived", location_id: "B0001",
+            source_pointer: "/sides/axis/deployments/0/units/0", oa_formation_id: "synthetic-garrison",
+          },
+          {
+            unit_id: "unit:it:synthetic-two", side: "axis", owner: "it", id_code: "dd",
+            identity_status: "verified-opening-recipient-identity-only", opening_status: "deployed",
+            assigned_parent: null, current_strength_status: "not-derived", location_id: "C0002",
+            source_pointer: "/sides/axis/deployments/1/units/0", oa_formation_id: "synthetic-garrison",
+          },
+        ],
         source: {
           scenario_path: "data/scenarios/synthetic.json",
           scenario_sha256: "a".repeat(64),
+          rule_path: "rules/scenarios/synthetic.md",
+          rule_sha256: "d".repeat(64),
+          oa_path: "data/oa/it.json",
+          oa_sha256: "e".repeat(64),
           places_path: "data/map/synthetic-places.json",
           places_sha256: "b".repeat(64),
           map_path: "data/map/synthetic-map.json",
@@ -90,6 +108,24 @@ test("shows an own conditional reserve without activating either branch", () => 
   assert.deepEqual(parsed, v3);
   assert.equal(parsed.own.conditional_opening_reserve_candidates[0].active, false);
   assert.equal(parsed.own.conditional_opening_reserve_candidates[0].selected_alternative, null);
+  assert.equal(parsed.own.conditional_opening_reserve_candidates[0].recipient_identities.length, 2);
+  assert.equal(parsed.own.conditional_opening_reserve_candidates[0].recipient_identities[0].current_strength_status, "not-derived");
+  const legacy = structuredClone(v3);
+  delete legacy.own.conditional_opening_reserve_candidates[0].recipient_identities;
+  for (const field of ["rule_path", "rule_sha256", "oa_path", "oa_sha256"]) {
+    delete legacy.own.conditional_opening_reserve_candidates[0].source[field];
+  }
+  assert.deepEqual(parseHotseatSideView(legacy, "axis"), legacy);
+  const duplicate = structuredClone(v3);
+  duplicate.own.conditional_opening_reserve_candidates[0].recipient_identities[1].unit_id =
+    duplicate.own.conditional_opening_reserve_candidates[0].recipient_identities[0].unit_id;
+  assert.throws(() => parseHotseatSideView(duplicate, "axis"), /repeats a unit/);
+  const wrongSide = structuredClone(v3);
+  wrongSide.own.conditional_opening_reserve_candidates[0].recipient_identities[1].side = "cw";
+  assert.throws(() => parseHotseatSideView(wrongSide, "axis"), /not a verified Land-only/);
+  const forgedStrength = structuredClone(v3);
+  forgedStrength.own.conditional_opening_reserve_candidates[0].recipient_identities[1].current_toe_points = 9;
+  assert.throws(() => parseHotseatSideView(forgedStrength, "axis"), /unsupported shape/);
   assert.throws(() => parseHotseatSideView({
     ...v3,
     own: {

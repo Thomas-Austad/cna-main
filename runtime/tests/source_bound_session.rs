@@ -473,7 +473,48 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     assert_eq!(reserve["trained"], true);
     assert_eq!(reserve["fuelled"], true);
     assert_eq!(reserve["points"], 2);
+    assert_eq!(reserve["schema_version"], 2);
     assert_eq!(reserve["alternatives"].as_array().unwrap().len(), 2);
+    let recipient_identities = reserve["recipient_identities"]
+        .as_array()
+        .expect("source-verified recipient identity subset");
+    assert!(recipient_identities.len() >= 2);
+    let recipient_ids = recipient_identities
+        .iter()
+        .map(|identity| {
+            assert_eq!(identity["side"], "axis");
+            assert_eq!(identity["owner"], "it");
+            assert_eq!(
+                identity["identity_status"],
+                "verified-opening-recipient-identity-only"
+            );
+            assert_eq!(identity["opening_status"], "deployed");
+            assert_eq!(identity["assigned_parent"], Value::Null);
+            assert_eq!(identity["current_strength_status"], "not-derived");
+            assert!(identity.get("current_toe_points").is_none());
+            assert!(identity.get("maximum_toe_points").is_none());
+            assert!(identity["id_code"].as_str().is_some());
+            assert!(identity["oa_formation_id"].as_str().is_some());
+            assert!(
+                identity["source_pointer"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("/sides/axis/deployments/")
+            );
+            identity["unit_id"].as_str().unwrap().to_owned()
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(
+        recipient_ids.len() >= 2,
+        "recipients must be distinct units"
+    );
+    assert_eq!(
+        reserve["source"]["rule_path"],
+        "rules/scenarios/10-the-italians.md"
+    );
+    assert!(reserve["source"]["rule_sha256"].as_str().is_some());
+    assert_eq!(reserve["source"]["oa_path"], "data/oa/it.json");
+    assert!(reserve["source"]["oa_sha256"].as_str().is_some());
     assert!(
         selection
             .initial_supplies
@@ -613,6 +654,7 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
             && candidate["allocation_status"] == "unresolved"
             && candidate["trained"] == true
             && candidate["fuelled"] == true
+            && candidate["recipient_identities"].as_array().unwrap().len() >= 2
     }));
     assert!(
         initial_supplies
@@ -712,6 +754,61 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         capture_tree(&tampered_source_save).expect("capture after reserve source rejection"),
         tampered_source_before
     );
+    for (case, replacement) in [
+        ("duplicate-recipient", Value::Null),
+        ("wrong-recipient-side", Value::String("cw".to_owned())),
+        (
+            "forged-strength-status",
+            Value::String("verified".to_owned()),
+        ),
+    ] {
+        let tampered_recipient_save = temporary.path().join(format!("tampered-{case}"));
+        let tampered_recipient_before = copy_with_snapshot_mutation(
+            &initial_bytes,
+            &snapshot_relative,
+            &tampered_recipient_save,
+            |forged| {
+                let identities = {
+                    let identities =
+                        forged["initial_state"]["policy"]["conditional_opening_reserve_candidates"]
+                            [0]["recipient_identities"]
+                            .as_array_mut()
+                            .expect("candidate recipient identity array");
+                    if case == "duplicate-recipient" {
+                        let first = identities[0]["unit_id"].clone();
+                        identities[1]["unit_id"] = first;
+                    } else {
+                        let field = if case == "wrong-recipient-side" {
+                            "side"
+                        } else {
+                            "current_strength_status"
+                        };
+                        identities[1][field] = replacement.clone();
+                    }
+                    identities.clone()
+                };
+                forged["state"]["policy"]["conditional_opening_reserve_candidates"][0]["recipient_identities"] =
+                    identities.into();
+            },
+        );
+        let rejected_recipient = invoke_hotseat(
+            &tampered_recipient_save,
+            &contract_path,
+            &selection,
+            "source-hotseat-open",
+            &[],
+        );
+        assert!(
+            !rejected_recipient.status.success(),
+            "tampered recipient identity {case} must fail closed"
+        );
+        assert_eq!(
+            capture_tree(&tampered_recipient_save)
+                .expect("capture after recipient identity rejection"),
+            tampered_recipient_before,
+            "tampered recipient identity {case} must not rewrite the save"
+        );
+    }
     let contract_bytes = fs::read(&contract_path).expect("capture original reserve contract");
     let mut altered_contract: Value =
         serde_json::from_slice(&contract_bytes).expect("parse original reserve contract");
@@ -2024,6 +2121,19 @@ fn assert_hotseat_side_view(
             assert!(
                 !serialized.contains(protected),
                 "side view must not disclose the other side's reserve details"
+            );
+        }
+        for identity in candidate["recipient_identities"]
+            .as_array()
+            .expect("source-verified recipient identities")
+        {
+            assert!(
+                !serialized.contains(identity["unit_id"].as_str().expect("unit identity")),
+                "side view must not disclose an opponent recipient identity"
+            );
+            assert!(
+                !serialized.contains(identity["location_id"].as_str().expect("opening hex")),
+                "side view must not disclose an opponent recipient location"
             );
         }
     }

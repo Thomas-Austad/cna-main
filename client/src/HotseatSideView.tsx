@@ -177,6 +177,20 @@ export function HotseatSideView() {
                         <span>
                           Source {candidate.rule_reference} · {candidate.source_pointer} · map {candidate.location.hex_id}
                         </span>
+                        {(candidate.recipient_identities?.length ?? 0) > 0 && (
+                          <>
+                            <span>
+                              Verified subset of supported fixed opening rows; this list is not complete. Current strength, co-location, and allocation legality remain unverified.
+                            </span>
+                            <ul>
+                              {candidate.recipient_identities?.map((recipient) => (
+                                <li key={recipient.unit_id}>
+                                  {recipient.unit_id} · {recipient.location_id} · {recipient.oa_formation_id}
+                                </li>
+                              ))}
+                            </ul>
+                          </>
+                        )}
                         <ul>
                           {candidate.alternatives.map((alternative) => (
                             <li key={alternative.kind}>{alternative.kind} · {alternative.points} points</li>

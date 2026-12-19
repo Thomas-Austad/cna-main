@@ -29,7 +29,8 @@ const HOTSEAT_CONTRACT_KIND: &str =
     "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7";
 const HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION: u64 = 1;
 const HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 1;
-const HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION: u64 = 1;
+const HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION: u64 = 2;
+const LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION: u64 = 1;
 const LEGACY_HOTSEAT_V6_VERSION: u64 = 6;
 const LEGACY_HOTSEAT_V6_KIND: &str =
     "cna.setup.two-side-fixed-selection-groups-initial-units-and-supply.v6";
@@ -150,7 +151,27 @@ pub(crate) struct VerifiedConditionalOpeningReserveCandidate {
     pub(crate) fuelled: bool,
     pub(crate) active: bool,
     pub(crate) alternatives: Vec<VerifiedConditionalReserveAlternative>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) recipient_identities: Vec<VerifiedConditionalReserveRecipientIdentity>,
     pub(crate) source: VerifiedConditionalReserveSource,
+}
+
+/// A verified opening-unit identity eligible under §60.31's broad recipient
+/// wording. This deliberately carries no current or maximum TOE values.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VerifiedConditionalReserveRecipientIdentity {
+    pub(crate) unit_id: String,
+    pub(crate) side: String,
+    pub(crate) owner: String,
+    pub(crate) id_code: String,
+    pub(crate) identity_status: String,
+    pub(crate) opening_status: String,
+    pub(crate) assigned_parent: Option<String>,
+    pub(crate) current_strength_status: String,
+    pub(crate) location_id: String,
+    pub(crate) source_pointer: String,
+    pub(crate) oa_formation_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,6 +207,14 @@ pub(crate) struct VerifiedConditionalReserveAlternative {
 pub(crate) struct VerifiedConditionalReserveSource {
     pub(crate) scenario_path: String,
     pub(crate) scenario_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) rule_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) rule_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) oa_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) oa_sha256: Option<String>,
     pub(crate) places_path: String,
     pub(crate) places_sha256: String,
     pub(crate) map_path: String,
@@ -2036,12 +2065,73 @@ fn validate_conditional_opening_reserve_candidates(
     let location = HexId::new(candidate.location.hex_id.clone())
         .map_err(|error| format!("conditional reserve map location is invalid: {error}"))?;
     let _ = location;
+    let recipient_identities_valid = match candidate.schema_version {
+        LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION => {
+            candidate.recipient_identities.is_empty()
+                && candidate.source.rule_path.is_none()
+                && candidate.source.rule_sha256.is_none()
+                && candidate.source.oa_path.is_none()
+                && candidate.source.oa_sha256.is_none()
+        }
+        HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION => {
+            let mut identities = BTreeSet::new();
+            let mut pointers = BTreeSet::new();
+            candidate.recipient_identities.len() >= 2
+                && candidate.recipient_identities.iter().all(|identity| {
+                    let pointer_index = identity
+                        .source_pointer
+                        .strip_prefix("/sides/axis/deployments/")
+                        .and_then(|rest| rest.strip_suffix("/units/0"));
+                    let pointer_valid = pointer_index.is_some_and(|index| {
+                        !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
+                    });
+                    let location_valid = HexId::new(identity.location_id.clone()).is_ok();
+                    let formation_valid = !identity.oa_formation_id.is_empty()
+                        && identity.oa_formation_id.bytes().all(|byte| {
+                            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                        });
+                    let code_valid = !identity.id_code.is_empty()
+                        && identity
+                            .id_code
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
+                    pointer_valid
+                        && location_valid
+                        && formation_valid
+                        && code_valid
+                        && is_valid_unit_id(&identity.unit_id)
+                        && identity.side == "axis"
+                        && identity.owner == "it"
+                        && identity.identity_status == "verified-opening-recipient-identity-only"
+                        && identity.opening_status == "deployed"
+                        && identity.assigned_parent.is_none()
+                        && identity.current_strength_status == "not-derived"
+                        && identity.id_code != "ss"
+                        && identity.id_code != "tt"
+                        && identity.id_code != "uu"
+                        && identities.insert(identity.unit_id.clone())
+                        && pointers.insert(identity.source_pointer.clone())
+                })
+        }
+        _ => false,
+    };
+    if !recipient_identities_valid {
+        return Err("conditional reserve recipient identity projection is invalid".to_owned());
+    }
     if candidate.schema_version != HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION
-        || candidate.candidate_id != "setup.axis.rule.60.31.autoblinda-40.reserve-candidate"
+        && candidate.schema_version != LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION
+    {
+        return Err("conditional reserve candidate schema is unsupported".to_owned());
+    }
+    if candidate.candidate_id != "setup.axis.rule.60.31.autoblinda-40.reserve-candidate"
         || candidate.owner != "axis"
         || candidate.state != "conditional"
         || candidate.allocation_status != "unresolved"
-        || candidate.unresolved_reason != "attachment-recipient-branch-not-yet-verifiable"
+        || (candidate.schema_version == LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION
+            && candidate.unresolved_reason != "attachment-recipient-branch-not-yet-verifiable")
+        || (candidate.schema_version == HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION
+            && candidate.unresolved_reason
+                != "recipient-identities-verified; attachment-not-selected-and-current-state-unresolved")
         || candidate.selected_alternative.is_some()
         || candidate.rule_reference != "CNA1979:60.31"
         || !source_pointer_valid
@@ -2057,7 +2147,12 @@ fn validate_conditional_opening_reserve_candidates(
         || !candidate.fuelled
         || candidate.active
         || candidate.alternatives.len() != 2
-        || attach.kind != "attach-to-distinct-units"
+    {
+        return Err(
+            "conditional reserve candidate is not a valid inactive §60.31 projection".to_owned(),
+        );
+    }
+    if attach.kind != "attach-to-distinct-units"
         || attach.points != 2
         || attach.points_per_recipient != Some(1)
         || attach.recipient_count != Some(2)
@@ -2073,16 +2168,36 @@ fn validate_conditional_opening_reserve_candidates(
         || reserve.replacement_class.as_deref() != Some("recce")
         || reserve.trained != Some(true)
         || reserve.fuelled != Some(true)
-        || candidate.source.scenario_path != scenario_source.path
+    {
+        return Err("conditional reserve alternatives do not match §60.31".to_owned());
+    }
+    if candidate.source.scenario_path != scenario_source.path
         || candidate.source.scenario_sha256 != *expected_source_sha
+        || (candidate.schema_version == HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION
+            && (candidate.source.rule_path.as_deref()
+                != Some("rules/scenarios/10-the-italians.md")
+                || !candidate
+                    .source
+                    .rule_sha256
+                    .as_deref()
+                    .is_some_and(|digest| is_lower_hex(digest, 64))
+                || candidate.source.oa_path.as_deref() != Some("data/oa/it.json")
+                || !candidate
+                    .source
+                    .oa_sha256
+                    .as_deref()
+                    .is_some_and(|digest| is_lower_hex(digest, 64))))
+        || (candidate.schema_version == LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION
+            && (candidate.source.rule_path.is_some()
+                || candidate.source.rule_sha256.is_some()
+                || candidate.source.oa_path.is_some()
+                || candidate.source.oa_sha256.is_some()))
         || candidate.source.places_path != "data/map/places.json"
         || !is_lower_hex(&candidate.source.places_sha256, 64)
         || candidate.source.map_path != "data/map/hexes.json"
         || !is_lower_hex(&candidate.source.map_sha256, 64)
     {
-        return Err(
-            "conditional reserve candidate is not a valid inactive §60.31 projection".to_owned(),
-        );
+        return Err("conditional reserve source provenance is invalid".to_owned());
     }
     Ok(())
 }

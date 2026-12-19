@@ -8,13 +8,15 @@ module mode. Schema v4 adds directly authored fixed multi-unit rows as one atomi
 setup fact. Schema v5 adds a narrowly source-derived projection for supported
 explicit understrength marks; v6 adds a separately typed, source-derived
 opening supply-stock projection; v7 adds conditional opening reserve candidates
-without activating stock or selecting a player branch. No schema establishes
+and a nested source-verified recipient-identity projection without activating
+stock or selecting a player branch. No schema establishes
 that the whole scenario setup is valid or ready to start.
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import re
 import sys
@@ -41,7 +43,8 @@ HOTSEAT_CONTRACT_SCHEMA_VERSION = 7
 HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7"
 HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION = 1
 HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 1
-HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 1
+HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 2
+LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 1
 LEGACY_HOTSEAT_V6_SCHEMA_VERSION = 6
 LEGACY_HOTSEAT_V6_KIND = (
     "cna.setup.two-side-fixed-selection-groups-initial-units-and-supply.v6"
@@ -896,6 +899,7 @@ def _derive_hotseat_contract(
         source_document,
         first["source"],
         bundle_manifest,
+        side_inputs["axis"]["requirements"],
         root=root,
     )
     body: dict[str, Any] = {
@@ -935,11 +939,38 @@ def verify_hotseat_contract(
 ) -> str:
     """Recompute both sides, groups, bundle pins, and digest from source."""
     expected = _derive_hotseat_contract(selection, **source_inputs)
-    if contract != expected:
-        raise SetupContractError(
-            "contract differs from the recomputed source-backed hotseat result"
+    if contract == expected:
+        return expected["contract_sha256"]
+    legacy_v7 = _legacy_hotseat_v7_reserve_candidate_contract(expected)
+    if legacy_v7 is not None and contract == legacy_v7:
+        return legacy_v7["contract_sha256"]
+    raise SetupContractError(
+        "contract differs from the recomputed source-backed hotseat result"
+    )
+
+
+def _legacy_hotseat_v7_reserve_candidate_contract(
+    current: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Reconstruct the prior nested reserve-candidate v1 projection exactly."""
+    candidates = current.get("conditional_opening_reserve_candidates")
+    if not isinstance(candidates, list) or len(candidates) != 1:
+        return None
+    legacy = copy.deepcopy(current)
+    candidate = legacy["conditional_opening_reserve_candidates"][0]
+    if candidate.get("schema_version") != HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION:
+        return None
+    candidate["schema_version"] = LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION
+    candidate["unresolved_reason"] = "attachment-recipient-branch-not-yet-verifiable"
+    candidate.pop("recipient_identities", None)
+    for key in ("rule_path", "rule_sha256", "oa_path", "oa_sha256"):
+        candidate["source"].pop(key, None)
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(
+            {key: value for key, value in legacy.items() if key != "contract_sha256"}
         )
-    return expected["contract_sha256"]
+    )
+    return legacy
 
 
 def _hotseat_fixed_hex_ids(contract: dict[str, Any]) -> list[str]:
@@ -966,6 +997,7 @@ def _derive_conditional_opening_reserve_candidates(
     scenario: dict[str, Any],
     scenario_source: dict[str, Any],
     bundle: dict[str, Any],
+    axis_requirements: list[dict[str, Any]] | None = None,
     *,
     root: Path,
 ) -> list[dict[str, Any]]:
@@ -1064,6 +1096,146 @@ def _derive_conditional_opening_reserve_candidates(
             "§60.31 reserve place does not resolve to its unique verified opening map cell"
         )
 
+    rule_path = "rules/scenarios/10-the-italians.md"
+    _rule_bytes, rule_ledger = _verified_bundle_bytes(
+        bundle, root, rule_path, "§60.31 rule reference"
+    )
+    oa_path = "data/oa/it.json"
+    oa_bytes, oa_ledger = _verified_bundle_bytes(
+        bundle, root, oa_path, "§60.31 Italian order of appearance"
+    )
+    try:
+        oa_manifest.check_output(
+            root.resolve() / "docs/data/oa-manifest.json",
+            root.resolve() / "vendor/cna/data",
+        )
+        oa_catalog = oa_manifest.load_catalog(root.resolve() / "vendor/cna/data")
+    except oa_manifest.OAManifestError as exc:
+        raise SetupContractError(
+            f"§60.31 recipient organization catalog is unavailable: {exc}"
+        ) from exc
+    if oa_catalog.source_pin != bundle.get("source_pin"):
+        raise SetupContractError(
+            "§60.31 recipient organization catalog and bundle pins differ"
+        )
+    oa_document = _strict_json_bytes(oa_bytes, "§60.31 Italian order of appearance")
+    if not isinstance(oa_document.get("formations"), list):
+        raise SetupContractError("§60.31 Italian order of appearance is malformed")
+    oa_by_id = {record.unit_id: record for record in oa_catalog.records}
+    if len(oa_by_id) != len(oa_catalog.records):
+        raise SetupContractError("§60.31 organization catalog has duplicate unit IDs")
+
+    axis = scenario.get("sides", {}).get("axis")
+    deployments = axis.get("deployments") if isinstance(axis, dict) else None
+    if not isinstance(deployments, list):
+        raise SetupContractError("§60.31 opening Axis roster is absent")
+    requirement_by_unit: dict[str, dict[str, Any]] = {}
+    for requirement in axis_requirements or []:
+        unit_id = requirement.get("unit_id")
+        if not isinstance(unit_id, str) or unit_id in requirement_by_unit:
+            raise SetupContractError(
+                "§60.31 verified Axis setup requirements contain duplicate units"
+            )
+        requirement_by_unit[unit_id] = requirement
+
+    source_unit_counts: dict[str, int] = {}
+    for side_name in sorted(SIDES):
+        side = scenario.get("sides", {}).get(side_name)
+        rows = side.get("deployments") if isinstance(side, dict) else None
+        if not isinstance(rows, list):
+            continue
+        for deployment in rows:
+            units = deployment.get("units") if isinstance(deployment, dict) else None
+            if not isinstance(units, list):
+                continue
+            for unit_ref in units:
+                unit_id = unit_ref.get("unit") if isinstance(unit_ref, dict) else None
+                if isinstance(unit_id, str):
+                    source_unit_counts[unit_id] = source_unit_counts.get(unit_id, 0) + 1
+
+    place_locations = _verified_single_cell_named_places(bundle, root)
+    recipient_identities: list[dict[str, Any]] = []
+    for deployment_index, deployment in enumerate(deployments):
+        if not isinstance(deployment, dict):
+            continue
+        unit_refs = deployment.get("units")
+        placement = deployment.get("placement")
+        if not isinstance(unit_refs, list) or len(unit_refs) != 1:
+            continue
+        unit_ref = unit_refs[0]
+        unit_id = unit_ref.get("unit") if isinstance(unit_ref, dict) else None
+        if (
+            not isinstance(unit_id, str)
+            or set(unit_ref) != {"unit"}
+            or source_unit_counts.get(unit_id) != 1
+            or unit_id not in requirement_by_unit
+        ):
+            continue
+        record = oa_by_id.get(unit_id)
+        if (
+            record is None
+            or record.nation != "it"
+            or record.payload.get("arrives") != "deployed"
+            or record.payload.get("parent") is not None
+            or "parent" not in record.payload
+            or record.payload.get("shifts")
+            or record.special_kind is not None
+            or record.payload.get("echelon") is not None
+            or not isinstance(record.payload.get("id_code"), str)
+            or record.payload.get("id_code") in {"ss", "tt", "uu"}
+        ):
+            # §32.81 removes Italian AA units from Land-only play. Other
+            # cases remain outside this deliberately narrow identity subset.
+            continue
+        if not isinstance(placement, dict):
+            continue
+        recipient_location_id: str | None = None
+        if (
+            set(placement) == {"hexes"}
+            and isinstance(placement["hexes"], list)
+            and len(placement["hexes"]) == 1
+            and isinstance(placement["hexes"][0], str)
+            and HEX_ID.fullmatch(placement["hexes"][0])
+        ):
+            recipient_location_id = placement["hexes"][0]
+        elif set(placement) == {"place"} and isinstance(placement["place"], str):
+            place_id_for_unit = re.sub(
+                r"[^a-z0-9]+", "-", placement["place"].lower()
+            ).strip("-")
+            mapped_place = place_locations.get(place_id_for_unit)
+            if mapped_place is not None:
+                recipient_location_id = mapped_place[1]
+        requirement = requirement_by_unit.get(unit_id)
+        if (
+            recipient_location_id is None
+            or requirement is None
+            or requirement.get("location")
+            != {"kind": "fixed-hex", "id": recipient_location_id}
+        ):
+            continue
+        recipient_identities.append(
+            {
+                "unit_id": unit_id,
+                "side": "axis",
+                "owner": record.nation,
+                "id_code": record.payload["id_code"],
+                "identity_status": "verified-opening-recipient-identity-only",
+                "opening_status": "deployed",
+                "assigned_parent": None,
+                "current_strength_status": "not-derived",
+                "location_id": recipient_location_id,
+                "source_pointer": f"/sides/axis/deployments/{deployment_index}/units/0",
+                "oa_formation_id": record.formation_id,
+            }
+        )
+    recipient_identities.sort(key=lambda item: item["unit_id"])
+    if len(recipient_identities) < 2 or len(
+        {item["unit_id"] for item in recipient_identities}
+    ) != len(recipient_identities):
+        raise SetupContractError(
+            "§60.31 requires at least two distinct source-verified opening recipient identities"
+        )
+
     points = {"Two": 2}[match.group("points")]
     source_pointer = f"/sides/axis/special/{index}"
     return [
@@ -1073,7 +1245,7 @@ def _derive_conditional_opening_reserve_candidates(
             "owner": "axis",
             "state": "conditional",
             "allocation_status": "unresolved",
-            "unresolved_reason": "attachment-recipient-branch-not-yet-verifiable",
+            "unresolved_reason": "recipient-identities-verified; attachment-not-selected-and-current-state-unresolved",
             "selected_alternative": None,
             "rule_reference": "CNA1979:60.31",
             "source_pointer": source_pointer,
@@ -1106,9 +1278,14 @@ def _derive_conditional_opening_reserve_candidates(
                     "fuelled": True,
                 },
             ],
+            "recipient_identities": recipient_identities,
             "source": {
                 "scenario_path": scenario_path,
                 "scenario_sha256": scenario_ledger["sha256"],
+                "rule_path": rule_path,
+                "rule_sha256": rule_ledger["sha256"],
+                "oa_path": oa_path,
+                "oa_sha256": oa_ledger["sha256"],
                 "places_path": MAP_PLACES_PATH,
                 "places_sha256": places_ledger["sha256"],
                 "map_path": MAP_HEXES_PATH,
@@ -2400,35 +2577,41 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
-                previous_v6_named = _legacy_hotseat_v6_contract(computed)
-                previous_v6_without_named, _previous_bundle = (
-                    _produce_hotseat_from_project(selection, include_named_places=False)
-                )
-                previous_v6_without_named = _legacy_hotseat_v6_contract(
-                    previous_v6_without_named
-                )
-                previous_v5_named = _legacy_hotseat_v5_contract(previous_v6_named)
-                previous_v5_without_named = _legacy_hotseat_v5_contract(
-                    previous_v6_without_named
-                )
-                legacy_v4 = _legacy_hotseat_v4_contract(previous_v5_without_named)
-                legacy_v3 = _legacy_hotseat_v3_contract(legacy_v4)
-                if submitted == previous_v6_named:
-                    verified = previous_v6_named
-                elif submitted == previous_v6_without_named:
-                    verified = previous_v6_without_named
-                elif submitted == previous_v5_named:
-                    verified = previous_v5_named
-                elif submitted == previous_v5_without_named:
-                    verified = previous_v5_without_named
-                elif submitted == legacy_v4:
-                    verified = legacy_v4
-                elif submitted == legacy_v3:
-                    verified = legacy_v3
+                legacy_v7 = _legacy_hotseat_v7_reserve_candidate_contract(computed)
+                if legacy_v7 is not None and submitted == legacy_v7:
+                    verified = legacy_v7
                 else:
-                    raise SetupContractError(
-                        "contract differs from the recomputed source-backed hotseat result"
+                    previous_v6_named = _legacy_hotseat_v6_contract(computed)
+                    previous_v6_without_named, _previous_bundle = (
+                        _produce_hotseat_from_project(
+                            selection, include_named_places=False
+                        )
                     )
+                    previous_v6_without_named = _legacy_hotseat_v6_contract(
+                        previous_v6_without_named
+                    )
+                    previous_v5_named = _legacy_hotseat_v5_contract(previous_v6_named)
+                    previous_v5_without_named = _legacy_hotseat_v5_contract(
+                        previous_v6_without_named
+                    )
+                    legacy_v4 = _legacy_hotseat_v4_contract(previous_v5_without_named)
+                    legacy_v3 = _legacy_hotseat_v3_contract(legacy_v4)
+                    if submitted == previous_v6_named:
+                        verified = previous_v6_named
+                    elif submitted == previous_v6_without_named:
+                        verified = previous_v6_without_named
+                    elif submitted == previous_v5_named:
+                        verified = previous_v5_named
+                    elif submitted == previous_v5_without_named:
+                        verified = previous_v5_without_named
+                    elif submitted == legacy_v4:
+                        verified = legacy_v4
+                    elif submitted == legacy_v3:
+                        verified = legacy_v3
+                    else:
+                        raise SetupContractError(
+                            "contract differs from the recomputed source-backed hotseat result"
+                        )
             if args.resolve_map_cells:
                 cells, map_record = _resolve_hotseat_map_cells(verified, bundle, ROOT)
                 if verified["schema_version"] in {

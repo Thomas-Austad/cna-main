@@ -57,9 +57,26 @@ type HotseatSideViewBase = {
       trained?: boolean;
       fuelled?: boolean;
     }>;
+    recipient_identities?: Array<{
+      unit_id: string;
+      side: "axis";
+      owner: "it";
+      id_code: string;
+      identity_status: "verified-opening-recipient-identity-only";
+      opening_status: "deployed";
+      assigned_parent: null;
+      current_strength_status: "not-derived";
+      location_id: string;
+      source_pointer: string;
+      oa_formation_id: string;
+    }>;
     source: {
       scenario_path: string;
       scenario_sha256: string;
+      rule_path?: string;
+      rule_sha256?: string;
+      oa_path?: string;
+      oa_sha256?: string;
       places_path: string;
       places_sha256: string;
       map_path: string;

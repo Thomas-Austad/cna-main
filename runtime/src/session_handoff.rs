@@ -517,12 +517,18 @@ fn validate_conditional_opening_reserve_candidates(
         );
     }
     if candidates.iter().any(|candidate| {
-        candidate.schema_version != 1
+        !valid_reserve_recipient_identity_projection(candidate)
+            || !matches!(candidate.schema_version, 1 | 2)
             || candidate.candidate_id != "setup.axis.rule.60.31.autoblinda-40.reserve-candidate"
             || candidate.owner != "axis"
             || candidate.state != "conditional"
             || candidate.allocation_status != "unresolved"
-            || candidate.unresolved_reason != "attachment-recipient-branch-not-yet-verifiable"
+            || (candidate.schema_version == 1
+                && candidate.unresolved_reason
+                    != "attachment-recipient-branch-not-yet-verifiable")
+            || (candidate.schema_version == 2
+                && candidate.unresolved_reason
+                    != "recipient-identities-verified; attachment-not-selected-and-current-state-unresolved")
             || candidate.selected_alternative.is_some()
             || candidate.rule_reference != "CNA1979:60.31"
             || candidate.replacement_class != "recce"
@@ -538,6 +544,25 @@ fn validate_conditional_opening_reserve_candidates(
             || !candidate.fuelled
             || candidate.alternatives.len() != 2
             || candidate.source.scenario_path != "data/scenarios/grazianis-offensive.json"
+            || (candidate.schema_version == 2
+                && (candidate.source.rule_path.as_deref()
+                    != Some("rules/scenarios/10-the-italians.md")
+                    || !candidate
+                        .source
+                        .rule_sha256
+                        .as_deref()
+                        .is_some_and(|digest| is_lower_hex(digest, 64))
+                    || candidate.source.oa_path.as_deref() != Some("data/oa/it.json")
+                    || !candidate
+                        .source
+                        .oa_sha256
+                        .as_deref()
+                        .is_some_and(|digest| is_lower_hex(digest, 64))))
+            || (candidate.schema_version == 1
+                && (candidate.source.rule_path.is_some()
+                    || candidate.source.rule_sha256.is_some()
+                    || candidate.source.oa_path.is_some()
+                    || candidate.source.oa_sha256.is_some()))
             || candidate.source.places_path != "data/map/places.json"
             || !candidate
                 .source
@@ -611,6 +636,52 @@ fn validate_conditional_opening_reserve_candidates(
         }
     }
     Ok(())
+}
+
+fn valid_reserve_recipient_identity_projection(
+    candidate: &VerifiedConditionalOpeningReserveCandidate,
+) -> bool {
+    match candidate.schema_version {
+        1 => candidate.recipient_identities.is_empty(),
+        2 => {
+            let mut unit_ids = BTreeSet::new();
+            let mut pointers = BTreeSet::new();
+            candidate.recipient_identities.len() >= 2
+                && candidate.recipient_identities.iter().all(|identity| {
+                    let pointer_index = identity
+                        .source_pointer
+                        .strip_prefix("/sides/axis/deployments/")
+                        .and_then(|rest| rest.strip_suffix("/units/0"));
+                    let pointer_valid = pointer_index.is_some_and(|index| {
+                        !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
+                    });
+                    let formation_valid = !identity.oa_formation_id.is_empty()
+                        && identity.oa_formation_id.bytes().all(|byte| {
+                            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                        });
+                    let code_valid = !identity.id_code.is_empty()
+                        && identity
+                            .id_code
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
+                    pointer_valid
+                        && is_valid_unit_id(&identity.unit_id)
+                        && is_valid_hex_id(&identity.location_id)
+                        && formation_valid
+                        && code_valid
+                        && identity.side == "axis"
+                        && identity.owner == "it"
+                        && identity.identity_status == "verified-opening-recipient-identity-only"
+                        && identity.opening_status == "deployed"
+                        && identity.assigned_parent.is_none()
+                        && identity.current_strength_status == "not-derived"
+                        && !matches!(identity.id_code.as_str(), "ss" | "tt" | "uu")
+                        && unit_ids.insert(identity.unit_id.clone())
+                        && pointers.insert(identity.source_pointer.clone())
+                })
+        }
+        _ => false,
+    }
 }
 
 fn validate_initial_supplies(
@@ -827,7 +898,24 @@ pub struct LocalHotseatConditionalReserveCandidate {
     pub fuelled: bool,
     pub active: bool,
     pub alternatives: Vec<LocalHotseatReserveAlternative>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recipient_identities: Vec<LocalHotseatReserveRecipientIdentity>,
     pub source: LocalHotseatReserveSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatReserveRecipientIdentity {
+    pub unit_id: String,
+    pub side: String,
+    pub owner: String,
+    pub id_code: String,
+    pub identity_status: String,
+    pub opening_status: String,
+    pub assigned_parent: Option<String>,
+    pub current_strength_status: String,
+    pub location_id: String,
+    pub source_pointer: String,
+    pub oa_formation_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -860,6 +948,14 @@ pub struct LocalHotseatReserveAlternative {
 pub struct LocalHotseatReserveSource {
     pub scenario_path: String,
     pub scenario_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oa_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oa_sha256: Option<String>,
     pub places_path: String,
     pub places_sha256: String,
     pub map_path: String,
@@ -1031,9 +1127,30 @@ impl SessionState {
                         fuelled: alternative.fuelled,
                     })
                     .collect(),
+                recipient_identities: candidate
+                    .recipient_identities
+                    .iter()
+                    .map(|identity| LocalHotseatReserveRecipientIdentity {
+                        unit_id: identity.unit_id.clone(),
+                        side: identity.side.clone(),
+                        owner: identity.owner.clone(),
+                        id_code: identity.id_code.clone(),
+                        identity_status: identity.identity_status.clone(),
+                        opening_status: identity.opening_status.clone(),
+                        assigned_parent: identity.assigned_parent.clone(),
+                        current_strength_status: identity.current_strength_status.clone(),
+                        location_id: identity.location_id.clone(),
+                        source_pointer: identity.source_pointer.clone(),
+                        oa_formation_id: identity.oa_formation_id.clone(),
+                    })
+                    .collect(),
                 source: LocalHotseatReserveSource {
                     scenario_path: candidate.source.scenario_path.clone(),
                     scenario_sha256: candidate.source.scenario_sha256.clone(),
+                    rule_path: candidate.source.rule_path.clone(),
+                    rule_sha256: candidate.source.rule_sha256.clone(),
+                    oa_path: candidate.source.oa_path.clone(),
+                    oa_sha256: candidate.source.oa_sha256.clone(),
                     places_path: candidate.source.places_path.clone(),
                     places_sha256: candidate.source.places_sha256.clone(),
                     map_path: candidate.source.map_path.clone(),
