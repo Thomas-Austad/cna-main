@@ -660,12 +660,9 @@ fn validate_hotseat_map_resolution(
     if cell_ids != expected_ids {
         return Err("hotseat map resolution has incomplete fixed-location coverage".to_owned());
     }
-    let registry = LocationNodeRegistry::new(
-        cells
-            .iter()
-            .map(|cell| LocationNode::Hex(cell.id.clone())),
-    )
-    .map_err(|error| format!("cannot build verified map location registry: {error}"))?;
+    let registry =
+        LocationNodeRegistry::new(cells.iter().map(|cell| LocationNode::Hex(cell.id.clone())))
+            .map_err(|error| format!("cannot build verified map location registry: {error}"))?;
     for location_id in expected_ids {
         let hex = HexId::new(location_id)
             .map_err(|error| format!("cannot construct expected hex identity: {error}"))?;

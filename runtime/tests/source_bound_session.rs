@@ -417,12 +417,9 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     let temporary = TestDirectory::new();
     let contract_path = temporary.path().join("verified-hotseat.json");
     let selection = produce_first_public_hotseat(root, &contract_path);
-    let verified_contract = verify_setup_hotseat_contract(
-        &contract_path,
-        &selection.scenario,
-        &selection.mode,
-    )
-    .expect("resolve hotseat cells from the verified bundle map");
+    let verified_contract =
+        verify_setup_hotseat_contract(&contract_path, &selection.scenario, &selection.mode)
+            .expect("resolve hotseat cells from the verified bundle map");
     let contract_document: Value = serde_json::from_slice(
         &fs::read(&contract_path).expect("read source-bound hotseat contract"),
     )
@@ -452,7 +449,10 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
             );
         }
     }
-    assert_eq!(verified_contract.map_cells().len(), expected_locations.len());
+    assert_eq!(
+        verified_contract.map_cells().len(),
+        expected_locations.len()
+    );
     let source_map: Value = serde_json::from_slice(
         &fs::read(root.join("vendor/cna/data/map/hexes.json")).expect("read pinned map cells"),
     )
