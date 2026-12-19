@@ -1465,6 +1465,28 @@ fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split(
     assert_failure_contains(&wrong_owner, "does not own setup requirement");
     assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
 
+    let wrong_location_requirement = HotseatRequirement {
+        id: group_id.to_owned(),
+        side: side.to_owned(),
+        value: "invalid-fixed-location".to_owned(),
+    };
+    let wrong_location = invoke_hotseat_with_identity(
+        &save_dir,
+        &contract_path,
+        "source-hotseat-record",
+        &selection.scenario,
+        &selection.mode,
+        &hotseat_record_arguments(
+            &wrong_location_requirement,
+            "truck-group-wrong-location",
+            0,
+            side,
+            &wrong_location_requirement.value,
+        ),
+    );
+    assert_failure_contains(&wrong_location, "is not allowed for setup requirement");
+    assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
+
     let group_record = invoke_hotseat_with_identity(
         &save_dir,
         &contract_path,
@@ -1476,22 +1498,21 @@ fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split(
     assert_success(&group_record, "record co-located source fixed group");
     let group_bytes = capture_tree(&save_dir).expect("capture group placement");
 
-    let bad_split = invoke_hotseat_with_identity(
-        &save_dir,
-        &contract_path,
-        "source-hotseat-record",
-        &selection.scenario,
-        &selection.mode,
-        &hotseat_record_arguments(
-            &split_requirement,
-            "truck-split-invalid",
-            1,
-            side,
-            "split-999-999",
-        ),
-    );
-    assert_failure_contains(&bad_split, "is not allowed for setup requirement");
-    assert_eq!(capture_tree(&save_dir).unwrap(), group_bytes);
+    for (request_id, invalid_split) in [
+        ("truck-split-underallocated", "split-0-0"),
+        ("truck-split-overallocated", "split-999-999"),
+    ] {
+        let bad_split = invoke_hotseat_with_identity(
+            &save_dir,
+            &contract_path,
+            "source-hotseat-record",
+            &selection.scenario,
+            &selection.mode,
+            &hotseat_record_arguments(&split_requirement, request_id, 1, side, invalid_split),
+        );
+        assert_failure_contains(&bad_split, "is not allowed for setup requirement");
+        assert_eq!(capture_tree(&save_dir).unwrap(), group_bytes);
+    }
 
     let accepted = invoke_hotseat_with_identity(
         &save_dir,

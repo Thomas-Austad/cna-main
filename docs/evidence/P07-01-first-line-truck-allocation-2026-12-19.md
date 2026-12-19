@@ -14,7 +14,7 @@ Rule references used by the derivation: `CNA1979:59.4`, `CNA1979:59.63`, `CNA197
 
 ## Verification
 
-- `cargo test --manifest-path runtime/Cargo.toml --locked --offline` — **29 passed** on Rust 1.100.1. This includes the compiled source-bound test that discovers the supported group from verified inputs, rejects premature/wrong-side/invalid/duplicate/stale records without save mutation, reopens the selected split in a separate process, checks side redaction, and confirms Start is still blocked.
+- `cargo test --manifest-path runtime/Cargo.toml --locked --offline` — **29 passed** on Rust 1.100.1. The compiled source-bound integration discovers the supported group from verified inputs, persists and reopens the selected split in a separate process, checks side redaction, and confirms Start is still blocked. After extending that test with explicit alternate-location, under-allocation and over-allocation negatives, the focused compiled integration was rerun — **1 passed**; the runtime implementation was unchanged after the full suite.
 - `.venv/bin/python -m pytest -q scripts/test_setup_contract.py` — **26 passed**.
 - `node --test client/test/setupProgressProjection.test.mjs client/test/hotseatSideView.test.mjs` — **12 passed**.
 - Ruff lint and format checks, `cargo fmt --all -- --check`, `cargo clippy --locked --offline --all-targets -- -D warnings`, and `git diff --check` — passed.
