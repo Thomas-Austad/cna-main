@@ -119,6 +119,8 @@ pub struct VerifiedSetupHotseat {
     document: Value,
     scenario_id: String,
     mode: String,
+    coverage_complete: bool,
+    start_eligible: bool,
     selections: Vec<VerifiedSetupSelection>,
     groups: Vec<VerifiedSetupAtomicGroup>,
     contract_sha256: String,
@@ -503,6 +505,16 @@ impl VerifiedSetupHotseat {
 
     pub fn mode(&self) -> &str {
         &self.mode
+    }
+
+    /// Whether the verified source contract says all setup rows are covered.
+    pub fn coverage_complete(&self) -> bool {
+        self.coverage_complete
+    }
+
+    /// Whether the verified source contract permits Start.
+    pub fn start_eligible(&self) -> bool {
+        self.start_eligible
     }
 
     pub fn selections(&self) -> &[VerifiedSetupSelection] {
@@ -2122,6 +2134,8 @@ fn validate_hotseat_contract_document(
         document,
         scenario_id: scenario_id.to_owned(),
         mode: mode.to_owned(),
+        coverage_complete: parsed.coverage.complete,
+        start_eligible: parsed.coverage.start_eligible,
         selections,
         groups,
         contract_sha256: parsed.contract_sha256,

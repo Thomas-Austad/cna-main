@@ -855,12 +855,42 @@ pub struct LocalHotseatSideView {
 pub struct LocalHotseatOwnState {
     pub required: usize,
     pub recorded: usize,
+    pub setup_coverage: LocalHotseatSetupCoverage,
+    pub readiness_reasons: Vec<LocalHotseatReadinessReason>,
     pub requirements: Vec<LocalHotseatRequirement>,
     pub fixed_groups: Vec<LocalHotseatFixedGroup>,
     pub initial_units: Vec<LocalHotseatInitialUnit>,
     pub initial_supplies: Vec<LocalHotseatInitialSupply>,
     pub conditional_opening_reserve_candidates: Vec<LocalHotseatConditionalReserveCandidate>,
     pub first_line_truck_splits: Vec<LocalHotseatFirstLineTruckSplit>,
+}
+
+/// Source-derived coverage for the selected side. The row counts describe the
+/// limited single-unit selector; fixed groups are counted separately so that
+/// unhandled rows are never represented as verified placements.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatSetupCoverage {
+    pub single_unit_deployment_rows: usize,
+    pub single_unit_supported_rows: usize,
+    pub single_unit_uninterpreted_rows: usize,
+    pub verified_fixed_groups: usize,
+    pub complete: bool,
+    pub start_eligible: bool,
+}
+
+/// A typed reason why the currently verified setup cannot be treated as ready.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalHotseatReadinessCode {
+    ModeledOpeningChoicePending,
+    KnownSourceChoiceUnresolved,
+    SetupCoverageUnverified,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatReadinessReason {
+    pub code: LocalHotseatReadinessCode,
+    pub reference_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1208,9 +1238,73 @@ impl SessionState {
                 },
             })
             .collect();
+        let readiness_reasons = contract
+            .first_line_truck_splits()
+            .iter()
+            .filter(|split| {
+                split.side == viewer_side.as_str()
+                    && !self
+                        .records
+                        .keys()
+                        .any(|requirement| requirement.as_str() == split.requirement_id)
+            })
+            .map(|split| LocalHotseatReadinessReason {
+                code: LocalHotseatReadinessCode::ModeledOpeningChoicePending,
+                reference_id: Some(split.requirement_id.clone()),
+            })
+            .chain(
+                contract
+                    .conditional_opening_reserve_candidates()
+                    .iter()
+                    .filter(|candidate| {
+                        candidate.owner == viewer_side.as_str()
+                            && candidate.state == "conditional"
+                            && candidate.allocation_status == "unresolved"
+                    })
+                    .map(|candidate| LocalHotseatReadinessReason {
+                        code: LocalHotseatReadinessCode::KnownSourceChoiceUnresolved,
+                        reference_id: Some(candidate.candidate_id.clone()),
+                    }),
+            )
+            .chain(
+                (!contract.coverage_complete() || !contract.start_eligible()).then_some({
+                    LocalHotseatReadinessReason {
+                        code: LocalHotseatReadinessCode::SetupCoverageUnverified,
+                        reference_id: None,
+                    }
+                }),
+            )
+            .collect::<Vec<_>>();
+        let own_selections = contract
+            .selections()
+            .iter()
+            .filter(|selection| selection.side().as_str() == viewer_side.as_str())
+            .collect::<Vec<_>>();
         let own = LocalHotseatOwnState {
             required: own_requirements.len(),
             recorded: recorded_count(&own_requirements),
+            setup_coverage: LocalHotseatSetupCoverage {
+                single_unit_deployment_rows: own_selections
+                    .iter()
+                    .map(|selection| selection.deployment_row_count())
+                    .sum(),
+                single_unit_supported_rows: own_selections
+                    .iter()
+                    .map(|selection| selection.requirements().len())
+                    .sum(),
+                single_unit_uninterpreted_rows: own_selections
+                    .iter()
+                    .map(|selection| selection.uninterpreted_row_count())
+                    .sum(),
+                verified_fixed_groups: contract
+                    .groups()
+                    .iter()
+                    .filter(|group| group.side().as_str() == viewer_side.as_str())
+                    .count(),
+                complete: contract.coverage_complete(),
+                start_eligible: contract.start_eligible(),
+            },
+            readiness_reasons,
             requirements: own_requirements
                 .iter()
                 .map(|requirement| LocalHotseatRequirement {

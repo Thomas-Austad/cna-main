@@ -146,6 +146,26 @@ export function HotseatSideView() {
                   ))}
                 </ul>
               ) : <p>No own setup records are listed.</p>}
+              {snapshot.schema === "cna-local-hotseat-view/v6" && (
+                <>
+                  <h4>Setup readiness · Start unavailable</h4>
+                  <ul className="hotseat-view-list">
+                    {snapshot.own.readiness_reasons.map((reason) => (
+                      <li key={`${reason.code}:${reason.reference_id ?? "coverage"}`}>
+                        {reason.code === "modeled_opening_choice_pending" && <>A modeled opening choice is still pending</>}
+                        {reason.code === "known_source_choice_unresolved" && <>A source-known opening choice is unresolved</>}
+                        {reason.code === "setup_coverage_unverified" && <>Setup coverage is not yet verified</>}
+                        {reason.reference_id !== null && <> · <code>{reason.reference_id}</code></>}
+                      </li>
+                    ))}
+                  </ul>
+                  <p>
+                    Verified coverage: {snapshot.own.setup_coverage.single_unit_supported_rows} / {snapshot.own.setup_coverage.single_unit_deployment_rows} single-unit rows supported,
+                    {" "}{snapshot.own.setup_coverage.single_unit_uninterpreted_rows} not interpreted by that path, and
+                    {" "}{snapshot.own.setup_coverage.verified_fixed_groups} fixed groups verified. Coverage remains incomplete.
+                  </p>
+                </>
+              )}
               {snapshot.own.fixed_groups.length > 0 && (
                 <>
                   <h4>Fixed groups</h4>
@@ -187,7 +207,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5") && snapshot.own.initial_supplies.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6") && snapshot.own.initial_supplies.length > 0 && (
                 <>
                   <h4>Opening supply stock</h4>
                   <ul className="hotseat-view-list">
@@ -200,7 +220,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5") && snapshot.own.conditional_opening_reserve_candidates.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6") && snapshot.own.conditional_opening_reserve_candidates.length > 0 && (
                 <>
                   <h4>Conditional opening reserve · unresolved</h4>
                   <ul className="hotseat-view-list">
@@ -238,7 +258,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {(snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5") && snapshot.own.first_line_truck_splits.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6") && snapshot.own.first_line_truck_splits.length > 0 && (
                 <>
                   <h4>First-line truck allocation · player choice</h4>
                   <ul className="hotseat-view-list">
@@ -258,7 +278,7 @@ export function HotseatSideView() {
                         <ul>
                           {split.choices.map((choice) => (
                             <li key={choice.value}>
-                              {snapshot.schema === "cna-local-hotseat-view/v5" && split.recorded_value === null ? (
+                              {(snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6") && split.recorded_value === null ? (
                                 <label>
                                   <input
                                     type="radio"
@@ -275,7 +295,7 @@ export function HotseatSideView() {
                             </li>
                           ))}
                         </ul>
-                        {snapshot.schema === "cna-local-hotseat-view/v5" && split.recorded_value === null && (
+                        {(snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6") && split.recorded_value === null && (
                           <button
                             type="button"
                             disabled={!selectedSplits[split.requirement_id]}

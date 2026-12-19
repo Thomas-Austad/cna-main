@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -1523,6 +1523,56 @@ fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split(
     );
     assert_success(&side_view, "emit current compiled side snapshot");
     let view_text = String::from_utf8_lossy(&side_view.stdout);
+    let pending_view: Value = serde_json::from_str(view_text.trim()).expect("parse readiness view");
+    assert_eq!(pending_view["schema"], "cna-local-hotseat-view/v6");
+    assert_eq!(pending_view["own"]["setup_coverage"]["complete"], false);
+    assert_eq!(
+        pending_view["own"]["setup_coverage"]["start_eligible"],
+        false
+    );
+    assert_eq!(
+        pending_view["own"]["setup_coverage"]["single_unit_deployment_rows"],
+        contract["coverage"]["by_side"][side]["deployment_rows"]
+    );
+    assert_eq!(
+        pending_view["own"]["setup_coverage"]["single_unit_supported_rows"],
+        contract["coverage"]["by_side"][side]["supported_rows"]
+    );
+    assert_eq!(
+        pending_view["own"]["setup_coverage"]["single_unit_uninterpreted_rows"],
+        contract["coverage"]["by_side"][side]["uninterpreted_rows"]
+    );
+    assert_eq!(
+        pending_view["own"]["setup_coverage"]["verified_fixed_groups"],
+        contract["fixed_groups"]["by_side"][side]
+            .as_array()
+            .unwrap()
+            .len()
+    );
+    let pending_reasons = pending_view["own"]["readiness_reasons"]
+        .as_array()
+        .expect("typed own-side readiness reasons");
+    assert!(pending_reasons.iter().any(|reason| {
+        reason["code"] == "modeled_opening_choice_pending"
+            && reason["reference_id"] == requirement_id
+    }));
+    assert!(pending_reasons.iter().any(|reason| {
+        reason["code"] == "setup_coverage_unverified" && reason["reference_id"].is_null()
+    }));
+    let own_reserve_ids = contract["conditional_opening_reserve_candidates"]
+        .as_array()
+        .expect("verified source-choice candidates")
+        .iter()
+        .filter(|candidate| candidate["owner"] == side)
+        .map(|candidate| candidate["candidate_id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    for candidate_id in own_reserve_ids {
+        assert!(pending_reasons.iter().any(|reason| {
+            reason["code"] == "known_source_choice_unresolved"
+                && reason["reference_id"] == candidate_id
+        }));
+    }
+    validate_client_hotseat_view(root, &view_text, side);
     let command = prepare_client_hotseat_command(
         root,
         &view_text,
@@ -1642,6 +1692,28 @@ fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split(
     );
     let current_view =
         validate_client_hotseat_view(root, &String::from_utf8_lossy(&reopened_view.stdout), side);
+    let current_reasons = current_view["own"]["readiness_reasons"]
+        .as_array()
+        .expect("reopened readiness reasons");
+    assert!(!current_reasons.iter().any(|reason| {
+        reason["code"] == "modeled_opening_choice_pending"
+            && reason["reference_id"] == requirement_id
+    }));
+    assert!(current_reasons.iter().any(|reason| {
+        reason["code"] == "setup_coverage_unverified" && reason["reference_id"].is_null()
+    }));
+    for candidate_id in contract["conditional_opening_reserve_candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|candidate| candidate["owner"] == side)
+        .map(|candidate| candidate["candidate_id"].as_str().unwrap())
+    {
+        assert!(current_reasons.iter().any(|reason| {
+            reason["code"] == "known_source_choice_unresolved"
+                && reason["reference_id"] == candidate_id
+        }));
+    }
     let mut duplicate_command = command.clone();
     duplicate_command["session"] = current_view["session_binding"].clone();
     fs::write(
@@ -1721,6 +1793,25 @@ fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split(
                     .is_empty()
             );
             assert!(recipient_ids.iter().all(|id| !view_text.contains(id)));
+            assert!(!view_text.contains(requirement_id));
+            for candidate in contract["conditional_opening_reserve_candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|candidate| candidate["owner"] == side)
+            {
+                assert!(!view_text.contains(candidate["candidate_id"].as_str().unwrap()));
+            }
+            let opponent_keys = view["opponent_readiness"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>();
+            assert_eq!(
+                opponent_keys,
+                BTreeSet::from(["complete", "recorded", "required"])
+            );
         }
         assert_eq!(view["started"], false);
         assert_eq!(view["start_eligible"], false);
@@ -2293,7 +2384,7 @@ fn assert_hotseat_side_view(
         .map(str::to_owned)
         .collect()
     );
-    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v5"));
+    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v6"));
     assert_eq!(view["viewer_side"].as_str(), Some(viewer_side));
     assert_eq!(view["phase"].as_str(), Some("session.setup"));
     assert_eq!(
@@ -2306,7 +2397,9 @@ fn assert_hotseat_side_view(
             "initial_units",
             "initial_supplies",
             "conditional_opening_reserve_candidates",
-            "first_line_truck_splits"
+            "first_line_truck_splits",
+            "setup_coverage",
+            "readiness_reasons"
         ]
         .into_iter()
         .map(str::to_owned)

@@ -101,6 +101,18 @@ type HotseatSideViewBase = {
     }>;
     recorded_value: string | null;
   }>;
+    setup_coverage?: {
+      single_unit_deployment_rows: number;
+      single_unit_supported_rows: number;
+      single_unit_uninterpreted_rows: number;
+      verified_fixed_groups: number;
+      complete: false;
+      start_eligible: false;
+    };
+    readiness_reasons?: Array<{
+      code: "modeled_opening_choice_pending" | "known_source_choice_unresolved" | "setup_coverage_unverified";
+      reference_id: string | null;
+    }>;
   };
   opponent_readiness: { required: number; recorded: number; complete: boolean };
 };
@@ -157,6 +169,17 @@ export type HotseatSideView =
         initial_supplies: NonNullable<HotseatSideViewBase["own"]["initial_supplies"]>;
         conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
         first_line_truck_splits: NonNullable<HotseatSideViewBase["own"]["first_line_truck_splits"]>;
+      };
+    })
+  | (HotseatSideViewBase & {
+      schema: "cna-local-hotseat-view/v6";
+      session_binding: HotseatSessionBinding;
+      own: HotseatSideViewBase["own"] & {
+        initial_supplies: NonNullable<HotseatSideViewBase["own"]["initial_supplies"]>;
+        conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
+        first_line_truck_splits: NonNullable<HotseatSideViewBase["own"]["first_line_truck_splits"]>;
+        setup_coverage: NonNullable<HotseatSideViewBase["own"]["setup_coverage"]>;
+        readiness_reasons: NonNullable<HotseatSideViewBase["own"]["readiness_reasons"]>;
       };
     });
 

@@ -254,6 +254,41 @@ test("prepares an unapplied truck command bound to the parsed session and explic
   const badBinding = structuredClone(sourceView);
   badBinding.session_binding.snapshot_digest = "forged";
   assert.throws(() => parseHotseatSideView(badBinding, "axis"), /snapshot_digest session pin/);
+
+  const readinessView = {
+    ...sourceView,
+    schema: "cna-local-hotseat-view/v6",
+    own: {
+      ...sourceView.own,
+      setup_coverage: {
+        single_unit_deployment_rows: 1,
+        single_unit_supported_rows: 1,
+        single_unit_uninterpreted_rows: 0,
+        verified_fixed_groups: 1,
+        complete: false,
+        start_eligible: false,
+      },
+      readiness_reasons: [
+        { code: "modeled_opening_choice_pending", reference_id: "synthetic-split" },
+        { code: "setup_coverage_unverified", reference_id: null },
+      ],
+    },
+  };
+  const parsedReadiness = parseHotseatSideView(readinessView, "axis");
+  assert.deepEqual(parsedReadiness, readinessView);
+  assert.equal(
+    prepareFirstLineTruckCommand(parsedReadiness, "axis", "synthetic-split", "split-1-1", "request-three").value,
+    "split-1-1",
+  );
+  const falseClear = structuredClone(readinessView);
+  falseClear.own.readiness_reasons = [{ code: "setup_coverage_unverified", reference_id: null }];
+  assert.throws(() => parseHotseatSideView(falseClear, "axis"), /do not match the verified source and saved state/);
+  const unsupportedCoverage = structuredClone(readinessView);
+  unsupportedCoverage.own.setup_coverage.complete = true;
+  assert.throws(() => parseHotseatSideView(unsupportedCoverage, "axis"), /unexpectedly complete/);
+  const forgedReason = structuredClone(readinessView);
+  forgedReason.own.readiness_reasons[0].reference_id = "opponent-requirement";
+  assert.throws(() => parseHotseatSideView(forgedReason, "axis"), /do not match the verified source and saved state/);
 });
 
 test("requires an explicit matching side and rejects unknown schema fields", () => {

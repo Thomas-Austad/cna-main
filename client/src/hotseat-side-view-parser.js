@@ -4,6 +4,7 @@ const HOTSEAT_VIEW_SCHEMAS = new Set([
   "cna-local-hotseat-view/v3",
   "cna-local-hotseat-view/v4",
   "cna-local-hotseat-view/v5",
+  "cna-local-hotseat-view/v6",
 ]);
 const SIDES = new Set(["axis", "cw"]);
 const MAX_ITEMS = 10000;
@@ -49,20 +50,23 @@ function uniqueStrings(values, field, maximum) {
 }
 
 function validateOwnState(own, viewerSide, schema) {
-  const v4 = schema === "cna-local-hotseat-view/v4" || schema === "cna-local-hotseat-view/v5";
+  const v6 = schema === "cna-local-hotseat-view/v6";
+  const v5OrLater = schema === "cna-local-hotseat-view/v5" || v6;
+  const v4OrLater = schema === "cna-local-hotseat-view/v4" || v5OrLater;
   const ownKeys = ["required", "recorded", "requirements", "fixed_groups", "initial_units"];
-  if (schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4) {
+  if (schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4OrLater) {
     ownKeys.push("initial_supplies");
   }
-  if (schema === "cna-local-hotseat-view/v3" || v4) ownKeys.push("conditional_opening_reserve_candidates");
-  if (v4) ownKeys.push("first_line_truck_splits");
+  if (schema === "cna-local-hotseat-view/v3" || v4OrLater) ownKeys.push("conditional_opening_reserve_candidates");
+  if (v4OrLater) ownKeys.push("first_line_truck_splits");
+  if (v6) ownKeys.push("setup_coverage", "readiness_reasons");
   if (!hasExactKeys(own, ownKeys)) {
     throw new Error("The selected side's setup details have an unsupported shape.");
   }
   if (!Array.isArray(own.requirements) || own.requirements.length > MAX_ITEMS ||
       !Array.isArray(own.fixed_groups) || own.fixed_groups.length > MAX_GROUPS ||
       !Array.isArray(own.initial_units) || own.initial_units.length > MAX_ITEMS ||
-      ((schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4) &&
+      ((schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4OrLater) &&
         (!Array.isArray(own.initial_supplies) || own.initial_supplies.length > MAX_ITEMS))) {
     throw new Error("The selected side's setup lists are invalid or too large.");
   }
@@ -127,7 +131,7 @@ function validateOwnState(own, viewerSide, schema) {
     throw new Error("The selected side's initial units repeat an identifier.");
   }
 
-  const initialSupplies = schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4
+  const initialSupplies = schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4OrLater
     ? own.initial_supplies.map((supply) => {
       if (!hasExactKeys(supply, ["inventory_id", "kind", "location", "ammo_points", "fuel_points"])) {
         throw new Error("An initial supply record has an unsupported shape.");
@@ -153,7 +157,7 @@ function validateOwnState(own, viewerSide, schema) {
     throw new Error("The selected side's initial supply records repeat an identifier.");
   }
 
-  const conditionalReserves = schema === "cna-local-hotseat-view/v3" || v4
+  const conditionalReserves = schema === "cna-local-hotseat-view/v3" || v4OrLater
     ? own.conditional_opening_reserve_candidates.map((candidate) => {
       const legacyRecipientProjection = !Object.hasOwn(candidate, "recipient_identities");
       const candidateKeys = [
@@ -307,9 +311,13 @@ function validateOwnState(own, viewerSide, schema) {
     throw new Error("The selected side's conditional reserve candidates repeat an identifier.");
   }
 
-  const firstLineTruckSplits = v4
+  const firstLineTruckSplits = v4OrLater
     ? validateFirstLineTruckSplits(own.first_line_truck_splits, viewerSide, requirements, fixedGroups)
     : [];
+  const setupCoverage = v6 ? validateSetupCoverage(own.setup_coverage) : null;
+  const readinessReasons = v6
+    ? validateReadinessReasons(own.readiness_reasons, setupCoverage, firstLineTruckSplits, conditionalReserves)
+    : null;
   const recorded = requirements.filter(({ recorded_value }) => recorded_value !== null).length;
   if (!boundedCount(own.required) || own.required !== requirements.length ||
       !boundedCount(own.recorded) || own.recorded !== recorded) {
@@ -322,10 +330,70 @@ function validateOwnState(own, viewerSide, schema) {
     fixed_groups: fixedGroups,
     initial_units: initialUnits,
   };
-  if (schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4) normalized.initial_supplies = initialSupplies;
-  if (schema === "cna-local-hotseat-view/v3" || v4) normalized.conditional_opening_reserve_candidates = conditionalReserves;
-  if (v4) normalized.first_line_truck_splits = firstLineTruckSplits;
+  if (schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4OrLater) normalized.initial_supplies = initialSupplies;
+  if (schema === "cna-local-hotseat-view/v3" || v4OrLater) normalized.conditional_opening_reserve_candidates = conditionalReserves;
+  if (v4OrLater) normalized.first_line_truck_splits = firstLineTruckSplits;
+  if (v6) {
+    normalized.setup_coverage = setupCoverage;
+    normalized.readiness_reasons = readinessReasons;
+  }
   return normalized;
+}
+
+function validateSetupCoverage(value) {
+  if (!hasExactKeys(value, [
+    "single_unit_deployment_rows", "single_unit_supported_rows", "single_unit_uninterpreted_rows",
+    "verified_fixed_groups", "complete", "start_eligible",
+  ]) || !boundedCount(value.single_unit_deployment_rows) ||
+      !boundedCount(value.single_unit_supported_rows) ||
+      !boundedCount(value.single_unit_uninterpreted_rows) ||
+      value.single_unit_supported_rows + value.single_unit_uninterpreted_rows !== value.single_unit_deployment_rows ||
+      !boundedCount(value.verified_fixed_groups, MAX_GROUPS) ||
+      value.complete !== false || value.start_eligible !== false) {
+    throw new Error("The source-derived setup coverage is inconsistent or unexpectedly complete.");
+  }
+  return {
+    single_unit_deployment_rows: value.single_unit_deployment_rows,
+    single_unit_supported_rows: value.single_unit_supported_rows,
+    single_unit_uninterpreted_rows: value.single_unit_uninterpreted_rows,
+    verified_fixed_groups: value.verified_fixed_groups,
+    complete: false,
+    start_eligible: false,
+  };
+}
+
+function validateReadinessReasons(value, coverage, truckSplits, reserves) {
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) {
+    throw new Error("The setup readiness reasons are invalid or too large.");
+  }
+  const reasons = value.map((reason) => {
+    if (!hasExactKeys(reason, ["code", "reference_id"]) ||
+        !["modeled_opening_choice_pending", "known_source_choice_unresolved", "setup_coverage_unverified"].includes(reason.code)) {
+      throw new Error("A setup readiness reason has an unsupported shape or code.");
+    }
+    const referenceId = reason.reference_id === null ? null : boundedId(reason.reference_id, "readiness reference ID");
+    if ((reason.code === "setup_coverage_unverified") !== (referenceId === null)) {
+      throw new Error("A setup readiness reference does not match its code.");
+    }
+    return { code: reason.code, reference_id: referenceId };
+  });
+  const actualKeys = reasons.map(({ code, reference_id }) => `${code}\0${reference_id ?? ""}`);
+  if (new Set(actualKeys).size !== actualKeys.length) throw new Error("The setup readiness reasons repeat an entry.");
+  const expected = [
+    ...truckSplits.filter((split) => split.recorded_value === null).map((split) => ({
+      code: "modeled_opening_choice_pending", reference_id: split.requirement_id,
+    })),
+    ...reserves.filter((candidate) => candidate.state === "conditional" && candidate.allocation_status === "unresolved")
+      .map((candidate) => ({ code: "known_source_choice_unresolved", reference_id: candidate.candidate_id })),
+  ];
+  if (!coverage.complete || !coverage.start_eligible) {
+    expected.push({ code: "setup_coverage_unverified", reference_id: null });
+  }
+  const expectedKeys = expected.map(({ code, reference_id }) => `${code}\0${reference_id ?? ""}`);
+  if (actualKeys.length !== expectedKeys.length || expectedKeys.some((key) => !actualKeys.includes(key))) {
+    throw new Error("The setup readiness reasons do not match the verified source and saved state.");
+  }
+  return reasons;
 }
 
 function validateFirstLineTruckSplits(value, viewerSide, requirements, fixedGroups) {
@@ -426,11 +494,12 @@ function validateFirstLineTruckSplits(value, viewerSide, requirements, fixedGrou
 /** Validate and copy a deliberately small local hotseat handoff snapshot. */
 export function parseHotseatSideView(value, requestedSide) {
   if (!SIDES.has(requestedSide)) throw new Error("Choose a side before loading a local snapshot.");
-  const v5 = isRecord(value) && value.schema === "cna-local-hotseat-view/v5";
+  const v6 = isRecord(value) && value.schema === "cna-local-hotseat-view/v6";
+  const v5OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v5" || v6);
   const rootKeys = [
     "schema", "viewer_side", "phase", "started", "start_eligible", "own", "opponent_readiness",
   ];
-  if (v5) rootKeys.push("session_binding");
+  if (v5OrLater) rootKeys.push("session_binding");
   if (!hasExactKeys(value, rootKeys)) {
     throw new Error("The selected file is not a supported hotseat-side snapshot.");
   }
@@ -452,7 +521,7 @@ export function parseHotseatSideView(value, requestedSide) {
   }
 
   let sessionBinding = null;
-  if (v5) {
+  if (v5OrLater) {
     const binding = value.session_binding;
     if (!hasExactKeys(binding, [
       "scenario_id", "mode", "contract_sha256", "bundle_id", "content_sha256", "source_commit",
@@ -504,6 +573,8 @@ export function parseHotseatSideView(value, requestedSide) {
       complete: opponent.complete,
     },
   };
+  if (own.setup_coverage) parsed.own.setup_coverage = own.setup_coverage;
+  if (own.readiness_reasons) parsed.own.readiness_reasons = own.readiness_reasons;
   if (sessionBinding) parsed.session_binding = sessionBinding;
   return parsed;
 }
@@ -512,8 +583,8 @@ export function parseHotseatSideView(value, requestedSide) {
 export function prepareFirstLineTruckCommand(snapshot, selectedSide, requirementId, value, requestId) {
   if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
   const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
-  if (verifiedShape.schema !== "cna-local-hotseat-view/v5" || !verifiedShape.session_binding) {
-    throw new Error("Load a current compiled v5 snapshot for the selected side first.");
+  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6") || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v5 or v6 snapshot for the selected side first.");
   }
   const split = verifiedShape.own.first_line_truck_splits.find((candidate) => candidate.requirement_id === requirementId);
   if (!split || split.recorded_value !== null || !split.choices.some((choice) => choice.value === value)) {

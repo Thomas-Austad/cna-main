@@ -1,5 +1,13 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-20 (P07-04 structured setup readiness)
+
+- Baseline public `main`: `47f2064c424320146fc72a6d610a89af56cf0bda`, with the prior exact-SHA Windows/Ubuntu run `50497957390` green.
+- The compiled source-bound hotseat side view now emits v6 readiness codes and per-side coverage from the freshly verified contract and replayed state. It distinguishes an unrecorded modeled opening choice, a known source choice that remains unresolved, and incomplete setup coverage. The pending truck-choice reason clears only after the accepted record is replayed. Coverage reports supported/uninterpreted single-unit rows and verified fixed groups without promoting unmodeled rows to accepted setup.
+- Only the explicitly selected side receives detailed reason references. The other side retains aggregate readiness counts. The React shell validates and renders v6 while preserving v1–v5 snapshot compatibility and the v5 command-file flow.
+- Verification: compiled source-bound truck-split save/reopen regression passed; full locked offline `cna-runtime` suite passed (29 tests); runtime `cargo fmt` and Clippy passed; client views passed (13 tests) and the pinned Node 26.14.0/npm 11.21.3 production build passed. Traceability, SPI trace, rights inventory, and source-quarantine checks passed. Detailed scope and limits: `docs/evidence/P07-04-structured-setup-readiness-2026-12-20.md`.
+- This does not establish complete setup coverage or permit Start. Windows and Ubuntu CI for the resulting commit remain required; #86 and #88 stay open.
+
 ## Current checkpoint — 2026-12-19 (P07-03 local hotseat command handoff)
 
 - Baseline public `main`: `6070d8fe47607b222c9f8e9b8539540c5fc81bc2`, with exact-SHA Windows/Ubuntu CI run `50494059209` green. The hotseat setup screen now lets the explicitly selected side choose one runtime-offered first-line truck split and download a small command file labelled unapplied. Side changes or loading another file clear the displayed snapshot, choices, and prepared-state indicator; the browser does not write saves or invoke commands.
