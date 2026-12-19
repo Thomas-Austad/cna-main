@@ -805,6 +805,34 @@ def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
         )
 
 
+def test_first_line_truck_recipient_accepts_unspecialized_foot_infantry_only() -> None:
+    ordinary_infantry = {
+        "payload": {"infantry_type": None, "vehicle": None},
+        "characteristics": {"unit_type": "Infantry Bn-Eq", "cpa": 10},
+        "special_kind": None,
+    }
+    assert setup_contract._first_line_truck_recipient_eligible(ordinary_infantry)
+
+    non_foot_or_special_cases = [
+        {
+            **ordinary_infantry,
+            "payload": {"infantry_type": None, "vehicle": "camel"},
+        },
+        {
+            **ordinary_infantry,
+            "payload": {"infantry_type": "other", "vehicle": None},
+        },
+        {
+            **ordinary_infantry,
+            "characteristics": {"unit_type": "Infantry Bn-Eq", "cpa": "10+"},
+        },
+    ]
+    assert not any(
+        setup_contract._first_line_truck_recipient_eligible(record)
+        for record in non_foot_or_special_cases
+    )
+
+
 def test_hotseat_contract_adds_only_unambiguous_atomic_fixed_groups(
     tmp_path: Path,
 ) -> None:

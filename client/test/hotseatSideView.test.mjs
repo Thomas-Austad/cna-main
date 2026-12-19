@@ -230,6 +230,43 @@ test("shows only source-verified first-line truck splits for the selected side",
   const hiddenField = structuredClone(v4);
   hiddenField.own.first_line_truck_splits[0].unverified = true;
   assert.throws(() => parseHotseatSideView(hiddenField, "axis"), /unsupported shape/);
+
+  const twoGroups = structuredClone(v4);
+  const secondGroupId = "synthetic-second-group";
+  const secondRequirementId = `${secondGroupId}.first-line-truck-motorisation`;
+  const secondUnitIds = ["unit:it:synthetic-three", "unit:it:synthetic-four"];
+  const secondSplit = structuredClone(twoGroups.own.first_line_truck_splits[0]);
+  secondSplit.requirement_id = secondRequirementId;
+  secondSplit.group_id = secondGroupId;
+  secondSplit.location = "A0002";
+  secondSplit.recipients.forEach((recipient, index) => {
+    recipient.unit_id = secondUnitIds[index];
+  });
+  secondSplit.choices.forEach((choice) => {
+    choice.allocations.forEach((allocation, index) => {
+      allocation.unit_id = secondUnitIds[index];
+    });
+  });
+  twoGroups.own.fixed_groups.push({
+    id: secondGroupId,
+    location: "A0002",
+    unit_ids: secondUnitIds,
+  });
+  twoGroups.own.requirements.push(
+    { id: secondGroupId, allowed_values: ["A0002"], recorded_value: "A0002" },
+    { id: secondRequirementId, allowed_values: ["split-1-1", "split-2-0"], recorded_value: null },
+  );
+  twoGroups.own.first_line_truck_splits.push(secondSplit);
+  twoGroups.own.required = 4;
+  twoGroups.own.recorded = 2;
+  const parsedTwoGroups = parseHotseatSideView(twoGroups, "axis");
+  assert.equal(parsedTwoGroups.own.first_line_truck_splits.length, 2);
+
+  const duplicateGroup = structuredClone(twoGroups);
+  duplicateGroup.own.first_line_truck_splits[1] = structuredClone(
+    duplicateGroup.own.first_line_truck_splits[0],
+  );
+  assert.throws(() => parseHotseatSideView(duplicateGroup, "axis"), /more than one/);
   assert.throws(() => parseHotseatSideView(v4, "cw"), /does not match/);
 });
 

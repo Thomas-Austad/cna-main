@@ -757,7 +757,12 @@ def _first_line_truck_recipient_eligible(record: dict[str, Any]) -> bool:
         # Historically motorised battalions have a separate first-service rule.
         return False
     if isinstance(unit_type, str) and unit_type.startswith("Infantry"):
-        return payload.get("infantry_type") in {"machine-gun", "heavy-weapons"}
+        infantry_type = payload.get("infantry_type")
+        return infantry_type in {"machine-gun", "heavy-weapons"} or (
+            infantry_type is None
+            and payload.get("vehicle") is None
+            and record.get("special_kind") is None
+        )
     if unit_type in {"Artillery Battalion-Eq", "Anti-tank Battalion-Eq"}:
         return (
             isinstance(cpa, int)
@@ -971,10 +976,9 @@ def _derive_first_line_truck_splits(
                     },
                 }
             )
-    # One narrow group keeps this first player decision reviewable. The source
-    # order makes the selection deterministic; unsupported rows remain pending.
-    if candidates:
-        result["allocations"] = [candidates[0]]
+    # The source order makes multiple independently validated groups
+    # deterministic; unsupported rows remain pending.
+    result["allocations"] = candidates
     return result
 
 

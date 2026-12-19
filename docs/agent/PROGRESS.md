@@ -1,5 +1,13 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-20 (P07-01 multiple first-line truck choices)
+
+- Baseline public `main`: `d5b62e853cd511f12fdc901fbb6bd4cf124273dc`; its exact-SHA Windows/Ubuntu checks were green. The source-bound setup contract now retains each eligible first-line truck split candidate derived from directly authored fixed groups, rather than truncating the derived set to one candidate. The existing source, current-strength, ownership, transport and capacity checks still apply independently to each group.
+- The compiled runtime bounds the number of split policies by the verified fixed-group set and rejects duplicate group coverage. The local side-view parser applies the same per-group bound and rejects repeated requirement/group IDs. Source row values remain read dynamically from the pinned content bundle; no scenario values or unit IDs were added to code, fixtures, or this report.
+- The compiled save/reopen regression exercises two distinct source-derived fixed groups in one session: records a placement and explicit truck choice for each, rejects applying one group's split to the other without changing the saved tree, reopens both choices in a separate process, and verifies only the owning side sees recipient details. Start remains blocked.
+- Local checks: runtime source-bound integration tests matching `compiled_hotseat` **5 passed**; setup-contract tests **27 passed**; client setup-progress and side-view tests **13 passed**; Rust format, Ruff lint/format, traceability, SPI trace, rights inventory, pinned-source verification, and `git diff --check` passed. Exact-SHA Windows/Ubuntu CI and issue evidence are pending after publication.
+- Detailed limits and reproduction: `docs/evidence/P07-01-multiple-first-line-truck-splits-2026-12-20.md`. This records two setup choices only; it does not establish terrain/stacking legality, full setup coverage, Start eligibility, or playability. #86 and #88 remain open.
+
 ## Current checkpoint — 2026-12-19 UTC (P07-03 recorded setup excerpt)
 
 - Baseline public `main`: `7b7e948fc3f03578905adeb9b56000418ceb5154` with exact Windows/Ubuntu CI `50502996996` green. The local handoff now derives a compact setup excerpt only from fixed groups whose exact map-hex requirement is recorded in the validated snapshot. It shows group pieces at that hex and shows truck-pool allocations only when the saved split resolves to an offered choice; pending groups stay out of the excerpt and a pending split is explicitly unassigned.

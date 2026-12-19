@@ -2161,7 +2161,7 @@ fn validate_first_line_truck_splits(
         || document.kind != "direct-fixed-first-line-truck-motorisation-splits"
         || document.complete
         || document.start_eligible
-        || document.allocations.len() > 1
+        || document.allocations.len() > groups.len()
         || (!document.allocations.is_empty() && mode != "land-only")
     {
         return Err("first-line truck split coverage is malformed or Start-eligible".to_owned());

@@ -397,10 +397,12 @@ function validateReadinessReasons(value, coverage, truckSplits, reserves) {
 }
 
 function validateFirstLineTruckSplits(value, viewerSide, requirements, fixedGroups) {
-  if (!Array.isArray(value) || value.length > 1) {
+  if (!Array.isArray(value) || value.length > fixedGroups.length) {
     throw new Error("The first-line truck allocation list is invalid.");
   }
   const requirementById = new Map(requirements.map((item) => [item.id, item]));
+  const seenRequirementIds = new Set();
+  const seenGroupIds = new Set();
   return value.map((split) => {
     if (!hasExactKeys(split, [
       "requirement_id", "group_id", "location", "truck_counts", "motorisation_points",
@@ -416,6 +418,11 @@ function validateFirstLineTruckSplits(value, viewerSide, requirements, fixedGrou
         (split.recorded_value !== null && !requirement.allowed_values.includes(split.recorded_value))) {
       throw new Error("The first-line truck allocation does not match its own fixed group and requirement.");
     }
+    if (seenRequirementIds.has(requirementId) || seenGroupIds.has(groupId)) {
+      throw new Error("A fixed group has more than one first-line truck allocation.");
+    }
+    seenRequirementIds.add(requirementId);
+    seenGroupIds.add(groupId);
     if (!isRecord(split.truck_counts) || Object.keys(split.truck_counts).length === 0 ||
         Object.keys(split.truck_counts).some((key) => !["light", "medium", "heavy"].includes(key))) {
       throw new Error("The first-line truck pool is invalid.");

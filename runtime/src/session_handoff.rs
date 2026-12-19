@@ -2945,7 +2945,20 @@ fn validate_hotseat_setup_contract(
             .get("allocations")
             .and_then(Value::as_array)
             .ok_or_else(|| "first-line truck split list is malformed".to_owned())?;
-        if allocations.len() > 1 {
+        if allocations.len()
+            > object
+                .get("fixed_groups")
+                .and_then(|groups| groups.get("by_side"))
+                .and_then(Value::as_object)
+                .map(|sides| {
+                    sides
+                        .values()
+                        .filter_map(Value::as_array)
+                        .map(Vec::len)
+                        .sum()
+                })
+                .unwrap_or_default()
+        {
             return Err("first-line truck split scope is unsupported".to_owned());
         }
         for allocation in allocations {
