@@ -27,7 +27,7 @@ Contract v6 remains accepted without the new candidate field; the existing v5 an
 - `.venv/bin/python -m pytest -q scripts/test_setup_contract.py` — 25 passed.
 - `node --test client/test/hotseatSideView.test.mjs` — 7 passed.
 - `cargo fmt --manifest-path runtime/Cargo.toml --all -- --check`, `cargo clippy --manifest-path runtime/Cargo.toml --locked --offline --all-targets -- -D warnings`, and `git diff --check` — passed.
-- The production client build was not run locally. Exact-SHA Windows and Ubuntu CI are pending on the reviewed commit.
+- The production client build was not run locally. Exact-SHA Actions run `50478925077` exposed a Ruff-format failure on Windows for `scripts/setup_contract.py`; pinned Ruff `0.17.3` formatting was applied and the setup-contract tests and Ruff checks passed locally. Ubuntu was still running at this evidence revision. The formatting follow-up requires a fresh exact-SHA Windows/Ubuntu run.
 
 The compiled regression rejects altered owner, count, trained/fuelled/active flags, selected branch, location, source digest and removed alternative, and verifies save bytes remain unchanged. It confirms the candidate is not inserted into initial supply, the other side sees no candidate details, and Start remains blocked.
 

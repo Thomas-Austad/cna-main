@@ -38,9 +38,7 @@ CONTRACT_KIND = "cna.setup.fixed-single-unit.v1"
 SELECTION_CONTRACT_SCHEMA_VERSION = 2
 SELECTION_CONTRACT_KIND = "cna.setup.direct-fixed-single-unit-selection.v2"
 HOTSEAT_CONTRACT_SCHEMA_VERSION = 7
-HOTSEAT_CONTRACT_KIND = (
-    "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7"
-)
+HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7"
 HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION = 1
 HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 1
 HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 1
@@ -1018,7 +1016,9 @@ def _derive_conditional_opening_reserve_candidates(
         bundle, root, scenario_path, "§60.31 scenario source"
     )
     if content_bundle._sha256(scenario_bytes) != scenario_sha256:
-        raise SetupContractError("§60.31 scenario bytes differ from the verified source")
+        raise SetupContractError(
+            "§60.31 scenario bytes differ from the verified source"
+        )
 
     place_id = re.sub(r"[^a-z0-9]+", "-", match.group("place").lower()).strip("-")
     named_places = _verified_single_cell_named_places(bundle, root)
@@ -1035,12 +1035,20 @@ def _derive_conditional_opening_reserve_candidates(
     hex_rows = map_document.get("hexes") if isinstance(map_document, dict) else None
     if not isinstance(place_rows, list) or not isinstance(hex_rows, list):
         raise SetupContractError("§60.31 map source catalogs are malformed")
-    place_matches = [item for item in place_rows if isinstance(item, dict) and item.get("id") == place_id]
+    place_matches = [
+        item
+        for item in place_rows
+        if isinstance(item, dict) and item.get("id") == place_id
+    ]
     if len(place_matches) != 1:
         raise SetupContractError("§60.31 reserve place is not uniquely mapped")
     place = place_matches[0]
     location_id = resolved_place[1] if resolved_place is not None else None
-    cell_matches = [item for item in hex_rows if isinstance(item, dict) and item.get("id") == location_id]
+    cell_matches = [
+        item
+        for item in hex_rows
+        if isinstance(item, dict) and item.get("id") == location_id
+    ]
     if (
         resolved_place is None
         or len(cell_matches) != 1
