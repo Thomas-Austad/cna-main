@@ -64,6 +64,7 @@ def _fixture(
     row: dict[str, Any] | None = None,
     inherited: bool = False,
     third_row: dict[str, Any] | None = None,
+    cw_deployments: list[dict[str, Any]] | None = None,
 ) -> tuple[
     setup_contract.Selection,
     scenario_manifest.ScenarioRecord,
@@ -82,9 +83,15 @@ def _fixture(
     deployments = [first, second]
     if third_row is not None:
         deployments.append(third_row)
+    cw_side: dict[str, Any] = {}
+    if cw_deployments is not None:
+        cw_side["deployments"] = cw_deployments
     document = {
         "id": "scenario:fixture-a",
-        "sides": {"axis": {"deployments": deployments}, "cw": {}},
+        "name": "Fixture A",
+        "start": {"game_turn": 1, "opstage": 1},
+        "end": {"game_turn": 1, "opstage": 1},
+        "sides": {"axis": {"deployments": deployments}, "cw": cw_side},
     }
     source_bytes = (
         json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n"
@@ -96,7 +103,11 @@ def _fixture(
         source_sha256=content_bundle._sha256(source_bytes),
         parent_id=None,
         inheritance_chain=("scenario:fixture-a",),
-        provided_blocks=("sides.axis.deployments",),
+        provided_blocks=(
+            ("sides.axis.deployments", "sides.cw.deployments")
+            if cw_deployments is not None
+            else ("sides.axis.deployments",)
+        ),
         effective=copy.deepcopy(document),
         block_provenance={
             "sides": {
@@ -104,7 +115,12 @@ def _fixture(
                     "deployments": (
                         "scenario:fixture-parent" if inherited else "scenario:fixture-a"
                     )
-                }
+                },
+                **(
+                    {"cw": {"deployments": "scenario:fixture-a"}}
+                    if cw_deployments is not None
+                    else {}
+                ),
             }
         },
         counts={},
@@ -158,6 +174,45 @@ def _derive_selection(
         source_document=document,
         source_bytes=source_bytes,
         bundle_manifest=manifest,
+    )
+
+
+def _derive_hotseat(
+    fixture: tuple[
+        setup_contract.Selection,
+        scenario_manifest.ScenarioRecord,
+        dict[str, Any],
+        bytes,
+        dict[str, Any],
+    ],
+    root: Path,
+) -> dict[str, Any]:
+    _selection, record, document, source_bytes, manifest = fixture
+    selection = setup_contract.HotseatSelection("scenario:fixture-a", "land-only")
+    matrix = root / setup_contract.MODE_MATRIX_PATH
+    matrix.parent.mkdir(parents=True, exist_ok=True)
+    matrix.write_text(
+        """| Scenario ID | Scenario | Source interval | Land only<br>§32 abstract | Land + Air<br>§47 abstract logistics | Land + Logistics<br>§58 abstract air | Land + Air + Logistics<br>full modules | G4 Land-only alpha |
+|---|---|---|---|---|---|---|---|
+| `scenario:fixture-a` | Fixture A | GT 1/1–1/1 | **In scope** | Required | Required | Required | **In scope** |
+""",
+        encoding="utf-8",
+    )
+    authority = setup_contract._validated_mode_authority(
+        selection,
+        scenario_record=record,
+        source_document=document,
+        root=root,
+    )
+    return setup_contract._derive_hotseat_contract(
+        selection,
+        scenario_record=record,
+        scenario_source_pin=SOURCE_PIN,
+        source_document=document,
+        source_bytes=source_bytes,
+        bundle_manifest=manifest,
+        mode_authority=authority,
+        root=root,
     )
 
 
@@ -316,6 +371,128 @@ def test_selection_contract_rejects_changed_source_or_inherited_scope() -> None:
             source_bytes=source_bytes,
             bundle_manifest=manifest,
         )
+
+
+def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
+    tmp_path: Path,
+) -> None:
+    fixture = _fixture(
+        cw_deployments=[
+            {
+                "placement": {"hexes": ["D0004"]},
+                "units": [{"unit": "unit:cw:fixture-cw-one"}],
+            },
+            {
+                "placement": {"hexes": ["E0005"]},
+                "units": [{"unit": "unit:cw:fixture-cw-two"}],
+            },
+        ]
+    )
+    contract = _derive_hotseat(fixture, tmp_path)
+    assert contract == _derive_hotseat(fixture, tmp_path)
+    assert contract["schema_version"] == 3
+    assert contract["contract_kind"] == "cna.setup.two-side-fixed-selection.v3"
+    assert contract["selection"] == {
+        "scenario_id": "scenario:fixture-a",
+        "mode": "land-only",
+    }
+    assert set(contract["side_inputs"]) == {"axis", "cw"}
+    assert [
+        len(contract["side_inputs"][side]["requirements"]) for side in ("axis", "cw")
+    ] == [
+        2,
+        2,
+    ]
+    assert all(
+        contract["side_inputs"][side]["content_bundle"] == contract["content_bundle"]
+        and contract["side_inputs"][side]["source"] == contract["source"]
+        for side in ("axis", "cw")
+    )
+    assert contract["coverage"] == {
+        "kind": "paired-side-fixed-single-unit-rows",
+        "by_side": {
+            "axis": {
+                "deployment_rows": 2,
+                "supported_rows": 2,
+                "uninterpreted_rows": 0,
+            },
+            "cw": {
+                "deployment_rows": 2,
+                "supported_rows": 2,
+                "uninterpreted_rows": 0,
+            },
+        },
+        "complete": False,
+        "start_eligible": False,
+    }
+
+    edited = copy.deepcopy(contract)
+    edited["side_inputs"]["cw"]["selection"]["side"] = "axis"
+    _reseal(edited)
+    assert edited != _derive_hotseat(fixture, tmp_path)
+
+    matrix = tmp_path / setup_contract.MODE_MATRIX_PATH
+    matrix.write_text(
+        matrix.read_text(encoding="utf-8").replace("**In scope**", "Not in scope"),
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        setup_contract.SetupContractError,
+        match="not authorized for this scenario",
+    ):
+        _selection, record, document, _source_bytes, _manifest = fixture
+        setup_contract._validated_mode_authority(
+            setup_contract.HotseatSelection("scenario:fixture-a", "land-only"),
+            scenario_record=record,
+            source_document=document,
+            root=tmp_path,
+        )
+
+
+def test_hotseat_cli_exports_and_recomputes_two_side_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fixture = _fixture(
+        cw_deployments=[
+            {
+                "placement": {"hexes": ["D0004"]},
+                "units": [{"unit": "unit:cw:fixture-cw-one"}],
+            },
+            {
+                "placement": {"hexes": ["E0005"]},
+                "units": [{"unit": "unit:cw:fixture-cw-two"}],
+            },
+        ]
+    )
+    expected = _derive_hotseat(fixture, tmp_path / "synthetic-project")
+    monkeypatch.setattr(
+        setup_contract,
+        "_produce_hotseat_from_project",
+        lambda _selection: (expected, {}),
+    )
+    contract_path = tmp_path / "synthetic-hotseat.json"
+    args = ["--scenario", "scenario:fixture-a", "--mode", "land-only"]
+    assert (
+        setup_contract.main(["produce-hotseat", *args, "--out", str(contract_path)])
+        == 0
+    )
+    assert json.loads(contract_path.read_text(encoding="utf-8")) == expected
+    assert "axis_requirements=2" in capsys.readouterr().out
+    assert (
+        setup_contract.main(["verify-hotseat", *args, "--contract", str(contract_path)])
+        == 0
+    )
+    assert "start_eligible=false" in capsys.readouterr().out
+
+    edited = copy.deepcopy(expected)
+    edited["selection"]["mode"] = "land-air"
+    _reseal(edited)
+    contract_path.write_text(json.dumps(edited), encoding="utf-8")
+    assert (
+        setup_contract.main(["verify-hotseat", *args, "--contract", str(contract_path)])
+        == 1
+    )
+    assert "recomputed source-backed hotseat result" in capsys.readouterr().err
 
 
 def test_edited_requirement_rejected_even_when_caller_rehashes_it() -> None:

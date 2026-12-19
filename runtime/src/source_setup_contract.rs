@@ -7,7 +7,7 @@
 //! selection, source binding, content-bundle identity, and contract digest are
 //! checked again here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,6 +20,9 @@ const CONTRACT_VERSION: u64 = 1;
 const CONTRACT_KIND: &str = "cna.setup.fixed-single-unit.v1";
 const SELECTION_CONTRACT_VERSION: u64 = 2;
 const SELECTION_CONTRACT_KIND: &str = "cna.setup.direct-fixed-single-unit-selection.v2";
+const HOTSEAT_CONTRACT_VERSION: u64 = 3;
+const HOTSEAT_CONTRACT_KIND: &str = "cna.setup.two-side-fixed-selection.v3";
+const MODE_MATRIX_PATH: &str = "docs/planning/Product_Scope_Matrix.md";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupSide {
@@ -81,6 +84,42 @@ pub struct VerifiedSetupSelection {
     deployment_row_count: usize,
     uninterpreted_row_count: usize,
     ignored_fields: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedSetupHotseat {
+    document: Value,
+    scenario_id: String,
+    mode: String,
+    selections: Vec<VerifiedSetupSelection>,
+    contract_sha256: String,
+    bundle_identity: BundleIdentity,
+}
+
+impl VerifiedSetupHotseat {
+    pub fn scenario_id(&self) -> &str {
+        &self.scenario_id
+    }
+
+    pub fn mode(&self) -> &str {
+        &self.mode
+    }
+
+    pub fn selections(&self) -> &[VerifiedSetupSelection] {
+        &self.selections
+    }
+
+    pub fn contract_sha256(&self) -> &str {
+        &self.contract_sha256
+    }
+
+    pub fn bundle_identity(&self) -> &BundleIdentity {
+        &self.bundle_identity
+    }
+
+    pub(crate) fn document(&self) -> &Value {
+        &self.document
+    }
 }
 
 impl VerifiedSetupSelection {
@@ -271,6 +310,52 @@ struct SelectionContractCoverage {
     start_eligible: bool,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatContractDocument {
+    schema_version: u64,
+    contract_kind: String,
+    selection: HotseatContractSelection,
+    mode_authority: HotseatModeAuthority,
+    content_bundle: ContractBundle,
+    source: SelectionContractSource,
+    side_inputs: BTreeMap<String, Value>,
+    coverage: HotseatContractCoverage,
+    contract_sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatContractSelection {
+    scenario_id: String,
+    mode: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatModeAuthority {
+    path: String,
+    sha256: String,
+    size_bytes: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatContractCoverage {
+    kind: String,
+    by_side: BTreeMap<String, HotseatSideCoverage>,
+    complete: bool,
+    start_eligible: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatSideCoverage {
+    deployment_rows: usize,
+    supported_rows: usize,
+    uninterpreted_rows: usize,
+}
+
 /// Recompute and verify a contract using the repository's fixed Python
 /// verifier. The scenario and contract path are arguments to that process;
 /// neither can change the executable or verifier script path.
@@ -367,6 +452,49 @@ pub fn verify_setup_selection_contract(
     let parsed: SelectionContractDocument = serde_json::from_value(document.clone())
         .map_err(|error| format!("verified selection output has an invalid shape: {error}"))?;
     validate_selection_contract_document(parsed, document, scenario_id, side)
+}
+
+/// Recompute both side contracts and their shared scenario/mode selection.
+/// The caller does not supply the rows, side identities, bundle pins, or mode authority.
+pub fn verify_setup_hotseat_contract(
+    contract_path: &Path,
+    scenario_id: &str,
+    mode: &str,
+) -> Result<VerifiedSetupHotseat, String> {
+    validate_scenario_id(scenario_id)?;
+    if !matches!(mode, "land-only" | "land-air" | "land-logistics" | "land-air-logistics") {
+        return Err("module mode is unsupported".to_owned());
+    }
+    let contract_path = absolute_input_file(contract_path)?;
+    let (upstream_root, verifier, python) = fixed_checkout_paths()?;
+    let output = Command::new(&python)
+        .current_dir(&upstream_root)
+        .env_remove("PYTHONPATH")
+        .env_remove("PYTHONHOME")
+        .arg(&verifier)
+        .arg("verify-hotseat")
+        .arg("--scenario")
+        .arg(scenario_id)
+        .arg("--mode")
+        .arg(mode)
+        .arg("--contract")
+        .arg(&contract_path)
+        .arg("--json")
+        .output()
+        .map_err(|error| format!("could not run the pinned hotseat setup verifier: {error}"))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(if detail.is_empty() {
+            format!("source-bound hotseat verification failed with {}", output.status)
+        } else {
+            format!("source-bound hotseat verification failed: {detail}")
+        });
+    }
+    let document: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("verified hotseat output was not JSON: {error}"))?;
+    let parsed: HotseatContractDocument = serde_json::from_value(document.clone())
+        .map_err(|error| format!("verified hotseat output has an invalid shape: {error}"))?;
+    validate_hotseat_contract_document(parsed, document, scenario_id, mode)
 }
 
 fn fixed_checkout_paths() -> Result<(PathBuf, PathBuf, PathBuf), String> {
@@ -661,6 +789,156 @@ fn validate_selection_contract_document(
         ignored_fields: parsed.coverage.ignored_fields,
     })
 }
+
+fn validate_hotseat_contract_document(
+    parsed: HotseatContractDocument,
+    document: Value,
+    scenario_id: &str,
+    mode: &str,
+) -> Result<VerifiedSetupHotseat, String> {
+    if parsed.schema_version != HOTSEAT_CONTRACT_VERSION
+        || parsed.contract_kind != HOTSEAT_CONTRACT_KIND
+        || parsed.selection.scenario_id != scenario_id
+        || parsed.selection.mode != mode
+    {
+        return Err("verified hotseat selection does not match the command".to_owned());
+    }
+    if !matches!(mode, "land-only" | "land-air" | "land-logistics" | "land-air-logistics") {
+        return Err("verified hotseat module mode is unsupported".to_owned());
+    }
+    let slug = scenario_id
+        .strip_prefix("scenario:")
+        .filter(|slug| {
+            !slug.is_empty()
+                && slug
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+        .ok_or_else(|| "verified hotseat scenario ID is malformed".to_owned())?;
+    if parsed.mode_authority.path != MODE_MATRIX_PATH
+        || parsed.mode_authority.size_bytes == 0
+        || !is_lower_hex(&parsed.mode_authority.sha256, 64)
+        || parsed.source.path != scenario_source_path(scenario_id)?
+        || parsed.source.block_provenance != scenario_id
+        || parsed.source.size_bytes == 0
+        || !is_lower_hex(&parsed.source.sha256, 64)
+        || parsed.source.path != format!("data/scenarios/{slug}.json")
+    {
+        return Err("hotseat source or mode authority is malformed".to_owned());
+    }
+    let content_sha256 = &parsed.content_bundle.content_sha256;
+    let source_commit = &parsed.content_bundle.source_pin.commit;
+    let source_tree = &parsed.content_bundle.source_pin.tree;
+    if !is_lower_hex(content_sha256, 64)
+        || !is_lower_hex(source_commit, 40)
+        || !is_lower_hex(source_tree, 40)
+    {
+        return Err("hotseat content identity fields are malformed".to_owned());
+    }
+    let bundle_identity = BundleIdentity::from_components(
+        1,
+        content_sha256.clone(),
+        source_commit.clone(),
+        source_tree.clone(),
+    )
+    .map_err(|error| format!("cannot construct hotseat content identity: {error}"))?;
+    if bundle_identity.bundle_id() != parsed.content_bundle.bundle_id {
+        return Err("hotseat bundle ID does not match its content pins".to_owned());
+    }
+
+    if parsed.coverage.kind != "paired-side-fixed-single-unit-rows"
+        || parsed.coverage.complete
+        || parsed.coverage.start_eligible
+        || parsed.coverage.by_side.len() != 2
+        || parsed.side_inputs.len() != 2
+        || !parsed.side_inputs.contains_key("axis")
+        || !parsed.side_inputs.contains_key("cw")
+        || !parsed.coverage.by_side.contains_key("axis")
+        || !parsed.coverage.by_side.contains_key("cw")
+    {
+        return Err("hotseat coverage must contain both sides and remain partial".to_owned());
+    }
+
+    let root_object = document
+        .as_object()
+        .ok_or_else(|| "verified hotseat contract must be an object".to_owned())?;
+    let root_source = root_object
+        .get("source")
+        .ok_or_else(|| "hotseat source binding is absent".to_owned())?;
+    let root_bundle = root_object
+        .get("content_bundle")
+        .ok_or_else(|| "hotseat content bundle is absent".to_owned())?;
+    let mut selections = Vec::with_capacity(2);
+    let mut requirement_ids = BTreeSet::new();
+    let mut unit_ids = BTreeSet::new();
+    for (side_name, side) in [("axis", SetupSide::Axis), ("cw", SetupSide::Commonwealth)] {
+        let side_document = parsed
+            .side_inputs
+            .get(side_name)
+            .ok_or_else(|| "hotseat side contract is absent".to_owned())?;
+        if side_document.get("source") != Some(root_source)
+            || side_document.get("content_bundle") != Some(root_bundle)
+        {
+            return Err("hotseat side contracts do not share source and bundle pins".to_owned());
+        }
+        let side_parsed: SelectionContractDocument =
+            serde_json::from_value(side_document.clone())
+                .map_err(|error| format!("hotseat side contract has an invalid shape: {error}"))?;
+        let side_verified = validate_selection_contract_document(
+            side_parsed,
+            side_document.clone(),
+            scenario_id,
+            side,
+        )?;
+        if side_verified.bundle_identity != bundle_identity {
+            return Err("hotseat side contract has a different content bundle".to_owned());
+        }
+        let side_coverage = parsed
+            .coverage
+            .by_side
+            .get(side_name)
+            .ok_or_else(|| "hotseat per-side coverage is absent".to_owned())?;
+        if side_coverage.deployment_rows != side_verified.deployment_row_count
+            || side_coverage.supported_rows != side_verified.requirements.len()
+            || side_coverage.uninterpreted_rows != side_verified.uninterpreted_row_count
+        {
+            return Err("hotseat per-side coverage does not match its verified rows".to_owned());
+        }
+        for requirement in &side_verified.requirements {
+            if !requirement_ids.insert(requirement.id.clone())
+                || !unit_ids.insert(requirement.unit_id.clone())
+            {
+                return Err("hotseat contains a duplicated cross-side requirement or unit".to_owned());
+            }
+        }
+        selections.push(side_verified);
+    }
+
+    let digest = &parsed.contract_sha256;
+    if !is_lower_hex(digest, 64) {
+        return Err("hotseat contract digest is malformed".to_owned());
+    }
+    let mut unsigned = document.clone();
+    unsigned
+        .as_object_mut()
+        .ok_or_else(|| "hotseat contract must be an object".to_owned())?
+        .remove("contract_sha256");
+    let recomputed = canonical_state_hash(&unsigned)
+        .map_err(|error| format!("cannot check hotseat digest: {error}"))?;
+    if recomputed.strip_prefix("sha256:") != Some(digest.as_str()) {
+        return Err("hotseat digest does not match its content".to_owned());
+    }
+
+    Ok(VerifiedSetupHotseat {
+        document,
+        scenario_id: scenario_id.to_owned(),
+        mode: mode.to_owned(),
+        selections,
+        contract_sha256: parsed.contract_sha256,
+        bundle_identity,
+    })
+}
+
 fn validate_scenario_id(scenario_id: &str) -> Result<(), String> {
     let slug = scenario_id
         .strip_prefix("scenario:")

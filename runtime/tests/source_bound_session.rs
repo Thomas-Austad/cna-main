@@ -408,6 +408,229 @@ fn compiled_multi_row_selection_records_replay_and_remain_partial_v2() {
     fs::write(&contract_path, contract_bytes).expect("restore verified selection bytes");
 }
 
+#[test]
+fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary.path().join("verified-hotseat.json");
+    let selection = produce_first_public_hotseat(root, &contract_path);
+    let axis_requirement = selection
+        .requirements
+        .iter()
+        .find(|requirement| requirement.side == "axis")
+        .expect("validated selection contains an Axis row");
+    let cw_requirement = selection
+        .requirements
+        .iter()
+        .find(|requirement| requirement.side == "cw")
+        .expect("validated selection contains a Commonwealth row");
+    let save_dir = temporary.path().join("two-side-session");
+
+    let initialized = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(&initialized, "initialize paired-side setup session");
+    let initialized_output = String::from_utf8_lossy(&initialized.stdout);
+    assert!(initialized_output.contains("started=false"));
+    assert!(initialized_output.contains("complete=false start_eligible=false"));
+    assert!(initialized_output.contains("axis="));
+    assert!(initialized_output.contains("cw="));
+    assert!(initialized_output.contains(&format!("side=axis id={}", axis_requirement.id)));
+    assert!(initialized_output.contains(&format!("side=cw id={}", cw_requirement.id)));
+    let initial_bytes = capture_tree(&save_dir).expect("capture initialized hotseat save");
+
+    let wrong_owner = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            cw_requirement,
+            "hotseat-cross-side",
+            0,
+            "axis",
+            &cw_requirement.value,
+        ),
+    );
+    assert_failure_contains(&wrong_owner, "does not own setup requirement");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after cross-side rejection"),
+        initial_bytes
+    );
+
+    let wrong_value = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            axis_requirement,
+            "hotseat-wrong-value",
+            0,
+            "axis",
+            "Z9999",
+        ),
+    );
+    assert_failure_contains(&wrong_value, "is not allowed for setup requirement");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after wrong-value rejection"),
+        initial_bytes
+    );
+
+    let mixed_mode = invoke_hotseat_with_identity(
+        &save_dir,
+        &contract_path,
+        "source-hotseat-open",
+        &selection.scenario,
+        "land-air",
+        &[],
+    );
+    assert_failure_contains(&mixed_mode, "source-bound hotseat verification failed");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after mixed-mode rejection"),
+        initial_bytes
+    );
+
+    let mixed_scenario = invoke_hotseat_with_identity(
+        &save_dir,
+        &contract_path,
+        "source-hotseat-open",
+        &selection.other_scenario,
+        &selection.mode,
+        &[],
+    );
+    assert_failure_contains(&mixed_scenario, "source-bound hotseat verification failed");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after mixed-scenario rejection"),
+        initial_bytes
+    );
+
+    let axis_record = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            axis_requirement,
+            "hotseat-axis-record",
+            0,
+            "axis",
+            &axis_requirement.value,
+        ),
+    );
+    assert_success(&axis_record, "record an Axis setup fact");
+    let axis_output = String::from_utf8_lossy(&axis_record.stdout);
+    assert!(axis_output.contains("accepted version=1 phase=session.setup started=false"));
+    assert!(missing_value(&axis_output)
+        .split(',')
+        .any(|value| value == cw_requirement.id));
+
+    let cw_record = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            cw_requirement,
+            "hotseat-cw-record",
+            1,
+            "cw",
+            &cw_requirement.value,
+        ),
+    );
+    assert_success(&cw_record, "record a Commonwealth setup fact");
+    let accepted_output = String::from_utf8_lossy(&cw_record.stdout);
+    assert!(accepted_output.contains("accepted version=2 phase=session.setup started=false"));
+    assert!(!missing_value(&accepted_output)
+        .split(',')
+        .any(|value| value == axis_requirement.id));
+    assert!(!missing_value(&accepted_output)
+        .split(',')
+        .any(|value| value == cw_requirement.id));
+    let accepted_bytes = capture_tree(&save_dir).expect("capture paired-side records");
+
+    let reopened = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(&reopened, "reopen paired-side save in a fresh process");
+    let reopened_output = String::from_utf8_lossy(&reopened.stdout);
+    assert!(reopened_output.contains("opened version=2 phase=session.setup started=false"));
+    assert!(reopened_output.contains(&format!("side=axis id={}", axis_requirement.id)));
+    assert!(reopened_output.contains(&format!("side=cw id={}", cw_requirement.id)));
+    assert_eq!(state_hash(&accepted_output), state_hash(&reopened_output));
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after paired-side reopen"),
+        accepted_bytes
+    );
+
+    let duplicate = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            axis_requirement,
+            "hotseat-duplicate",
+            2,
+            "axis",
+            &axis_requirement.value,
+        ),
+    );
+    assert_failure_contains(&duplicate, "already has a record");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after duplicate rejection"),
+        accepted_bytes
+    );
+
+    let premature_start = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-start",
+        &start_arguments("hotseat-partial-start", 2),
+    );
+    assert_failure_contains(
+        &premature_start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after Start refusal"),
+        accepted_bytes
+    );
+
+    let contract_bytes = fs::read(&contract_path).expect("read paired-side contract");
+    let mut edited: Value = serde_json::from_slice(&contract_bytes).expect("parse hotseat contract");
+    edited["content_bundle"]["content_sha256"] = Value::String("0".repeat(64));
+    fs::write(
+        &contract_path,
+        serde_json::to_vec_pretty(&edited).expect("encode mismatched content contract"),
+    )
+    .expect("write mismatched content contract");
+    let mixed_content = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_failure_contains(&mixed_content, "source-bound hotseat verification failed");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after mixed-content rejection"),
+        accepted_bytes
+    );
+    fs::write(&contract_path, contract_bytes).expect("restore paired-side contract bytes");
+}
+
 struct SelectionRequirement {
     id: String,
     unit: String,
@@ -420,6 +643,98 @@ struct MultiSelection {
     requirements: Vec<SelectionRequirement>,
     deployment_row_count: usize,
     uninterpreted_row_count: usize,
+}
+
+struct HotseatRequirement {
+    id: String,
+    side: String,
+    value: String,
+}
+
+struct HotseatSelection {
+    scenario: String,
+    other_scenario: String,
+    mode: String,
+    requirements: Vec<HotseatRequirement>,
+}
+
+fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection {
+    let catalog: Value = serde_json::from_slice(
+        &fs::read(root.join("docs/data/scenario-manifest.json")).expect("read scenario catalog"),
+    )
+    .expect("parse scenario catalog");
+    let interpreter = venv_python(root);
+    let verifier = root.join("scripts/setup_contract.py");
+    let scenarios = catalog["scenarios"]
+        .as_array()
+        .expect("scenario catalog array");
+
+    for scenario in scenarios {
+        let Some(scenario_id) = scenario["id"].as_str() else {
+            continue;
+        };
+        if ["axis", "cw"].iter().any(|side| {
+            scenario["block_provenance"]["sides"][side]["deployments"].as_str()
+                != Some(scenario_id)
+        }) {
+            continue;
+        }
+        let command = Command::new(&interpreter)
+            .current_dir(root.join("vendor/cna"))
+            .env_remove("PYTHONPATH")
+            .env_remove("PYTHONHOME")
+            .arg(&verifier)
+            .arg("produce-hotseat")
+            .arg("--scenario")
+            .arg(scenario_id)
+            .arg("--mode")
+            .arg("land-only")
+            .arg("--out")
+            .arg(output)
+            .output()
+            .expect("run public hotseat-contract producer");
+        if !command.status.success() {
+            continue;
+        }
+        let contract: Value = serde_json::from_slice(
+            &fs::read(output).expect("read produced hotseat contract"),
+        )
+        .expect("parse hotseat contract");
+        let mut requirements = Vec::new();
+        for side in ["axis", "cw"] {
+            for requirement in contract["side_inputs"][side]["requirements"]
+                .as_array()
+                .expect("side requirements array")
+            {
+                requirements.push(HotseatRequirement {
+                    id: requirement["id"]
+                        .as_str()
+                        .expect("requirement ID")
+                        .to_owned(),
+                    side: side.to_owned(),
+                    value: requirement["location"]["id"]
+                        .as_str()
+                        .expect("fixed location")
+                        .to_owned(),
+                });
+            }
+        }
+        assert!(requirements.iter().any(|requirement| requirement.side == "axis"));
+        assert!(requirements.iter().any(|requirement| requirement.side == "cw"));
+        let other_scenario = scenarios
+            .iter()
+            .filter_map(|item| item["id"].as_str())
+            .find(|candidate| *candidate != scenario_id)
+            .expect("catalog has a second scenario")
+            .to_owned();
+        return HotseatSelection {
+            scenario: scenario_id.to_owned(),
+            other_scenario,
+            mode: "land-only".to_owned(),
+            requirements,
+        };
+    }
+    panic!("the validated public catalog has no compatible direct two-side selection");
 }
 
 fn produce_first_public_multi_row_selection(root: &Path, output: &Path) -> MultiSelection {
@@ -619,6 +934,42 @@ fn invoke(
         .expect("run compiled source-bound session command")
 }
 
+fn invoke_hotseat(
+    save_dir: &Path,
+    contract: &Path,
+    selection: &HotseatSelection,
+    action: &str,
+    command_args: &[String],
+) -> Output {
+    invoke_hotseat_with_identity(
+        save_dir,
+        contract,
+        action,
+        &selection.scenario,
+        &selection.mode,
+        command_args,
+    )
+}
+
+fn invoke_hotseat_with_identity(
+    save_dir: &Path,
+    contract: &Path,
+    action: &str,
+    scenario: &str,
+    mode: &str,
+    command_args: &[String],
+) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_cna-headless"))
+        .args(["session", action, "--save-dir"])
+        .arg(save_dir)
+        .arg("--contract")
+        .arg(contract)
+        .args(["--scenario", scenario, "--mode", mode])
+        .args(command_args)
+        .output()
+        .expect("run compiled two-side hotseat session command")
+}
+
 fn invoke_selection(
     save_dir: &Path,
     contract: &Path,
@@ -671,6 +1022,28 @@ fn record_arguments(request: &str, version: u64, actor: &str, value: &str) -> Ve
 
 fn selection_record_arguments(
     requirement: &SelectionRequirement,
+    request: &str,
+    version: u64,
+    actor: &str,
+    value: &str,
+) -> Vec<String> {
+    [
+        "--requirement-id".to_owned(),
+        requirement.id.clone(),
+        "--request-id".to_owned(),
+        request.to_owned(),
+        "--expected-version".to_owned(),
+        version.to_string(),
+        "--actor".to_owned(),
+        actor.to_owned(),
+        "--value".to_owned(),
+        value.to_owned(),
+    ]
+    .into()
+}
+
+fn hotseat_record_arguments(
+    requirement: &HotseatRequirement,
     request: &str,
     version: u64,
     actor: &str,

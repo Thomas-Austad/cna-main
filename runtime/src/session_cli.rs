@@ -9,8 +9,8 @@ use cna_runtime::session_handoff::{
     new_session_store,
 };
 use cna_runtime::source_setup_contract::{
-    SetupSide, VerifiedSetupContract, VerifiedSetupSelection, verify_setup_contract,
-    verify_setup_selection_contract,
+    SetupSide, VerifiedSetupContract, VerifiedSetupHotseat, VerifiedSetupSelection,
+    verify_setup_contract, verify_setup_hotseat_contract, verify_setup_selection_contract,
 };
 use cna_runtime::{CommandPublication, DurableEventStore, FileSaveRepository};
 
@@ -21,6 +21,11 @@ pub fn run(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     ) {
         print_usage();
         return Ok(());
+    }
+    if arguments.first().is_some_and(|action| {
+        action.starts_with("source-hotseat-")
+    }) {
+        return run_source_hotseat_bound(arguments);
     }
     if arguments.first().is_some_and(|action| {
         matches!(
@@ -486,6 +491,20 @@ struct SourceSessionArguments {
     value: Option<SessionToken>,
 }
 
+#[derive(Debug)]
+struct HotseatSessionArguments {
+    action: String,
+    save_dir: PathBuf,
+    contract_path: PathBuf,
+    scenario_id: String,
+    mode: String,
+    requirement_id: Option<String>,
+    request_id: Option<String>,
+    expected_version: Option<u64>,
+    actor: Option<SessionToken>,
+    value: Option<SessionToken>,
+}
+
 fn run_source_bound(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let options = parse_source_arguments(arguments)?;
     validate_source_action(&options)?;
@@ -508,6 +527,155 @@ fn run_source_bound(arguments: &[String]) -> Result<(), Box<dyn std::error::Erro
         "source-record" => source_record(&options, &policy, &contract),
         "source-start" => source_start(&options, &policy),
         _ => unreachable!("source-bound action was validated"),
+    }
+}
+
+fn run_source_hotseat_bound(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let options = parse_hotseat_arguments(arguments)?;
+    validate_hotseat_action(&options)?;
+    let contract = verify_setup_hotseat_contract(
+        &options.contract_path,
+        &options.scenario_id,
+        &options.mode,
+    )
+    .map_err(invalid_input)?;
+    let policy = SessionPolicy::from_verified_setup_hotseat(&contract)?;
+    match options.action.as_str() {
+        "source-hotseat-init" => hotseat_initialize(&options, &policy, &contract),
+        "source-hotseat-open" => hotseat_open(&options, &policy, &contract),
+        "source-hotseat-record" => hotseat_record(&options, &policy, &contract),
+        "source-hotseat-start" => hotseat_start(&options, &policy),
+        _ => unreachable!("source-hotseat action was validated"),
+    }
+}
+
+fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArguments, io::Error> {
+    let action = arguments
+        .first()
+        .cloned()
+        .ok_or_else(|| invalid_input("source-bound hotseat session action is required"))?;
+    let mut save_dir = None;
+    let mut contract_path = None;
+    let mut scenario_id = None;
+    let mut mode = None;
+    let mut requirement_id = None;
+    let mut request_id = None;
+    let mut expected_version = None;
+    let mut actor = None;
+    let mut value = None;
+    let mut index = 1;
+    while index < arguments.len() {
+        let flag = arguments[index].as_str();
+        index += 1;
+        match flag {
+            "--save-dir" => set_once(
+                &mut save_dir,
+                PathBuf::from(next_value(arguments, &mut index, flag)?),
+                flag,
+            )?,
+            "--contract" => set_once(
+                &mut contract_path,
+                PathBuf::from(next_value(arguments, &mut index, flag)?),
+                flag,
+            )?,
+            "--scenario" => set_once(
+                &mut scenario_id,
+                next_value(arguments, &mut index, flag)?,
+                flag,
+            )?,
+            "--mode" => set_once(
+                &mut mode,
+                next_value(arguments, &mut index, flag)?,
+                flag,
+            )?,
+            "--requirement-id" => set_once(
+                &mut requirement_id,
+                next_value(arguments, &mut index, flag)?,
+                flag,
+            )?,
+            "--request-id" => set_once(
+                &mut request_id,
+                next_value(arguments, &mut index, flag)?,
+                flag,
+            )?,
+            "--expected-version" => {
+                let raw = next_value(arguments, &mut index, flag)?;
+                let parsed = raw
+                    .parse::<u64>()
+                    .map_err(|_| invalid_input("--expected-version must be unsigned"))?;
+                set_once(&mut expected_version, parsed, flag)?;
+            }
+            "--actor" => set_once(
+                &mut actor,
+                parse_token(next_value(arguments, &mut index, flag)?)?,
+                flag,
+            )?,
+            "--value" => set_once(
+                &mut value,
+                parse_token(next_value(arguments, &mut index, flag)?)?,
+                flag,
+            )?,
+            _ => {
+                return Err(invalid_input(format!(
+                    "unknown source-hotseat option {flag:?}"
+                )));
+            }
+        }
+    }
+    Ok(HotseatSessionArguments {
+        action,
+        save_dir: save_dir.ok_or_else(|| invalid_input("--save-dir is required"))?,
+        contract_path: contract_path.ok_or_else(|| invalid_input("--contract is required"))?,
+        scenario_id: scenario_id.ok_or_else(|| invalid_input("--scenario is required"))?,
+        mode: mode.ok_or_else(|| invalid_input("--mode is required"))?,
+        requirement_id,
+        request_id,
+        expected_version,
+        actor,
+        value,
+    })
+}
+
+fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::Error> {
+    let has_command_args = options.requirement_id.is_some()
+        || options.request_id.is_some()
+        || options.expected_version.is_some()
+        || options.actor.is_some()
+        || options.value.is_some();
+    match options.action.as_str() {
+        "source-hotseat-init" | "source-hotseat-open" if has_command_args => Err(invalid_input(
+            "source-hotseat init/open do not accept command-only options",
+        )),
+        "source-hotseat-init" | "source-hotseat-open" => Ok(()),
+        "source-hotseat-record" => {
+            if options.requirement_id.is_none()
+                || options.request_id.is_none()
+                || options.expected_version.is_none()
+                || options.actor.is_none()
+                || options.value.is_none()
+            {
+                return Err(invalid_input(
+                    "source-hotseat-record requires --requirement-id, --request-id, --expected-version, --actor, and --value",
+                ));
+            }
+            Ok(())
+        }
+        "source-hotseat-start" => {
+            if options.requirement_id.is_some()
+                || options.request_id.is_none()
+                || options.expected_version.is_none()
+                || options.actor.is_some()
+                || options.value.is_some()
+            {
+                return Err(invalid_input(
+                    "source-hotseat-start requires only --request-id and --expected-version",
+                ));
+            }
+            Ok(())
+        }
+        _ => Err(invalid_input(
+            "unsupported source-hotseat action; expected source-hotseat-init/open/record/start",
+        )),
     }
 }
 
@@ -773,6 +941,148 @@ fn source_selection_start(
     Ok(())
 }
 
+fn hotseat_initialize(
+    options: &HotseatSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupHotseat,
+) -> Result<(), Box<dyn std::error::Error>> {
+    fs::create_dir(&options.save_dir)?;
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let store = new_session_store(policy)?;
+    let json = store.save_json()?;
+    let committed = repository.commit_json(store.version(), &json)?;
+    print_hotseat_status(
+        "initialized",
+        &store,
+        committed.snapshot().digest(),
+        contract,
+    )?;
+    Ok(())
+}
+
+fn hotseat_open(
+    options: &HotseatSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupHotseat,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let (store, snapshot) = load_session_store(&repository, policy)?;
+    ensure_snapshot_matches(&store, snapshot.json())?;
+    print_hotseat_status("opened", store.store(), snapshot.digest(), contract)?;
+    Ok(())
+}
+
+fn hotseat_record(
+    options: &HotseatSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupHotseat,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let requirement_id = required(&options.requirement_id, "--requirement-id")?;
+    if !contract.selections().iter().any(|selection| {
+        selection
+            .requirements()
+            .iter()
+            .any(|requirement| requirement.id() == requirement_id)
+    }) {
+        return Err(invalid_input("requirement ID is not in the recomputed hotseat selection").into());
+    }
+    let mut store = load_hotseat_durable(options, policy)?;
+    let receipt = apply_setup_record(
+        &mut store,
+        policy,
+        required(&options.request_id, "--request-id")?,
+        options
+            .expected_version
+            .expect("validated expected version"),
+        options.actor.clone().expect("validated actor"),
+        SessionToken::new(requirement_id.to_owned())?,
+        options.value.clone().expect("validated value"),
+    )
+    .map_err(command_error)?;
+    match receipt.publication {
+        CommandPublication::Published(commit) => print_hotseat_status(
+            "accepted",
+            store.store(),
+            commit.snapshot().digest(),
+            contract,
+        )?,
+        CommandPublication::Duplicate => {
+            return Err(
+                invalid_input("duplicate request ID is rejected by the session handoff").into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn hotseat_start(
+    options: &HotseatSessionArguments,
+    policy: &SessionPolicy,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut store = load_hotseat_durable(options, policy)?;
+    apply_start(
+        &mut store,
+        policy,
+        required(&options.request_id, "--request-id")?,
+        options
+            .expected_version
+            .expect("validated expected version"),
+    )
+    .map_err(command_error)?;
+    Ok(())
+}
+
+fn load_hotseat_durable(
+    options: &HotseatSessionArguments,
+    policy: &SessionPolicy,
+) -> Result<DurableEventStore<SessionState>, Box<dyn std::error::Error>> {
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let (store, _) = load_session_store(&repository, policy)?;
+    Ok(store)
+}
+
+fn print_hotseat_status(
+    label: &str,
+    store: &EventStore<SessionState>,
+    save_digest: &str,
+    contract: &VerifiedSetupHotseat,
+) -> Result<(), io::Error> {
+    print_status(label, store, save_digest)?;
+    let side_counts = contract
+        .selections()
+        .iter()
+        .map(|selection| {
+            format!(
+                "{}={}/{}",
+                selection.side().as_str(),
+                selection.requirements().len(),
+                selection.deployment_row_count(),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    println!(
+        "source_binding scenario={} mode={} contract_sha256=sha256:{} bundle_id={} coverage=paired-side-fixed-single-unit-rows supported/deployment_rows={} complete=false start_eligible=false",
+        contract.scenario_id(),
+        contract.mode(),
+        contract.contract_sha256(),
+        contract.bundle_identity().bundle_id(),
+        side_counts,
+    );
+    for selection in contract.selections() {
+        for requirement in selection.requirements() {
+            println!(
+                "verified_requirement side={} id={} unit={} fixed_location={}",
+                selection.side().as_str(),
+                requirement.id(),
+                requirement.unit_id(),
+                requirement.location_id(),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn print_source_selection_status(
     label: &str,
     store: &EventStore<SessionState>,
@@ -932,5 +1242,8 @@ pub(super) fn print_usage() {
     );
     eprintln!(
         "source-bound selection: session source-selection-init|source-selection-open --save-dir DIR --contract FILE --scenario ID --side axis|cw; source-selection-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX; source-selection-start adds --request-id ID --expected-version N and is refused for partial contract v2."
+    );
+    eprintln!(
+        "source-bound hotseat: session source-hotseat-init|source-hotseat-open --save-dir DIR --contract FILE --scenario ID --mode land-only|land-air|land-logistics|land-air-logistics; source-hotseat-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX; source-hotseat-start adds --request-id ID --expected-version N and is refused for partial contract v3."
     );
 }

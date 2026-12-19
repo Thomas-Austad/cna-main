@@ -2,7 +2,9 @@
 
 Schema v1 selects one directly authored deployment row. Schema v2 deterministically
 collects the narrow fixed single-unit rows from one directly authored side block.
-Neither schema establishes that the whole scenario setup is valid or ready to start.
+Schema v3 binds both side selections to one scenario and a product-scope-validated
+module mode. No schema establishes that the whole scenario setup is valid or ready
+to start.
 """
 
 from __future__ import annotations
@@ -24,6 +26,15 @@ CONTRACT_SCHEMA_VERSION = 1
 CONTRACT_KIND = "cna.setup.fixed-single-unit.v1"
 SELECTION_CONTRACT_SCHEMA_VERSION = 2
 SELECTION_CONTRACT_KIND = "cna.setup.direct-fixed-single-unit-selection.v2"
+HOTSEAT_CONTRACT_SCHEMA_VERSION = 3
+HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection.v3"
+MODE_MATRIX_PATH = "docs/planning/Product_Scope_Matrix.md"
+MODULE_MODES = {
+    "land-only": "Land only",
+    "land-air": "Land + Air",
+    "land-logistics": "Land + Logistics",
+    "land-air-logistics": "Land + Air + Logistics",
+}
 HEX_ID = scenario_manifest.HEX_ID
 UNIT_ID = scenario_manifest.UNIT_ID
 SCENARIO_ID = re.compile(r"^scenario:[a-z0-9][a-z0-9-]*$")
@@ -45,6 +56,23 @@ class Selection:
 class SelectionScope:
     scenario_id: str
     side: str
+
+
+@dataclass(frozen=True)
+class HotseatSelection:
+    scenario_id: str
+    mode: str
+
+
+def _hotseat_selection_dict(selection: HotseatSelection) -> dict[str, str]:
+    if (
+        not isinstance(selection.scenario_id, str)
+        or SCENARIO_ID.fullmatch(selection.scenario_id) is None
+        or not isinstance(selection.mode, str)
+        or selection.mode not in MODULE_MODES
+    ):
+        raise SetupContractError("invalid scenario or module mode selection")
+    return {"scenario_id": selection.scenario_id, "mode": selection.mode}
 
 
 def _selection_scope_dict(scope: SelectionScope) -> dict[str, str]:
@@ -443,6 +471,205 @@ def verify_selection_contract(
     return expected["contract_sha256"]
 
 
+def _matrix_cells(line: str) -> list[str]:
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def _validated_mode_authority(
+    selection: HotseatSelection,
+    *,
+    scenario_record: scenario_manifest.ScenarioRecord,
+    source_document: dict[str, Any],
+    root: Path,
+) -> dict[str, Any]:
+    """Bind a requested module mode to this scenario's checked scope-matrix cell."""
+    _hotseat_selection_dict(selection)
+    if scenario_record.scenario_id != selection.scenario_id:
+        raise SetupContractError(
+            "module-mode selection does not match the validated scenario"
+        )
+    relative = _safe_source_path(MODE_MATRIX_PATH)
+    path = _project_file(root.resolve(), relative.as_posix(), "product scope matrix")
+    if path.is_symlink() or not path.is_file():
+        raise SetupContractError("product scope matrix is not a regular file")
+    try:
+        matrix_bytes = path.read_bytes()
+        matrix_text = matrix_bytes.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SetupContractError(
+            "product scope matrix cannot be read as UTF-8"
+        ) from exc
+
+    header: list[str] | None = None
+    selected_row: list[str] | None = None
+    for line in matrix_text.splitlines():
+        if line.startswith("| Scenario ID |"):
+            if header is not None:
+                raise SetupContractError("product scope matrix has duplicate headers")
+            header = _matrix_cells(line)
+        elif line.startswith("| `scenario:"):
+            cells = _matrix_cells(line)
+            if cells and cells[0].strip("`") == selection.scenario_id:
+                if selected_row is not None:
+                    raise SetupContractError(
+                        "product scope matrix duplicates the scenario"
+                    )
+                selected_row = cells
+    if header is None or selected_row is None or len(header) != len(selected_row):
+        raise SetupContractError("product scope matrix has no matching scenario row")
+
+    matrix_modes = [
+        re.sub(r"<br\s*/?>.*$", "", header[index], flags=re.IGNORECASE).strip()
+        for index in range(3, 3 + len(MODULE_MODES))
+        if index < len(header)
+    ]
+    if matrix_modes != list(MODULE_MODES.values()):
+        raise SetupContractError("product scope matrix module columns are unsupported")
+    source_name = source_document.get("name")
+    start = source_document.get("start")
+    end = source_document.get("end")
+    if (
+        not isinstance(source_name, str)
+        or not isinstance(start, dict)
+        or not isinstance(end, dict)
+        or len(selected_row) < 7
+        or selected_row[1] != source_name
+        or selected_row[2]
+        != f"GT {start.get('game_turn')}/{start.get('opstage')}–{end.get('game_turn')}/{end.get('opstage')}"
+    ):
+        raise SetupContractError(
+            "product scope row does not match the validated scenario"
+        )
+    mode_column = 3 + list(MODULE_MODES).index(selection.mode)
+    if selected_row[mode_column] not in {"Required", "**In scope**"}:
+        raise SetupContractError(
+            "selected module mode is not authorized for this scenario"
+        )
+
+    return {
+        "path": MODE_MATRIX_PATH,
+        "sha256": content_bundle._sha256(matrix_bytes),
+        "size_bytes": len(matrix_bytes),
+    }
+
+
+def _derive_hotseat_contract(
+    selection: HotseatSelection,
+    *,
+    scenario_record: scenario_manifest.ScenarioRecord,
+    scenario_source_pin: dict[str, str],
+    source_document: dict[str, Any],
+    source_bytes: bytes,
+    bundle_manifest: dict[str, Any],
+    mode_authority: dict[str, Any],
+    root: Path = ROOT,
+) -> dict[str, Any]:
+    """Compose both directly authored side contracts under one checked selection."""
+    selected = _hotseat_selection_dict(selection)
+    expected_mode_authority = _validated_mode_authority(
+        selection,
+        scenario_record=scenario_record,
+        source_document=source_document,
+        root=root,
+    )
+    if mode_authority != expected_mode_authority:
+        raise SetupContractError(
+            "module-mode authority differs from the checked scope matrix"
+        )
+    side_inputs: dict[str, dict[str, Any]] = {}
+    for side in sorted(SIDES):
+        side_inputs[side] = _derive_selection_contract(
+            SelectionScope(selection.scenario_id, side),
+            scenario_record=scenario_record,
+            scenario_source_pin=scenario_source_pin,
+            source_document=source_document,
+            source_bytes=source_bytes,
+            bundle_manifest=bundle_manifest,
+        )
+    first = side_inputs[min(SIDES)]
+    if any(
+        document["content_bundle"] != first["content_bundle"]
+        or document["source"] != first["source"]
+        for document in side_inputs.values()
+    ):
+        raise SetupContractError(
+            "both sides must bind to the same source and content bundle"
+        )
+
+    counts = {
+        side: {
+            "deployment_rows": side_inputs[side]["coverage"]["deployment_row_count"],
+            "supported_rows": side_inputs[side]["coverage"][
+                "supported_requirement_count"
+            ],
+            "uninterpreted_rows": len(
+                side_inputs[side]["coverage"]["uninterpreted_row_indexes"]
+            ),
+        }
+        for side in sorted(SIDES)
+    }
+    body: dict[str, Any] = {
+        "schema_version": HOTSEAT_CONTRACT_SCHEMA_VERSION,
+        "contract_kind": HOTSEAT_CONTRACT_KIND,
+        "selection": selected,
+        "mode_authority": mode_authority,
+        "content_bundle": first["content_bundle"],
+        "source": first["source"],
+        "side_inputs": side_inputs,
+        "coverage": {
+            "kind": "paired-side-fixed-single-unit-rows",
+            "by_side": counts,
+            "complete": False,
+            "start_eligible": False,
+        },
+    }
+    body["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(body)
+    )
+    return body
+
+
+def _produce_hotseat_from_project(
+    selection: HotseatSelection, root: Path = ROOT
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    _hotseat_selection_dict(selection)
+    catalog, bundle = _validated_project_inputs(root)
+    record = next(
+        (item for item in catalog.records if item.scenario_id == selection.scenario_id),
+        None,
+    )
+    if record is None:
+        raise SetupContractError("selected scenario is not in the validated catalog")
+    relative = str(_safe_source_path(record.source_file))
+    source_path = _project_file(
+        root.resolve(), f"vendor/cna/{relative}", "selected scenario source"
+    )
+    try:
+        source_bytes = source_path.read_bytes()
+    except OSError as exc:
+        raise SetupContractError("selected scenario source cannot be read") from exc
+    source_document = _strict_json_bytes(source_bytes, "selected scenario source")
+    if not isinstance(source_document, dict):
+        raise SetupContractError("selected scenario source must be an object")
+    mode_authority = _validated_mode_authority(
+        selection,
+        scenario_record=record,
+        source_document=source_document,
+        root=root,
+    )
+    contract = _derive_hotseat_contract(
+        selection,
+        scenario_record=record,
+        scenario_source_pin=catalog.source_pin,
+        source_document=source_document,
+        source_bytes=source_bytes,
+        bundle_manifest=bundle,
+        mode_authority=mode_authority,
+        root=root,
+    )
+    return contract, bundle
+
+
 def verify_contract(
     contract: Any,
     selection: Selection,
@@ -635,6 +862,17 @@ def _selection_scope_from_args(args: argparse.Namespace) -> SelectionScope:
     return scope
 
 
+def _hotseat_selection_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--scenario", required=True, help="validated scenario ID")
+    parser.add_argument("--mode", required=True, choices=sorted(MODULE_MODES))
+
+
+def _hotseat_selection_from_args(args: argparse.Namespace) -> HotseatSelection:
+    selection = HotseatSelection(args.scenario, args.mode)
+    _hotseat_selection_dict(selection)
+    return selection
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -662,8 +900,51 @@ def main(argv: list[str] | None = None) -> int:
     _selection_scope_args(verify_selection)
     verify_selection.add_argument("--contract", required=True, type=Path)
     verify_selection.add_argument("--json", action="store_true")
+    produce_hotseat = subparsers.add_parser(
+        "produce-hotseat",
+        help="derive both sides for one product-scope-validated scenario and mode",
+    )
+    _hotseat_selection_args(produce_hotseat)
+    produce_hotseat.add_argument("--out", required=True, type=Path)
+    verify_hotseat = subparsers.add_parser(
+        "verify-hotseat",
+        help="recompute and verify both sides for one scenario and mode",
+    )
+    _hotseat_selection_args(verify_hotseat)
+    verify_hotseat.add_argument("--contract", required=True, type=Path)
+    verify_hotseat.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.command in {"produce-hotseat", "verify-hotseat"}:
+            selection = _hotseat_selection_from_args(args)
+            if args.command == "produce-hotseat":
+                contract, _bundle = _produce_hotseat_from_project(selection)
+                _write_contract(args.out, contract, ROOT)
+                print(
+                    "Produced schema v3 partial two-side setup contract; "
+                    f"mode={selection.mode}; "
+                    f"axis_requirements={contract['coverage']['by_side']['axis']['supported_rows']}; "
+                    f"cw_requirements={contract['coverage']['by_side']['cw']['supported_rows']}; "
+                    "start_eligible=false; "
+                    f"sha256:{contract['contract_sha256']}"
+                )
+                return 0
+            contract_path = args.contract.expanduser()
+            submitted = _read_json(contract_path, "hotseat setup contract")
+            computed, _bundle = _produce_hotseat_from_project(selection)
+            if submitted != computed:
+                raise SetupContractError(
+                    "contract differs from the recomputed source-backed hotseat result"
+                )
+            if args.json:
+                print(json.dumps(computed, sort_keys=True, separators=(",", ":")))
+            else:
+                print(
+                    "Verified schema v3 partial two-side setup contract; "
+                    f"mode={selection.mode}; start_eligible=false; "
+                    f"sha256:{computed['contract_sha256']}"
+                )
+            return 0
         if args.command in {"produce-selection", "verify-selection"}:
             scope = _selection_scope_from_args(args)
             if args.command == "produce-selection":

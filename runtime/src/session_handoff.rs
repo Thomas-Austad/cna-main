@@ -21,7 +21,9 @@ use crate::phase_command::{
     OpaquePhaseId, PhaseCommand, PhaseState, PhaseTransitionMachine, build_phase_transition_event,
     reduce_phase_transition_event,
 };
-use crate::source_setup_contract::{VerifiedSetupContract, VerifiedSetupSelection};
+use crate::source_setup_contract::{
+    VerifiedSetupContract, VerifiedSetupHotseat, VerifiedSetupSelection,
+};
 use crate::{DurableCommandError, DurableEventStore, DurableTransactionReceipt};
 
 const SETUP_PHASE: &str = "session.setup";
@@ -31,6 +33,7 @@ const ACTIVE_PHASE: &str = "session.active";
 const SETUP_RECORDED_EVENT: &str = "session.setup-recorded";
 const SESSION_STARTED_EVENT: &str = "session.started";
 const FIRST_ORDER_CHOSEN_EVENT: &str = "session.first-order-chosen";
+const MODE_MATRIX_PATH: &str = "docs/planning/Product_Scope_Matrix.md";
 
 /// An opaque ID for a side, setup requirement, or caller-defined setup value.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -146,6 +149,35 @@ impl SessionPolicy {
                     side.clone(),
                     vec![SessionToken::new(requirement.location_id().to_owned())?],
                 ))
+            })
+            .collect::<Result<Vec<_>, EventLogError>>()?;
+        let mut policy = Self::new([axis.clone(), cw], axis, requirements)?;
+        policy.setup_contract = Some(contract.document().clone());
+        policy
+            .validate()
+            .map_err(EventLogError::InvariantRejected)?;
+        Ok(policy)
+    }
+
+    /// Build a partial hotseat policy from both recomputed side inputs. Each
+    /// requirement keeps its source side as owner; the caller cannot provide
+    /// or omit either side's rows.
+    pub fn from_verified_setup_hotseat(
+        contract: &VerifiedSetupHotseat,
+    ) -> Result<Self, EventLogError> {
+        let axis = SessionToken::new("axis")?;
+        let cw = SessionToken::new("cw")?;
+        let requirements = contract
+            .selections()
+            .iter()
+            .flat_map(|selection| {
+                selection.requirements().iter().map(|requirement| {
+                    Ok(SetupRequirement::new(
+                        SessionToken::new(requirement.id().to_owned())?,
+                        SessionToken::new(selection.side().as_str().to_owned())?,
+                        vec![SessionToken::new(requirement.location_id().to_owned())?],
+                    ))
+                })
             })
             .collect::<Result<Vec<_>, EventLogError>>()?;
         let mut policy = Self::new([axis.clone(), cw], axis, requirements)?;
@@ -922,6 +954,9 @@ fn validate_partial_setup_contract(
     if object.get("schema_version").and_then(Value::as_u64) == Some(2) {
         return validate_selection_setup_contract(contract, object, requirements);
     }
+    if object.get("schema_version").and_then(Value::as_u64) == Some(3) {
+        return validate_hotseat_setup_contract(contract, object, requirements);
+    }
     let expected_keys = [
         "schema_version",
         "contract_kind",
@@ -1355,6 +1390,272 @@ fn validate_selection_setup_contract(
     let recomputed = canonical_state_hash(&unsigned).map_err(|error| error.to_string())?;
     if recomputed.strip_prefix("sha256:") != Some(digest) {
         return Err("source setup selection digest does not match its content".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_hotseat_setup_contract(
+    contract: &Value,
+    object: &serde_json::Map<String, Value>,
+    policy_requirements: &[SetupRequirement],
+) -> Result<(), String> {
+    let expected_keys = [
+        "schema_version",
+        "contract_kind",
+        "selection",
+        "mode_authority",
+        "content_bundle",
+        "source",
+        "side_inputs",
+        "coverage",
+        "contract_sha256",
+    ];
+    if object.len() != expected_keys.len()
+        || expected_keys.iter().any(|key| !object.contains_key(*key))
+        || object.get("schema_version").and_then(Value::as_u64) != Some(3)
+        || object.get("contract_kind").and_then(Value::as_str)
+            != Some("cna.setup.two-side-fixed-selection.v3")
+    {
+        return Err("source-bound hotseat contract has an unsupported shape".to_owned());
+    }
+    let selection = object
+        .get("selection")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "hotseat selection identity is absent".to_owned())?;
+    let scenario_id = selection
+        .get("scenario_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "hotseat scenario identity is malformed".to_owned())?;
+    let mode = selection
+        .get("mode")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "hotseat module mode is malformed".to_owned())?;
+    let slug = scenario_id
+        .strip_prefix("scenario:")
+        .filter(|slug| {
+            !slug.is_empty()
+                && slug
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+        .ok_or_else(|| "hotseat scenario ID is malformed".to_owned())?;
+    if selection.len() != 2
+        || !matches!(mode, "land-only" | "land-air" | "land-logistics" | "land-air-logistics")
+    {
+        return Err("hotseat scenario or module mode is unsupported".to_owned());
+    }
+
+    let mode_authority = object
+        .get("mode_authority")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "hotseat mode authority is absent".to_owned())?;
+    if mode_authority.len() != 3
+        || mode_authority.get("path").and_then(Value::as_str) != Some(MODE_MATRIX_PATH)
+        || mode_authority
+            .get("size_bytes")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            == 0
+        || !mode_authority
+            .get("sha256")
+            .and_then(Value::as_str)
+            .is_some_and(|value| is_lower_hex(value, 64))
+    {
+        return Err("hotseat mode authority is malformed".to_owned());
+    }
+
+    let source = object
+        .get("source")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "hotseat source binding is absent".to_owned())?;
+    if source.len() != 4
+        || source.get("path").and_then(Value::as_str)
+            != Some(format!("data/scenarios/{slug}.json").as_str())
+        || source.get("block_provenance").and_then(Value::as_str) != Some(scenario_id)
+        || source
+            .get("size_bytes")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            == 0
+        || !source
+            .get("sha256")
+            .and_then(Value::as_str)
+            .is_some_and(|value| is_lower_hex(value, 64))
+    {
+        return Err("hotseat source binding is malformed".to_owned());
+    }
+    let content_bundle = object
+        .get("content_bundle")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "hotseat content bundle is absent".to_owned())?;
+    let content_sha256 = content_bundle
+        .get("content_sha256")
+        .and_then(Value::as_str)
+        .filter(|value| is_lower_hex(value, 64))
+        .ok_or_else(|| "hotseat content digest is malformed".to_owned())?;
+    let bundle_id = content_bundle
+        .get("bundle_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "hotseat bundle ID is absent".to_owned())?;
+    let source_pin = content_bundle
+        .get("source_pin")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "hotseat source pin is absent".to_owned())?;
+    let source_commit = source_pin
+        .get("commit")
+        .and_then(Value::as_str)
+        .filter(|value| is_lower_hex(value, 40))
+        .ok_or_else(|| "hotseat source commit pin is malformed".to_owned())?;
+    let source_tree = source_pin
+        .get("tree")
+        .and_then(Value::as_str)
+        .filter(|value| is_lower_hex(value, 40))
+        .ok_or_else(|| "hotseat source tree pin is malformed".to_owned())?;
+    let identity = BundleIdentity::from_components(1, content_sha256, source_commit, source_tree)
+        .map_err(|error| error.to_string())?;
+    if identity.bundle_id() != bundle_id {
+        return Err("hotseat bundle identity is inconsistent".to_owned());
+    }
+
+    let side_inputs = object
+        .get("side_inputs")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "hotseat side inputs are absent".to_owned())?;
+    let coverage = object
+        .get("coverage")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "hotseat coverage is absent".to_owned())?;
+    let coverage_by_side = coverage
+        .get("by_side")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "hotseat side coverage is absent".to_owned())?;
+    if side_inputs.len() != 2
+        || !side_inputs.contains_key("axis")
+        || !side_inputs.contains_key("cw")
+        || coverage.len() != 4
+        || coverage.get("kind").and_then(Value::as_str)
+            != Some("paired-side-fixed-single-unit-rows")
+        || coverage.get("complete").and_then(Value::as_bool) != Some(false)
+        || coverage.get("start_eligible").and_then(Value::as_bool) != Some(false)
+        || coverage_by_side.len() != 2
+        || !coverage_by_side.contains_key("axis")
+        || !coverage_by_side.contains_key("cw")
+    {
+        return Err("hotseat coverage must contain both sides and remain partial".to_owned());
+    }
+
+    let mut expected_policy = BTreeMap::new();
+    let mut requirement_ids = BTreeSet::new();
+    let mut unit_ids = BTreeSet::new();
+    for side in ["axis", "cw"] {
+        let side_contract = side_inputs
+            .get(side)
+            .ok_or_else(|| "hotseat side contract is absent".to_owned())?;
+        let side_object = side_contract
+            .as_object()
+            .ok_or_else(|| "hotseat side contract is malformed".to_owned())?;
+        if side_object.get("source") != object.get("source")
+            || side_object.get("content_bundle") != object.get("content_bundle")
+        {
+            return Err("hotseat sides mix source or content bundle identity".to_owned());
+        }
+        let items = side_object
+            .get("requirements")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "hotseat side requirements are absent".to_owned())?;
+        let mut side_policy = Vec::with_capacity(items.len());
+        for item in items {
+            let id = item
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "hotseat requirement ID is malformed".to_owned())?;
+            let owner = item
+                .get("side")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "hotseat requirement side is malformed".to_owned())?;
+            let location = item
+                .get("location")
+                .and_then(Value::as_object)
+                .and_then(|location| location.get("id"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| "hotseat requirement location is malformed".to_owned())?;
+            let unit_id = item
+                .get("unit_id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "hotseat requirement unit is malformed".to_owned())?;
+            if owner != side
+                || !requirement_ids.insert(id.to_owned())
+                || !unit_ids.insert(unit_id.to_owned())
+            {
+                return Err("hotseat requirement has a conflicting side or duplicate identity".to_owned());
+            }
+            let setup_requirement = SetupRequirement::new(
+                SessionToken::new(id.to_owned()).map_err(|error| error.to_string())?,
+                SessionToken::new(owner.to_owned()).map_err(|error| error.to_string())?,
+                vec![SessionToken::new(location.to_owned())
+                    .map_err(|error| error.to_string())?],
+            );
+            expected_policy.insert((id.to_owned(), side.to_owned()), location.to_owned());
+            side_policy.push(setup_requirement);
+        }
+        validate_selection_setup_contract(side_contract, side_object, &side_policy)?;
+
+        let row_coverage = coverage_by_side
+            .get(side)
+            .and_then(Value::as_object)
+            .ok_or_else(|| "hotseat per-side row coverage is malformed".to_owned())?;
+        let deployment_rows = side_object
+            .get("coverage")
+            .and_then(Value::as_object)
+            .and_then(|value| value.get("deployment_row_count"))
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "hotseat side deployment count is malformed".to_owned())?;
+        let uninterpreted_rows = side_object
+            .get("coverage")
+            .and_then(Value::as_object)
+            .and_then(|value| value.get("uninterpreted_row_indexes"))
+            .and_then(Value::as_array)
+            .ok_or_else(|| "hotseat uninterpreted row list is malformed".to_owned())?;
+        if row_coverage.len() != 3
+            || row_coverage.get("deployment_rows").and_then(Value::as_u64) != Some(deployment_rows)
+            || row_coverage.get("supported_rows").and_then(Value::as_u64)
+                != Some(items.len() as u64)
+            || row_coverage.get("uninterpreted_rows").and_then(Value::as_u64)
+                != Some(uninterpreted_rows.len() as u64)
+        {
+            return Err("hotseat side coverage does not match its contract".to_owned());
+        }
+    }
+
+    for requirement in policy_requirements {
+        let key = (
+            requirement.id.as_str().to_owned(),
+            requirement.owner.as_str().to_owned(),
+        );
+        let Some(location) = expected_policy.remove(&key) else {
+            return Err("session policy contains an unverified hotseat requirement".to_owned());
+        };
+        if requirement.allowed_values.len() != 1 || requirement.allowed_values[0].as_str() != location {
+            return Err("session policy differs from its verified hotseat requirement".to_owned());
+        }
+    }
+    if !expected_policy.is_empty() {
+        return Err("session policy omits a verified hotseat requirement".to_owned());
+    }
+
+    let digest = object
+        .get("contract_sha256")
+        .and_then(Value::as_str)
+        .filter(|value| is_lower_hex(value, 64))
+        .ok_or_else(|| "hotseat contract digest is malformed".to_owned())?;
+    let mut unsigned = contract.clone();
+    unsigned
+        .as_object_mut()
+        .ok_or_else(|| "hotseat contract must be an object".to_owned())?
+        .remove("contract_sha256");
+    let recomputed = canonical_state_hash(&unsigned).map_err(|error| error.to_string())?;
+    if recomputed.strip_prefix("sha256:") != Some(digest) {
+        return Err("hotseat contract digest does not match its content".to_owned());
     }
     Ok(())
 }
