@@ -213,6 +213,299 @@ fn compiled_source_bound_record_reverifies_pins_replays_and_never_starts_partial
     fs::write(&contract_path, contract_bytes).expect("restore verified contract bytes");
 }
 
+#[test]
+fn compiled_multi_row_selection_records_replay_and_remain_partial_v2() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary.path().join("verified-selection.json");
+    let selection = produce_first_public_multi_row_selection(root, &contract_path);
+    assert!(selection.requirements.len() >= 2);
+    let save_dir = temporary.path().join("selection-session");
+
+    let initialized = invoke_selection(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-selection-init",
+        &[],
+    );
+    assert_success(&initialized, "initialize multi-row selection save");
+    let initial_bytes = capture_tree(&save_dir).expect("capture initialized save");
+    let initialized_output = String::from_utf8_lossy(&initialized.stdout);
+    assert!(initialized_output.contains("started=false"));
+    assert!(initialized_output.contains("start_eligible=false"));
+    assert!(initialized_output.contains(&format!("requirements={}", selection.requirements.len())));
+    assert!(initialized_output.contains(&format!(
+        "deployment_rows={} supported_rows={} uninterpreted_rows={}",
+        selection.deployment_row_count,
+        selection.requirements.len(),
+        selection.uninterpreted_row_count,
+    )));
+    assert!(initialised_has_all_requirements(
+        &initialized_output,
+        &selection
+    ));
+
+    let first = &selection.requirements[0];
+    let wrong_owner = other_side(&selection.side);
+    let invalid_owner = invoke_selection(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-selection-record",
+        &selection_record_arguments(first, "multi-wrong-owner", 0, wrong_owner, &first.value),
+    );
+    assert_failure_contains(&invalid_owner, "does not own setup requirement");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after invalid owner"),
+        initial_bytes
+    );
+
+    let invalid_value = invoke_selection(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-selection-record",
+        &selection_record_arguments(first, "multi-wrong-value", 0, &selection.side, "Z9999"),
+    );
+    assert_failure_contains(&invalid_value, "is not allowed for setup requirement");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after invalid value"),
+        initial_bytes
+    );
+
+    let first_record = invoke_selection(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-selection-record",
+        &selection_record_arguments(
+            first,
+            "multi-record-first",
+            0,
+            &selection.side,
+            &first.value,
+        ),
+    );
+    assert_success(&first_record, "record first verified placement");
+    let first_output = String::from_utf8_lossy(&first_record.stdout);
+    assert!(first_output.contains("accepted version=1 phase=session.setup started=false"));
+    let first_missing = missing_value(&first_output);
+    let second = &selection.requirements[1];
+    assert!(first_missing.split(',').any(|value| value == second.id));
+    assert!(!first_missing.split(',').any(|value| value == first.id));
+
+    let second_record = invoke_selection(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-selection-record",
+        &selection_record_arguments(
+            second,
+            "multi-record-second",
+            1,
+            &selection.side,
+            &second.value,
+        ),
+    );
+    assert_success(&second_record, "record second verified placement");
+    let second_output = String::from_utf8_lossy(&second_record.stdout);
+    assert!(second_output.contains("accepted version=2 phase=session.setup started=false"));
+    let second_missing = missing_value(&second_output);
+    assert!(!second_missing.split(',').any(|value| value == first.id));
+    assert!(!second_missing.split(',').any(|value| value == second.id));
+    let accepted_bytes = capture_tree(&save_dir).expect("capture two accepted records");
+
+    let reopened = invoke_selection(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-selection-open",
+        &[],
+    );
+    assert_success(&reopened, "reopen multi-row save in a separate process");
+    let reopened_output = String::from_utf8_lossy(&reopened.stdout);
+    assert!(reopened_output.contains("opened version=2 phase=session.setup started=false"));
+    assert!(initialised_has_all_requirements(
+        &reopened_output,
+        &selection
+    ));
+    assert_eq!(state_hash(&second_output), state_hash(&reopened_output));
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture reopened save"),
+        accepted_bytes
+    );
+
+    let changed_side = other_side(&selection.side);
+    let mismatched_side = invoke_selection_with_identity(
+        &save_dir,
+        &contract_path,
+        "source-selection-open",
+        &selection.scenario,
+        changed_side,
+        &[],
+    );
+    assert_failure_contains(
+        &mismatched_side,
+        "source-bound selection verification failed",
+    );
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after mixed-identity rejection"),
+        accepted_bytes
+    );
+
+    let duplicate = invoke_selection(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-selection-record",
+        &selection_record_arguments(first, "multi-duplicate", 2, &selection.side, &first.value),
+    );
+    assert_failure_contains(&duplicate, "already has a record");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after duplicate"),
+        accepted_bytes
+    );
+
+    let incomplete_start = invoke_selection(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-selection-start",
+        &start_arguments("multi-partial-start", 2),
+    );
+    assert_failure_contains(
+        &incomplete_start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after blocked Start"),
+        accepted_bytes
+    );
+
+    let contract_bytes = fs::read(&contract_path).expect("read verified selection contract");
+    let mut edited: Value = serde_json::from_slice(&contract_bytes).expect("parse selection");
+    edited["requirements"][0]["location"]["id"] = Value::String("A9999".to_owned());
+    fs::write(
+        &contract_path,
+        serde_json::to_vec_pretty(&edited).expect("encode altered selection"),
+    )
+    .expect("write tampered selection for rejection test");
+    let tampered = invoke_selection(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-selection-open",
+        &[],
+    );
+    assert_failure_contains(&tampered, "source-bound selection verification failed");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after tamper"),
+        accepted_bytes
+    );
+    fs::write(&contract_path, contract_bytes).expect("restore verified selection bytes");
+}
+
+struct SelectionRequirement {
+    id: String,
+    unit: String,
+    value: String,
+}
+
+struct MultiSelection {
+    scenario: String,
+    side: String,
+    requirements: Vec<SelectionRequirement>,
+    deployment_row_count: usize,
+    uninterpreted_row_count: usize,
+}
+
+fn produce_first_public_multi_row_selection(root: &Path, output: &Path) -> MultiSelection {
+    let catalog: Value = serde_json::from_slice(
+        &fs::read(root.join("docs/data/scenario-manifest.json")).expect("read scenario catalog"),
+    )
+    .expect("parse scenario catalog");
+    let interpreter = venv_python(root);
+    let verifier = root.join("scripts/setup_contract.py");
+
+    for scenario in catalog["scenarios"]
+        .as_array()
+        .expect("scenario catalog array")
+    {
+        let Some(scenario_id) = scenario["id"].as_str() else {
+            continue;
+        };
+        for side in ["axis", "cw"] {
+            if scenario["block_provenance"]["sides"][side]["deployments"].as_str()
+                != Some(scenario_id)
+            {
+                continue;
+            }
+            let command = Command::new(&interpreter)
+                .current_dir(root.join("vendor/cna"))
+                .env_remove("PYTHONPATH")
+                .env_remove("PYTHONHOME")
+                .arg(&verifier)
+                .arg("produce-selection")
+                .arg("--scenario")
+                .arg(scenario_id)
+                .arg("--side")
+                .arg(side)
+                .arg("--out")
+                .arg(output)
+                .output()
+                .expect("run public selection-contract producer");
+            if !command.status.success() {
+                continue;
+            }
+            let contract: Value = serde_json::from_slice(
+                &fs::read(output).expect("read produced selection contract"),
+            )
+            .expect("parse selection contract");
+            return MultiSelection {
+                scenario: scenario_id.to_owned(),
+                side: side.to_owned(),
+                requirements: contract["requirements"]
+                    .as_array()
+                    .expect("requirements array")
+                    .iter()
+                    .map(|requirement| SelectionRequirement {
+                        id: requirement["id"]
+                            .as_str()
+                            .expect("requirement ID")
+                            .to_owned(),
+                        unit: requirement["unit_id"].as_str().expect("unit ID").to_owned(),
+                        value: requirement["location"]["id"]
+                            .as_str()
+                            .expect("fixed location")
+                            .to_owned(),
+                    })
+                    .collect(),
+                deployment_row_count: contract["coverage"]["deployment_row_count"]
+                    .as_u64()
+                    .and_then(|value| usize::try_from(value).ok())
+                    .expect("deployment row count"),
+                uninterpreted_row_count: contract["coverage"]["uninterpreted_row_indexes"]
+                    .as_array()
+                    .expect("uninterpreted rows")
+                    .len(),
+            };
+        }
+    }
+    panic!("the validated public catalog has no direct selection with two supported rows");
+}
+
+fn initialised_has_all_requirements(output: &str, selection: &MultiSelection) -> bool {
+    selection.requirements.iter().all(|requirement| {
+        output.contains(&format!(
+            "id={} unit={} fixed_location={}",
+            requirement.id, requirement.unit, requirement.value
+        ))
+    })
+}
+
 fn produce_first_public_supported_contract(root: &Path, output: &Path) -> Selection {
     let catalog: Value = serde_json::from_slice(
         &fs::read(root.join("docs/data/scenario-manifest.json")).expect("read scenario catalog"),
@@ -326,8 +619,66 @@ fn invoke(
         .expect("run compiled source-bound session command")
 }
 
+fn invoke_selection(
+    save_dir: &Path,
+    contract: &Path,
+    selection: &MultiSelection,
+    action: &str,
+    command_args: &[String],
+) -> Output {
+    invoke_selection_with_identity(
+        save_dir,
+        contract,
+        action,
+        &selection.scenario,
+        &selection.side,
+        command_args,
+    )
+}
+
+fn invoke_selection_with_identity(
+    save_dir: &Path,
+    contract: &Path,
+    action: &str,
+    scenario: &str,
+    side: &str,
+    command_args: &[String],
+) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_cna-headless"))
+        .args(["session", action, "--save-dir"])
+        .arg(save_dir)
+        .arg("--contract")
+        .arg(contract)
+        .args(["--scenario", scenario, "--side", side])
+        .args(command_args)
+        .output()
+        .expect("run compiled source-bound selection command")
+}
+
 fn record_arguments(request: &str, version: u64, actor: &str, value: &str) -> Vec<String> {
     [
+        "--request-id".to_owned(),
+        request.to_owned(),
+        "--expected-version".to_owned(),
+        version.to_string(),
+        "--actor".to_owned(),
+        actor.to_owned(),
+        "--value".to_owned(),
+        value.to_owned(),
+    ]
+    .into()
+}
+
+fn selection_record_arguments(
+    requirement: &SelectionRequirement,
+    request: &str,
+    version: u64,
+    actor: &str,
+    value: &str,
+) -> Vec<String> {
+    [
+        "--requirement-id".to_owned(),
+        requirement.id.clone(),
         "--request-id".to_owned(),
         request.to_owned(),
         "--expected-version".to_owned(),
@@ -362,6 +713,13 @@ fn state_hash(output: &str) -> &str {
                 .find(|field| field.starts_with("state_sha256="))
         })
         .expect("session output includes state hash")
+}
+
+fn missing_value(output: &str) -> &str {
+    output
+        .split_whitespace()
+        .find_map(|field| field.strip_prefix("missing="))
+        .expect("session output includes missing requirement list")
 }
 
 fn assert_success(output: &Output, context: &str) {

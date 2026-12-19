@@ -7,6 +7,7 @@
 //! selection, source binding, content-bundle identity, and contract digest are
 //! checked again here.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,6 +18,8 @@ use serde_json::Value;
 
 const CONTRACT_VERSION: u64 = 1;
 const CONTRACT_KIND: &str = "cna.setup.fixed-single-unit.v1";
+const SELECTION_CONTRACT_VERSION: u64 = 2;
+const SELECTION_CONTRACT_KIND: &str = "cna.setup.direct-fixed-single-unit-selection.v2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupSide {
@@ -44,6 +47,78 @@ pub struct VerifiedSetupContract {
     location_id: String,
     contract_sha256: String,
     bundle_identity: BundleIdentity,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedSetupRequirement {
+    id: String,
+    unit_id: String,
+    location_id: String,
+}
+
+impl VerifiedSetupRequirement {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn unit_id(&self) -> &str {
+        &self.unit_id
+    }
+
+    pub fn location_id(&self) -> &str {
+        &self.location_id
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedSetupSelection {
+    document: Value,
+    scenario_id: String,
+    side: SetupSide,
+    requirements: Vec<VerifiedSetupRequirement>,
+    contract_sha256: String,
+    bundle_identity: BundleIdentity,
+    deployment_row_count: usize,
+    uninterpreted_row_count: usize,
+    ignored_fields: Vec<String>,
+}
+
+impl VerifiedSetupSelection {
+    pub fn scenario_id(&self) -> &str {
+        &self.scenario_id
+    }
+
+    pub fn side(&self) -> SetupSide {
+        self.side
+    }
+
+    pub fn requirements(&self) -> &[VerifiedSetupRequirement] {
+        &self.requirements
+    }
+
+    pub fn contract_sha256(&self) -> &str {
+        &self.contract_sha256
+    }
+
+    pub fn bundle_identity(&self) -> &BundleIdentity {
+        &self.bundle_identity
+    }
+
+    pub fn deployment_row_count(&self) -> usize {
+        self.deployment_row_count
+    }
+
+    pub fn uninterpreted_row_count(&self) -> usize {
+        self.uninterpreted_row_count
+    }
+
+    pub fn ignored_fields(&self) -> &[String] {
+        &self.ignored_fields
+    }
+
+    pub(crate) fn document(&self) -> &Value {
+        &self.document
+    }
 }
 
 impl VerifiedSetupContract {
@@ -155,6 +230,47 @@ struct ContractCoverage {
     start_eligible: bool,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectionContractDocument {
+    schema_version: u64,
+    contract_kind: String,
+    selection: SelectionContractSelection,
+    content_bundle: ContractBundle,
+    source: SelectionContractSource,
+    requirements: Vec<ContractRequirement>,
+    coverage: SelectionContractCoverage,
+    contract_sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectionContractSelection {
+    scenario_id: String,
+    side: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectionContractSource {
+    path: String,
+    sha256: String,
+    size_bytes: u64,
+    block_provenance: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectionContractCoverage {
+    kind: String,
+    deployment_row_count: usize,
+    supported_requirement_count: usize,
+    uninterpreted_row_indexes: Vec<usize>,
+    ignored_fields: Vec<String>,
+    complete: bool,
+    start_eligible: bool,
+}
+
 /// Recompute and verify a contract using the repository's fixed Python
 /// verifier. The scenario and contract path are arguments to that process;
 /// neither can change the executable or verifier script path.
@@ -208,6 +324,49 @@ pub fn verify_setup_contract(
     let parsed: ContractDocument = serde_json::from_value(document.clone())
         .map_err(|error| format!("verified contract output has an invalid shape: {error}"))?;
     validate_contract_document(parsed, document, scenario_id, side, deployment_index)
+}
+
+/// Recompute a v2 multi-row contract for one directly-authored side selection.
+/// No caller-supplied requirement list or deployment index is trusted.
+pub fn verify_setup_selection_contract(
+    contract_path: &Path,
+    scenario_id: &str,
+    side: SetupSide,
+) -> Result<VerifiedSetupSelection, String> {
+    validate_scenario_id(scenario_id)?;
+    let contract_path = absolute_input_file(contract_path)?;
+    let (upstream_root, verifier, python) = fixed_checkout_paths()?;
+    let output = Command::new(&python)
+        .current_dir(&upstream_root)
+        .env_remove("PYTHONPATH")
+        .env_remove("PYTHONHOME")
+        .arg(&verifier)
+        .arg("verify-selection")
+        .arg("--scenario")
+        .arg(scenario_id)
+        .arg("--side")
+        .arg(side.as_str())
+        .arg("--contract")
+        .arg(&contract_path)
+        .arg("--json")
+        .output()
+        .map_err(|error| format!("could not run the pinned setup-selection verifier: {error}"))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(if detail.is_empty() {
+            format!(
+                "source-bound selection verification failed with {}",
+                output.status
+            )
+        } else {
+            format!("source-bound selection verification failed: {detail}")
+        });
+    }
+    let document: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("verified selection output was not JSON: {error}"))?;
+    let parsed: SelectionContractDocument = serde_json::from_value(document.clone())
+        .map_err(|error| format!("verified selection output has an invalid shape: {error}"))?;
+    validate_selection_contract_document(parsed, document, scenario_id, side)
 }
 
 fn fixed_checkout_paths() -> Result<(PathBuf, PathBuf, PathBuf), String> {
@@ -364,6 +523,142 @@ fn validate_contract_document(
         location_id: requirement.location.id.clone(),
         contract_sha256: parsed.contract_sha256,
         bundle_identity: identity,
+    })
+}
+
+fn validate_selection_contract_document(
+    parsed: SelectionContractDocument,
+    document: Value,
+    scenario_id: &str,
+    side: SetupSide,
+) -> Result<VerifiedSetupSelection, String> {
+    if parsed.schema_version != SELECTION_CONTRACT_VERSION
+        || parsed.contract_kind != SELECTION_CONTRACT_KIND
+    {
+        return Err("verified selection has an unsupported schema version or kind".to_owned());
+    }
+    if parsed.selection.scenario_id != scenario_id || parsed.selection.side != side.as_str() {
+        return Err("verified selection does not match the command".to_owned());
+    }
+    if parsed.source.path != scenario_source_path(scenario_id)?
+        || parsed.source.block_provenance != scenario_id
+        || parsed.source.size_bytes == 0
+        || !is_lower_hex(&parsed.source.sha256, 64)
+    {
+        return Err("verified selection source binding is malformed".to_owned());
+    }
+
+    let coverage = &parsed.coverage;
+    if coverage.kind != "direct-fixed-single-unit-rows"
+        || coverage.complete
+        || coverage.start_eligible
+        || coverage.deployment_row_count
+            != coverage.supported_requirement_count + coverage.uninterpreted_row_indexes.len()
+        || coverage.supported_requirement_count != parsed.requirements.len()
+        || parsed.requirements.len() < 2
+        || coverage
+            .ignored_fields
+            .iter()
+            .any(|field| !matches!(field.as_str(), "notes" | "trucks"))
+        || coverage
+            .ignored_fields
+            .windows(2)
+            .any(|pair| pair[0] >= pair[1])
+    {
+        return Err("selection contract must remain partial and not Start-eligible".to_owned());
+    }
+
+    let mut uninterpreted = BTreeSet::new();
+    for index in &coverage.uninterpreted_row_indexes {
+        if *index >= coverage.deployment_row_count || !uninterpreted.insert(*index) {
+            return Err("selection coverage has an invalid uninterpreted row index".to_owned());
+        }
+    }
+    let mut requirement_ids = BTreeSet::new();
+    let mut unit_ids = BTreeSet::new();
+    let mut requirement_indexes = BTreeSet::new();
+    let mut requirements = Vec::with_capacity(parsed.requirements.len());
+    let mut previous_index = None;
+    for requirement in &parsed.requirements {
+        let pointer_prefix = format!("/sides/{}/deployments/", side.as_str());
+        let index_text = requirement
+            .source_pointer
+            .strip_prefix(&pointer_prefix)
+            .ok_or_else(|| "selection requirement source pointer is malformed".to_owned())?;
+        let index = index_text
+            .parse::<usize>()
+            .map_err(|_| "selection requirement source pointer is malformed".to_owned())?;
+        let expected_pointer = format!("{pointer_prefix}{index}");
+        let expected_id = format!("setup.{}.deployment.{index}.unit.0.location", side.as_str());
+        if requirement.source_pointer != expected_pointer
+            || requirement.id != expected_id
+            || requirement.side != side.as_str()
+            || !is_valid_unit_id(&requirement.unit_id)
+            || requirement.location.kind != "fixed-hex"
+            || !is_valid_hex_id(&requirement.location.id)
+            || index >= coverage.deployment_row_count
+            || uninterpreted.contains(&index)
+            || !requirement_indexes.insert(index)
+            || !requirement_ids.insert(requirement.id.clone())
+            || !unit_ids.insert(requirement.unit_id.clone())
+            || previous_index.is_some_and(|previous| previous >= index)
+        {
+            return Err(
+                "selection contract contains an invalid or duplicate requirement".to_owned(),
+            );
+        }
+        previous_index = Some(index);
+        requirements.push(VerifiedSetupRequirement {
+            id: requirement.id.clone(),
+            unit_id: requirement.unit_id.clone(),
+            location_id: requirement.location.id.clone(),
+        });
+    }
+    if requirement_indexes.len() + uninterpreted.len() != coverage.deployment_row_count {
+        return Err("selection coverage does not partition its deployment rows".to_owned());
+    }
+
+    let content_sha256 = &parsed.content_bundle.content_sha256;
+    let source_commit = &parsed.content_bundle.source_pin.commit;
+    let source_tree = &parsed.content_bundle.source_pin.tree;
+    if !is_lower_hex(content_sha256, 64)
+        || !is_lower_hex(source_commit, 40)
+        || !is_lower_hex(source_tree, 40)
+        || !is_lower_hex(&parsed.contract_sha256, 64)
+    {
+        return Err("selection contains malformed content identity fields".to_owned());
+    }
+    let identity = BundleIdentity::from_components(
+        1,
+        content_sha256.clone(),
+        source_commit.clone(),
+        source_tree.clone(),
+    )
+    .map_err(|error| format!("cannot construct verified content identity: {error}"))?;
+    if identity.bundle_id() != parsed.content_bundle.bundle_id {
+        return Err("selection bundle ID does not match its content pins".to_owned());
+    }
+    let mut unsigned = document.clone();
+    unsigned
+        .as_object_mut()
+        .ok_or_else(|| "verified selection output must be an object".to_owned())?
+        .remove("contract_sha256");
+    let recomputed = canonical_state_hash(&unsigned)
+        .map_err(|error| format!("cannot check selection digest: {error}"))?;
+    if recomputed.strip_prefix("sha256:") != Some(parsed.contract_sha256.as_str()) {
+        return Err("selection digest does not match its canonical content".to_owned());
+    }
+
+    Ok(VerifiedSetupSelection {
+        document,
+        scenario_id: scenario_id.to_owned(),
+        side,
+        requirements,
+        contract_sha256: parsed.contract_sha256,
+        bundle_identity: identity,
+        deployment_row_count: parsed.coverage.deployment_row_count,
+        uninterpreted_row_count: parsed.coverage.uninterpreted_row_indexes.len(),
+        ignored_fields: parsed.coverage.ignored_fields,
     })
 }
 fn validate_scenario_id(scenario_id: &str) -> Result<(), String> {

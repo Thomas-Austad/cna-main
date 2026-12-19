@@ -8,7 +8,10 @@ use cna_runtime::session_handoff::{
     apply_first_order_choice, apply_setup_record, apply_start, load_session_store,
     new_session_store,
 };
-use cna_runtime::source_setup_contract::{SetupSide, VerifiedSetupContract, verify_setup_contract};
+use cna_runtime::source_setup_contract::{
+    SetupSide, VerifiedSetupContract, VerifiedSetupSelection, verify_setup_contract,
+    verify_setup_selection_contract,
+};
 use cna_runtime::{CommandPublication, DurableEventStore, FileSaveRepository};
 
 pub fn run(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
@@ -22,7 +25,14 @@ pub fn run(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if arguments.first().is_some_and(|action| {
         matches!(
             action.as_str(),
-            "source-init" | "source-open" | "source-record" | "source-start"
+            "source-init"
+                | "source-open"
+                | "source-record"
+                | "source-start"
+                | "source-selection-init"
+                | "source-selection-open"
+                | "source-selection-record"
+                | "source-selection-start"
         )
     }) {
         return run_source_bound(arguments);
@@ -468,7 +478,8 @@ struct SourceSessionArguments {
     contract_path: PathBuf,
     scenario_id: String,
     side: SetupSide,
-    deployment_index: usize,
+    deployment_index: Option<usize>,
+    requirement_id: Option<String>,
     request_id: Option<String>,
     expected_version: Option<u64>,
     actor: Option<SessionToken>,
@@ -478,11 +489,16 @@ struct SourceSessionArguments {
 fn run_source_bound(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let options = parse_source_arguments(arguments)?;
     validate_source_action(&options)?;
+    if options.action.starts_with("source-selection-") {
+        return run_source_selection_bound(&options);
+    }
     let contract = verify_setup_contract(
         &options.contract_path,
         &options.scenario_id,
         options.side,
-        options.deployment_index,
+        options
+            .deployment_index
+            .expect("single-row action validation requires a deployment index"),
     )
     .map_err(invalid_input)?;
     let policy = SessionPolicy::from_verified_setup_contract(&contract)?;
@@ -505,6 +521,7 @@ fn parse_source_arguments(arguments: &[String]) -> Result<SourceSessionArguments
     let mut scenario_id = None;
     let mut side = None;
     let mut deployment_index = None;
+    let mut requirement_id = None;
     let mut request_id = None;
     let mut expected_version = None;
     let mut actor = None;
@@ -544,6 +561,11 @@ fn parse_source_arguments(arguments: &[String]) -> Result<SourceSessionArguments
                     .map_err(|_| invalid_input("--deployment-index must be unsigned"))?;
                 set_once(&mut deployment_index, parsed, flag)?;
             }
+            "--requirement-id" => set_once(
+                &mut requirement_id,
+                next_value(arguments, &mut index, flag)?,
+                flag,
+            )?,
             "--request-id" => set_once(
                 &mut request_id,
                 next_value(arguments, &mut index, flag)?,
@@ -579,8 +601,8 @@ fn parse_source_arguments(arguments: &[String]) -> Result<SourceSessionArguments
         contract_path: contract_path.ok_or_else(|| invalid_input("--contract is required"))?,
         scenario_id: scenario_id.ok_or_else(|| invalid_input("--scenario is required"))?,
         side: side.ok_or_else(|| invalid_input("--side is required"))?,
-        deployment_index: deployment_index
-            .ok_or_else(|| invalid_input("--deployment-index is required"))?,
+        deployment_index,
+        requirement_id,
         request_id,
         expected_version,
         actor,
@@ -592,29 +614,46 @@ fn validate_source_action(options: &SourceSessionArguments) -> Result<(), io::Er
     let has_command_args = options.request_id.is_some()
         || options.expected_version.is_some()
         || options.actor.is_some()
-        || options.value.is_some();
+        || options.value.is_some()
+        || options.requirement_id.is_some();
+    let selection_action = options.action.starts_with("source-selection-");
+    if selection_action && options.deployment_index.is_some() {
+        return Err(invalid_input(
+            "source-selection actions do not accept --deployment-index",
+        ));
+    }
+    if !selection_action && options.deployment_index.is_none() {
+        return Err(invalid_input("source actions require --deployment-index"));
+    }
     match options.action.as_str() {
-        "source-init" | "source-open" if has_command_args => Err(invalid_input(
-            "source-init/open do not accept command-only options",
-        )),
-        "source-init" | "source-open" => Ok(()),
-        "source-record" => {
+        "source-init" | "source-open" | "source-selection-init" | "source-selection-open"
+            if has_command_args =>
+        {
+            Err(invalid_input(
+                "source-init/open do not accept command-only options",
+            ))
+        }
+        "source-init" | "source-open" | "source-selection-init" | "source-selection-open" => Ok(()),
+        "source-record" | "source-selection-record" => {
             if options.request_id.is_none()
                 || options.expected_version.is_none()
                 || options.actor.is_none()
                 || options.value.is_none()
+                || (selection_action && options.requirement_id.is_none())
+                || (!selection_action && options.requirement_id.is_some())
             {
                 return Err(invalid_input(
-                    "source-record requires --request-id, --expected-version, --actor, and --value",
+                    "source-record requires --request-id, --expected-version, --actor, and --value; source-selection-record also requires --requirement-id",
                 ));
             }
             Ok(())
         }
-        "source-start" => {
+        "source-start" | "source-selection-start" => {
             if options.request_id.is_none()
                 || options.expected_version.is_none()
                 || options.actor.is_some()
                 || options.value.is_some()
+                || options.requirement_id.is_some()
             {
                 return Err(invalid_input(
                     "source-start requires only --request-id and --expected-version",
@@ -623,9 +662,150 @@ fn validate_source_action(options: &SourceSessionArguments) -> Result<(), io::Er
             Ok(())
         }
         _ => Err(invalid_input(
-            "unsupported source-bound session action; expected source-init, source-open, source-record, or source-start",
+            "unsupported source-bound session action; expected source-init/open/record/start or source-selection-init/open/record/start",
         )),
     }
+}
+
+fn run_source_selection_bound(
+    options: &SourceSessionArguments,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let contract =
+        verify_setup_selection_contract(&options.contract_path, &options.scenario_id, options.side)
+            .map_err(invalid_input)?;
+    let policy = SessionPolicy::from_verified_setup_selection(&contract)?;
+    match options.action.as_str() {
+        "source-selection-init" => source_selection_initialize(options, &policy, &contract),
+        "source-selection-open" => source_selection_open(options, &policy, &contract),
+        "source-selection-record" => source_selection_record(options, &policy, &contract),
+        "source-selection-start" => source_selection_start(options, &policy),
+        _ => unreachable!("source-selection action was validated"),
+    }
+}
+
+fn source_selection_initialize(
+    options: &SourceSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupSelection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    fs::create_dir(&options.save_dir)?;
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let store = new_session_store(policy)?;
+    let json = store.save_json()?;
+    let committed = repository.commit_json(store.version(), &json)?;
+    print_source_selection_status(
+        "initialized",
+        &store,
+        committed.snapshot().digest(),
+        contract,
+    )?;
+    Ok(())
+}
+
+fn source_selection_open(
+    options: &SourceSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupSelection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let (store, snapshot) = load_session_store(&repository, policy)?;
+    ensure_snapshot_matches(&store, snapshot.json())?;
+    print_source_selection_status("opened", store.store(), snapshot.digest(), contract)?;
+    Ok(())
+}
+
+fn source_selection_record(
+    options: &SourceSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupSelection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let requirement_id = required(&options.requirement_id, "--requirement-id")?;
+    if !contract
+        .requirements()
+        .iter()
+        .any(|requirement| requirement.id() == requirement_id)
+    {
+        return Err(invalid_input("requirement ID is not in the recomputed selection").into());
+    }
+    let mut store = load_source_durable(options, policy)?;
+    let receipt = apply_setup_record(
+        &mut store,
+        policy,
+        required(&options.request_id, "--request-id")?,
+        options
+            .expected_version
+            .expect("validated expected version"),
+        options.actor.clone().expect("validated actor"),
+        SessionToken::new(requirement_id.to_owned())?,
+        options.value.clone().expect("validated value"),
+    )
+    .map_err(command_error)?;
+    match receipt.publication {
+        CommandPublication::Published(commit) => print_source_selection_status(
+            "accepted",
+            store.store(),
+            commit.snapshot().digest(),
+            contract,
+        )?,
+        CommandPublication::Duplicate => {
+            return Err(
+                invalid_input("duplicate request ID is rejected by the session handoff").into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn source_selection_start(
+    options: &SourceSessionArguments,
+    policy: &SessionPolicy,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut store = load_source_durable(options, policy)?;
+    apply_start(
+        &mut store,
+        policy,
+        required(&options.request_id, "--request-id")?,
+        options
+            .expected_version
+            .expect("validated expected version"),
+    )
+    .map_err(command_error)?;
+    Ok(())
+}
+
+fn print_source_selection_status(
+    label: &str,
+    store: &EventStore<SessionState>,
+    save_digest: &str,
+    contract: &VerifiedSetupSelection,
+) -> Result<(), io::Error> {
+    print_status(label, store, save_digest)?;
+    let ignored_fields = contract.ignored_fields().join(",");
+    println!(
+        "source_binding scenario={} side={} requirements={} contract_sha256=sha256:{} bundle_id={} coverage=direct-fixed-single-unit-rows deployment_rows={} supported_rows={} uninterpreted_rows={} ignored_fields={} complete=false start_eligible=false",
+        contract.scenario_id(),
+        contract.side().as_str(),
+        contract.requirements().len(),
+        contract.contract_sha256(),
+        contract.bundle_identity().bundle_id(),
+        contract.deployment_row_count(),
+        contract.requirements().len(),
+        contract.uninterpreted_row_count(),
+        if ignored_fields.is_empty() {
+            "none"
+        } else {
+            &ignored_fields
+        },
+    );
+    for requirement in contract.requirements() {
+        println!(
+            "verified_requirement id={} unit={} fixed_location={}",
+            requirement.id(),
+            requirement.unit_id(),
+            requirement.location_id(),
+        );
+    }
+    Ok(())
 }
 
 fn source_initialize(
@@ -749,5 +929,8 @@ pub(super) fn print_usage() {
     );
     eprintln!(
         "source-bound: session source-init|source-open --save-dir DIR --contract FILE \\\n         --scenario ID --side axis|cw --deployment-index N; source-record adds \\\n         --request-id ID --expected-version N --actor SIDE --value HEX; source-start \\\n         adds --request-id ID --expected-version N and is refused for partial contract v1."
+    );
+    eprintln!(
+        "source-bound selection: session source-selection-init|source-selection-open --save-dir DIR --contract FILE --scenario ID --side axis|cw; source-selection-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX; source-selection-start adds --request-id ID --expected-version N and is refused for partial contract v2."
     );
 }

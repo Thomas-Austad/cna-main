@@ -63,6 +63,7 @@ def _fixture(
     *,
     row: dict[str, Any] | None = None,
     inherited: bool = False,
+    third_row: dict[str, Any] | None = None,
 ) -> tuple[
     setup_contract.Selection,
     scenario_manifest.ScenarioRecord,
@@ -78,9 +79,12 @@ def _fixture(
         "placement": {"hexes": ["B0002"]},
         "units": [{"unit": "unit:cw:fixture-two"}],
     }
+    deployments = [first, second]
+    if third_row is not None:
+        deployments.append(third_row)
     document = {
         "id": "scenario:fixture-a",
-        "sides": {"axis": {"deployments": [first, second]}, "cw": {}},
+        "sides": {"axis": {"deployments": deployments}, "cw": {}},
     }
     source_bytes = (
         json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n"
@@ -137,6 +141,26 @@ def _derive(
     )
 
 
+def _derive_selection(
+    fixture: tuple[
+        setup_contract.Selection,
+        scenario_manifest.ScenarioRecord,
+        dict[str, Any],
+        bytes,
+        dict[str, Any],
+    ],
+) -> dict[str, Any]:
+    _selection, record, document, source_bytes, manifest = fixture
+    return setup_contract._derive_selection_contract(
+        setup_contract.SelectionScope("scenario:fixture-a", "axis"),
+        scenario_record=record,
+        scenario_source_pin=SOURCE_PIN,
+        source_document=document,
+        source_bytes=source_bytes,
+        bundle_manifest=manifest,
+    )
+
+
 def _reseal(contract: dict[str, Any]) -> None:
     body = {key: value for key, value in contract.items() if key != "contract_sha256"}
     contract["contract_sha256"] = content_bundle._sha256(
@@ -177,6 +201,121 @@ def test_contract_is_deterministic_partial_and_recomputable() -> None:
         )
         == contract["contract_sha256"]
     )
+
+
+def test_selection_contract_covers_multiple_rows_from_one_direct_selection() -> None:
+    fixture = _fixture(
+        row={
+            "placement": {"hexes": ["A0001"]},
+            "units": [{"unit": "unit:it:fixture-one"}],
+            "notes": "not interpreted",
+            "trucks": {"synthetic": 1},
+        },
+        third_row={
+            "placement": {"hexes": ["C0003"]},
+            "units": [
+                {"unit": "unit:it:fixture-three-a"},
+                {"unit": "unit:it:fixture-three-b"},
+            ],
+        },
+    )
+    contract = _derive_selection(fixture)
+    assert contract == _derive_selection(fixture)
+    assert contract["schema_version"] == 2
+    assert (
+        contract["contract_kind"] == "cna.setup.direct-fixed-single-unit-selection.v2"
+    )
+    assert [item["unit_id"] for item in contract["requirements"]] == [
+        "unit:it:fixture-one",
+        "unit:cw:fixture-two",
+    ]
+    assert [item["source_pointer"] for item in contract["requirements"]] == [
+        "/sides/axis/deployments/0",
+        "/sides/axis/deployments/1",
+    ]
+    assert contract["coverage"] == {
+        "kind": "direct-fixed-single-unit-rows",
+        "deployment_row_count": 3,
+        "supported_requirement_count": 2,
+        "uninterpreted_row_indexes": [2],
+        "ignored_fields": ["notes", "trucks"],
+        "complete": False,
+        "start_eligible": False,
+    }
+    _selection, record, document, source_bytes, manifest = fixture
+    scope = setup_contract.SelectionScope("scenario:fixture-a", "axis")
+    assert (
+        setup_contract.verify_selection_contract(
+            contract,
+            scope,
+            scenario_record=record,
+            scenario_source_pin=SOURCE_PIN,
+            source_document=document,
+            source_bytes=source_bytes,
+            bundle_manifest=manifest,
+        )
+        == contract["contract_sha256"]
+    )
+
+
+def test_selection_contract_rejects_resealed_edits_and_duplicate_units() -> None:
+    fixture = _fixture()
+    contract = _derive_selection(fixture)
+    contract["requirements"][0]["unit_id"] = "unit:it:fixture-two"
+    _reseal(contract)
+    _selection, record, document, source_bytes, manifest = fixture
+    with pytest.raises(setup_contract.SetupContractError, match="recomputed"):
+        setup_contract.verify_selection_contract(
+            contract,
+            setup_contract.SelectionScope("scenario:fixture-a", "axis"),
+            scenario_record=record,
+            scenario_source_pin=SOURCE_PIN,
+            source_document=document,
+            source_bytes=source_bytes,
+            bundle_manifest=manifest,
+        )
+
+    duplicate = _fixture(
+        third_row={
+            "placement": {"hexes": ["C0003"]},
+            "units": [{"unit": "unit:it:fixture-one"}],
+        }
+    )
+    with pytest.raises(
+        setup_contract.SetupContractError,
+        match="fewer than two unambiguous",
+    ):
+        _derive_selection(duplicate)
+
+
+def test_selection_contract_rejects_changed_source_or_inherited_scope() -> None:
+    fixture = _fixture()
+    _selection, record, document, source_bytes, manifest = fixture
+    scope = setup_contract.SelectionScope("scenario:fixture-a", "axis")
+    with pytest.raises(setup_contract.SetupContractError, match="bytes"):
+        setup_contract._derive_selection_contract(
+            scope,
+            scenario_record=record,
+            scenario_source_pin=SOURCE_PIN,
+            source_document=document,
+            source_bytes=source_bytes + b" ",
+            bundle_manifest=manifest,
+        )
+    inherited = replace(
+        record,
+        block_provenance={
+            "sides": {"axis": {"deployments": "scenario:fixture-parent"}}
+        },
+    )
+    with pytest.raises(setup_contract.SetupContractError, match="directly authored"):
+        setup_contract._derive_selection_contract(
+            scope,
+            scenario_record=inherited,
+            scenario_source_pin=SOURCE_PIN,
+            source_document=document,
+            source_bytes=source_bytes,
+            bundle_manifest=manifest,
+        )
 
 
 def test_edited_requirement_rejected_even_when_caller_rehashes_it() -> None:
@@ -391,6 +530,46 @@ def test_cli_exports_and_verifies_only_the_recomputed_synthetic_contract(
     contract_path.write_text(json.dumps(produced), encoding="utf-8")
     assert setup_contract.main(["verify", *args, "--contract", str(contract_path)]) == 1
     assert "recomputed source-backed result" in capsys.readouterr().err
+
+
+def test_selection_cli_exports_and_verifies_only_recomputed_synthetic_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fixture = _fixture()
+    expected = _derive_selection(fixture)
+    monkeypatch.setattr(
+        setup_contract,
+        "_produce_selection_from_project",
+        lambda _scope: (expected, {}),
+    )
+    contract_path = tmp_path / "synthetic-selection.json"
+    args = ["--scenario", "scenario:fixture-a", "--side", "axis"]
+    assert (
+        setup_contract.main(["produce-selection", *args, "--out", str(contract_path)])
+        == 0
+    )
+    assert json.loads(contract_path.read_text(encoding="utf-8")) == expected
+    output = capsys.readouterr().out
+    assert "requirements=2" in output and "start_eligible=false" in output
+    assert (
+        setup_contract.main(
+            ["verify-selection", *args, "--contract", str(contract_path)]
+        )
+        == 0
+    )
+    assert "requirements=2" in capsys.readouterr().out
+
+    edited = copy.deepcopy(expected)
+    edited["coverage"]["start_eligible"] = True
+    _reseal(edited)
+    contract_path.write_text(json.dumps(edited), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            ["verify-selection", *args, "--contract", str(contract_path)]
+        )
+        == 1
+    )
+    assert "recomputed source-backed selection result" in capsys.readouterr().err
 
 
 def test_cli_rejects_negative_deployment_index_cleanly(

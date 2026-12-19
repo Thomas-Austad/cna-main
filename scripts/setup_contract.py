@@ -1,8 +1,8 @@
-"""Produce and verify a deliberately partial, source-bound setup contract.
+"""Produce and verify deliberately partial, source-bound setup contracts.
 
-The current contract version supports exactly one directly authored deployment
-row with one typed unit reference and one fixed hex. It does not establish that
-the whole scenario setup is valid or ready to start.
+Schema v1 selects one directly authored deployment row. Schema v2 deterministically
+collects the narrow fixed single-unit rows from one directly authored side block.
+Neither schema establishes that the whole scenario setup is valid or ready to start.
 """
 
 from __future__ import annotations
@@ -22,6 +22,8 @@ import scenario_manifest
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_SCHEMA_VERSION = 1
 CONTRACT_KIND = "cna.setup.fixed-single-unit.v1"
+SELECTION_CONTRACT_SCHEMA_VERSION = 2
+SELECTION_CONTRACT_KIND = "cna.setup.direct-fixed-single-unit-selection.v2"
 HEX_ID = scenario_manifest.HEX_ID
 UNIT_ID = scenario_manifest.UNIT_ID
 SCENARIO_ID = re.compile(r"^scenario:[a-z0-9][a-z0-9-]*$")
@@ -37,6 +39,23 @@ class Selection:
     scenario_id: str
     side: str
     deployment_index: int
+
+
+@dataclass(frozen=True)
+class SelectionScope:
+    scenario_id: str
+    side: str
+
+
+def _selection_scope_dict(scope: SelectionScope) -> dict[str, str]:
+    if (
+        not isinstance(scope.scenario_id, str)
+        or SCENARIO_ID.fullmatch(scope.scenario_id) is None
+        or not isinstance(scope.side, str)
+        or scope.side not in SIDES
+    ):
+        raise SetupContractError("invalid scenario or side selection")
+    return {"scenario_id": scope.scenario_id, "side": scope.side}
 
 
 def _strict_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -125,6 +144,7 @@ def _derive_contract(
     source_document: dict[str, Any],
     source_bytes: bytes,
     bundle_manifest: dict[str, Any],
+    allow_notes_and_trucks: bool = False,
 ) -> dict[str, Any]:
     """Derive a contract from catalog output and the exact authored source bytes.
 
@@ -198,8 +218,16 @@ def _derive_contract(
         raise SetupContractError("authored and resolved deployment rows differ")
 
     row = authored_rows[index]
-    if not isinstance(row, dict) or set(row) != {"placement", "units"}:
-        raise SetupContractError("deployment row shape is unsupported by contract v1")
+    allowed_row_keys = {"placement", "units", "notes", "trucks"}
+    if (
+        not isinstance(row, dict)
+        or not {"placement", "units"}.issubset(row)
+        or (
+            set(row) != {"placement", "units"}
+            and not (allow_notes_and_trucks and set(row).issubset(allowed_row_keys))
+        )
+    ):
+        raise SetupContractError("deployment row shape is unsupported by this contract")
     placement = row["placement"]
     if not isinstance(placement, dict) or set(placement) != {"hexes"}:
         raise SetupContractError("deployment placement is not one fixed hex")
@@ -262,6 +290,157 @@ def _derive_contract(
         content_bundle._canonical_json(body)
     )
     return body
+
+
+def _fixed_single_unit_values(row: Any) -> tuple[str, str] | None:
+    """Return the narrow v2 projection; all other row data stays uninterpreted."""
+    if not isinstance(row, dict) or not {"placement", "units"}.issubset(row):
+        return None
+    if not set(row).issubset({"placement", "units", "notes", "trucks"}):
+        return None
+    placement = row["placement"]
+    if not isinstance(placement, dict) or set(placement) != {"hexes"}:
+        return None
+    hexes = placement["hexes"]
+    if (
+        not isinstance(hexes, list)
+        or len(hexes) != 1
+        or not isinstance(hexes[0], str)
+        or HEX_ID.fullmatch(hexes[0]) is None
+    ):
+        return None
+    units = row["units"]
+    if (
+        not isinstance(units, list)
+        or len(units) != 1
+        or not isinstance(units[0], dict)
+        or set(units[0]) != {"unit"}
+        or not isinstance(units[0]["unit"], str)
+        or UNIT_ID.fullmatch(units[0]["unit"]) is None
+    ):
+        return None
+    return units[0]["unit"], hexes[0]
+
+
+def _derive_selection_contract(
+    scope: SelectionScope,
+    *,
+    scenario_record: scenario_manifest.ScenarioRecord,
+    scenario_source_pin: dict[str, str],
+    source_document: dict[str, Any],
+    source_bytes: bytes,
+    bundle_manifest: dict[str, Any],
+) -> dict[str, Any]:
+    """Derive all directly-authored fixed one-unit rows without interpreting extras."""
+    selected = _selection_scope_dict(scope)
+    source = _strict_json_bytes(source_bytes, "selected scenario source")
+    if not isinstance(source, dict) or source != source_document:
+        raise SetupContractError(
+            "selected scenario document does not match its exact bytes"
+        )
+    authored_side = source.get("sides", {}).get(scope.side)
+    resolved_side = scenario_record.effective.get("sides", {}).get(scope.side)
+    provenance = scenario_record.block_provenance.get("sides", {}).get(scope.side, {})
+    if (
+        scenario_record.scenario_id != scope.scenario_id
+        or provenance.get("deployments") != scope.scenario_id
+        or not isinstance(authored_side, dict)
+        or not isinstance(resolved_side, dict)
+        or authored_side.get("deployments") != resolved_side.get("deployments")
+        or not isinstance(authored_side.get("deployments"), list)
+    ):
+        raise SetupContractError(
+            "selection requires a directly authored deployment block"
+        )
+
+    rows = authored_side["deployments"]
+    projected: list[tuple[int, str, str]] = []
+    used_fields: set[str] = set()
+    for index, row in enumerate(rows):
+        values = _fixed_single_unit_values(row)
+        if values is None:
+            continue
+        unit_id, location_id = values
+        projected.append((index, unit_id, location_id))
+        used_fields.update(set(row) - {"placement", "units"})
+
+    unit_counts: dict[str, int] = {}
+    for _index, unit_id, _location_id in projected:
+        unit_counts[unit_id] = unit_counts.get(unit_id, 0) + 1
+    duplicated_units = {unit_id for unit_id, count in unit_counts.items() if count > 1}
+    requirements: list[dict[str, Any]] = []
+    included_indexes: set[int] = set()
+    for index, unit_id, location_id in projected:
+        if unit_id in duplicated_units:
+            continue
+        pointer = f"/sides/{scope.side}/deployments/{index}"
+        requirements.append(
+            {
+                "id": f"setup.{scope.side}.deployment.{index}.unit.0.location",
+                "side": scope.side,
+                "unit_id": unit_id,
+                "location": {"kind": "fixed-hex", "id": location_id},
+                "source_pointer": pointer,
+            }
+        )
+        included_indexes.add(index)
+    if len(requirements) < 2:
+        raise SetupContractError(
+            "selection has fewer than two unambiguous directly-authored fixed single-unit rows"
+        )
+
+    # Reuse the v1 source/catalog/ledger verifier for the first included row;
+    # all other rows are drawn from the same exact document and block.
+    first_index = next(
+        index for index, _unit, _location in projected if index in included_indexes
+    )
+    verified_source = _derive_contract(
+        Selection(scope.scenario_id, scope.side, first_index),
+        scenario_record=scenario_record,
+        scenario_source_pin=scenario_source_pin,
+        source_document=source,
+        source_bytes=source_bytes,
+        bundle_manifest=bundle_manifest,
+        allow_notes_and_trucks=True,
+    )
+    omitted_indexes = sorted(set(range(len(rows))) - included_indexes)
+    body: dict[str, Any] = {
+        "schema_version": SELECTION_CONTRACT_SCHEMA_VERSION,
+        "contract_kind": SELECTION_CONTRACT_KIND,
+        "selection": selected,
+        "content_bundle": verified_source["content_bundle"],
+        "source": {
+            key: verified_source["source"][key]
+            for key in ("path", "sha256", "size_bytes", "block_provenance")
+        },
+        "requirements": requirements,
+        "coverage": {
+            "kind": "direct-fixed-single-unit-rows",
+            "deployment_row_count": len(rows),
+            "supported_requirement_count": len(requirements),
+            "uninterpreted_row_indexes": omitted_indexes,
+            "ignored_fields": sorted(used_fields),
+            "complete": False,
+            "start_eligible": False,
+        },
+    }
+    body["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(body)
+    )
+    return body
+
+
+def verify_selection_contract(
+    contract: Any,
+    scope: SelectionScope,
+    **source_inputs: Any,
+) -> str:
+    expected = _derive_selection_contract(scope, **source_inputs)
+    if contract != expected:
+        raise SetupContractError(
+            "contract differs from the recomputed source-backed selection result"
+        )
+    return expected["contract_sha256"]
 
 
 def verify_contract(
@@ -375,6 +554,38 @@ def _produce_from_project(
     return contract, bundle
 
 
+def _produce_selection_from_project(
+    scope: SelectionScope, root: Path = ROOT
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    catalog, bundle = _validated_project_inputs(root)
+    record = next(
+        (item for item in catalog.records if item.scenario_id == scope.scenario_id),
+        None,
+    )
+    if record is None:
+        raise SetupContractError("selected scenario is not in the validated catalog")
+    relative = str(_safe_source_path(record.source_file))
+    source_path = _project_file(
+        root.resolve(), f"vendor/cna/{relative}", "selected scenario source"
+    )
+    try:
+        source_bytes = source_path.read_bytes()
+    except OSError as exc:
+        raise SetupContractError("selected scenario source cannot be read") from exc
+    source_document = _strict_json_bytes(source_bytes, "selected scenario source")
+    if not isinstance(source_document, dict):
+        raise SetupContractError("selected scenario source must be an object")
+    contract = _derive_selection_contract(
+        scope,
+        scenario_record=record,
+        scenario_source_pin=catalog.source_pin,
+        source_document=source_document,
+        source_bytes=source_bytes,
+        bundle_manifest=bundle,
+    )
+    return contract, bundle
+
+
 def _write_contract(path: Path, payload: dict[str, Any], root: Path) -> None:
     path = path.expanduser()
     if path.is_symlink():
@@ -413,6 +624,17 @@ def _selection_from_args(args: argparse.Namespace) -> Selection:
     return selection
 
 
+def _selection_scope_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--scenario", required=True, help="validated scenario ID")
+    parser.add_argument("--side", required=True, choices=sorted(SIDES))
+
+
+def _selection_scope_from_args(args: argparse.Namespace) -> SelectionScope:
+    scope = SelectionScope(args.scenario, args.side)
+    _selection_scope_dict(scope)
+    return scope
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -427,8 +649,48 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="write the recomputed verified contract as JSON on stdout",
     )
+    produce_selection = subparsers.add_parser(
+        "produce-selection",
+        help="derive all directly authored fixed single-unit rows for a selection",
+    )
+    _selection_scope_args(produce_selection)
+    produce_selection.add_argument("--out", required=True, type=Path)
+    verify_selection = subparsers.add_parser(
+        "verify-selection",
+        help="recompute and verify a selection contract",
+    )
+    _selection_scope_args(verify_selection)
+    verify_selection.add_argument("--contract", required=True, type=Path)
+    verify_selection.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.command in {"produce-selection", "verify-selection"}:
+            scope = _selection_scope_from_args(args)
+            if args.command == "produce-selection":
+                contract, _bundle = _produce_selection_from_project(scope)
+                _write_contract(args.out, contract, ROOT)
+                print(
+                    "Produced schema v2 partial setup-selection contract; "
+                    f"requirements={len(contract['requirements'])}; "
+                    f"start_eligible=false; sha256:{contract['contract_sha256']}"
+                )
+                return 0
+            contract_path = args.contract.expanduser()
+            contract = _read_json(contract_path, "setup selection contract")
+            computed, _bundle = _produce_selection_from_project(scope)
+            if contract != computed:
+                raise SetupContractError(
+                    "contract differs from the recomputed source-backed selection result"
+                )
+            if args.json:
+                print(json.dumps(computed, sort_keys=True, separators=(",", ":")))
+            else:
+                print(
+                    "Verified schema v2 partial setup-selection contract; "
+                    f"requirements={len(computed['requirements'])}; "
+                    f"start_eligible=false; sha256:{computed['contract_sha256']}"
+                )
+            return 0
         selection = _selection_from_args(args)
         if args.command == "produce":
             contract, _bundle = _produce_from_project(selection)

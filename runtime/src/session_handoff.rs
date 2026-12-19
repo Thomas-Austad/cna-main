@@ -21,7 +21,7 @@ use crate::phase_command::{
     OpaquePhaseId, PhaseCommand, PhaseState, PhaseTransitionMachine, build_phase_transition_event,
     reduce_phase_transition_event,
 };
-use crate::source_setup_contract::VerifiedSetupContract;
+use crate::source_setup_contract::{VerifiedSetupContract, VerifiedSetupSelection};
 use crate::{DurableCommandError, DurableEventStore, DurableTransactionReceipt};
 
 const SETUP_PHASE: &str = "session.setup";
@@ -129,6 +129,33 @@ impl SessionPolicy {
         Ok(policy)
     }
 
+    /// Build a partial policy from all rows recomputed by the fixed selection
+    /// verifier. The caller cannot provide or omit the requirement list.
+    pub fn from_verified_setup_selection(
+        contract: &VerifiedSetupSelection,
+    ) -> Result<Self, EventLogError> {
+        let side = SessionToken::new(contract.side().as_str().to_owned())?;
+        let axis = SessionToken::new("axis")?;
+        let cw = SessionToken::new("cw")?;
+        let requirements = contract
+            .requirements()
+            .iter()
+            .map(|requirement| {
+                Ok(SetupRequirement::new(
+                    SessionToken::new(requirement.id().to_owned())?,
+                    side.clone(),
+                    vec![SessionToken::new(requirement.location_id().to_owned())?],
+                ))
+            })
+            .collect::<Result<Vec<_>, EventLogError>>()?;
+        let mut policy = Self::new([axis.clone(), cw], axis, requirements)?;
+        policy.setup_contract = Some(contract.document().clone());
+        policy
+            .validate()
+            .map_err(EventLogError::InvariantRejected)?;
+        Ok(policy)
+    }
+
     pub fn sides(&self) -> &[SessionToken; 2] {
         &self.sides
     }
@@ -157,8 +184,8 @@ impl SessionPolicy {
         self.setup_contract.is_some()
     }
 
-    /// Contract v1 explicitly declares itself partial, so it can never enable
-    /// Start even after its single placement record is stored.
+    /// Source-bound contract versions in this adapter are explicitly partial,
+    /// so they can never enable Start even after their recorded placements exist.
     pub fn is_start_eligible(&self) -> bool {
         self.setup_contract.is_none()
     }
@@ -892,6 +919,9 @@ fn validate_partial_setup_contract(
     let object = contract
         .as_object()
         .ok_or_else(|| "source setup contract must be an object".to_owned())?;
+    if object.get("schema_version").and_then(Value::as_u64) == Some(2) {
+        return validate_selection_setup_contract(contract, object, requirements);
+    }
     let expected_keys = [
         "schema_version",
         "contract_kind",
@@ -1062,6 +1092,269 @@ fn validate_partial_setup_contract(
     let recomputed = canonical_state_hash(&unsigned).map_err(|error| error.to_string())?;
     if recomputed.strip_prefix("sha256:") != Some(digest) {
         return Err("source setup contract digest does not match its content".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_selection_setup_contract(
+    contract: &Value,
+    object: &serde_json::Map<String, Value>,
+    policy_requirements: &[SetupRequirement],
+) -> Result<(), String> {
+    let expected_keys = [
+        "schema_version",
+        "contract_kind",
+        "selection",
+        "content_bundle",
+        "source",
+        "requirements",
+        "coverage",
+        "contract_sha256",
+    ];
+    if object.len() != expected_keys.len()
+        || expected_keys.iter().any(|key| !object.contains_key(*key))
+        || object.get("contract_kind").and_then(Value::as_str)
+            != Some("cna.setup.direct-fixed-single-unit-selection.v2")
+    {
+        return Err("source setup selection contract has an unsupported shape".to_owned());
+    }
+    let selection = object
+        .get("selection")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "source setup selection has no identity".to_owned())?;
+    if selection.len() != 2 {
+        return Err("source setup selection identity is malformed".to_owned());
+    }
+    let scenario_id = selection
+        .get("scenario_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "source setup selection has no scenario".to_owned())?;
+    let side = selection
+        .get("side")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "source setup selection has no side".to_owned())?;
+    let slug = scenario_id
+        .strip_prefix("scenario:")
+        .filter(|slug| {
+            !slug.is_empty()
+                && slug
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+        .ok_or_else(|| "source setup selection scenario ID is malformed".to_owned())?;
+    if !matches!(side, "axis" | "cw") {
+        return Err("source setup selection side is unsupported".to_owned());
+    }
+
+    let source = object
+        .get("source")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "source setup selection has no source binding".to_owned())?;
+    if source.len() != 4
+        || source.get("path").and_then(Value::as_str)
+            != Some(format!("data/scenarios/{slug}.json").as_str())
+        || source.get("block_provenance").and_then(Value::as_str) != Some(scenario_id)
+        || source
+            .get("size_bytes")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            == 0
+        || !source
+            .get("sha256")
+            .and_then(Value::as_str)
+            .is_some_and(|value| is_lower_hex(value, 64))
+    {
+        return Err("source setup selection source binding is malformed".to_owned());
+    }
+
+    let coverage = object
+        .get("coverage")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "source setup selection has no coverage status".to_owned())?;
+    let requirement_values = object
+        .get("requirements")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "source setup selection has no requirements".to_owned())?;
+    let uninterpreted = coverage
+        .get("uninterpreted_row_indexes")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "source setup selection coverage has no excluded rows".to_owned())?;
+    let deployment_count = coverage
+        .get("deployment_row_count")
+        .and_then(Value::as_u64)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or_else(|| "source setup selection row count is malformed".to_owned())?;
+    if coverage.len() != 7
+        || coverage.get("kind").and_then(Value::as_str) != Some("direct-fixed-single-unit-rows")
+        || coverage.get("complete").and_then(Value::as_bool) != Some(false)
+        || coverage.get("start_eligible").and_then(Value::as_bool) != Some(false)
+        || coverage
+            .get("supported_requirement_count")
+            .and_then(Value::as_u64)
+            != Some(requirement_values.len() as u64)
+        || deployment_count != requirement_values.len() + uninterpreted.len()
+        || requirement_values.len() < 2
+        || policy_requirements.len() != requirement_values.len()
+    {
+        return Err("selection contract must remain partial and not Start-eligible".to_owned());
+    }
+    let ignored_fields = coverage
+        .get("ignored_fields")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "source setup selection ignored fields are malformed".to_owned())?;
+    let mut ignored_previous = None;
+    for field in ignored_fields {
+        let field = field
+            .as_str()
+            .ok_or_else(|| "source setup selection ignored field is malformed".to_owned())?;
+        if !matches!(field, "notes" | "trucks")
+            || ignored_previous.is_some_and(|previous: &str| previous >= field)
+        {
+            return Err("source setup selection ignored fields are unsupported".to_owned());
+        }
+        ignored_previous = Some(field);
+    }
+
+    let mut excluded_indexes = BTreeSet::new();
+    for item in uninterpreted {
+        let index = item
+            .as_u64()
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or_else(|| "source setup selection excluded row index is malformed".to_owned())?;
+        if index >= deployment_count || !excluded_indexes.insert(index) {
+            return Err("source setup selection excluded row index is invalid".to_owned());
+        }
+    }
+    let mut expected_policy = BTreeMap::new();
+    let mut included_indexes = BTreeSet::new();
+    let mut unit_ids = BTreeSet::new();
+    let mut previous_index = None;
+    for value in requirement_values {
+        let requirement = value
+            .as_object()
+            .ok_or_else(|| "source setup selection requirement is malformed".to_owned())?;
+        if requirement.len() != 5 {
+            return Err("source setup selection requirement has an unsupported shape".to_owned());
+        }
+        let id = requirement
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "source setup selection requirement ID is malformed".to_owned())?;
+        let requirement_side = requirement
+            .get("side")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "source setup selection requirement side is malformed".to_owned())?;
+        let unit_id = requirement
+            .get("unit_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "source setup selection unit ID is malformed".to_owned())?;
+        let pointer = requirement
+            .get("source_pointer")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "source setup selection source pointer is malformed".to_owned())?;
+        let location = requirement
+            .get("location")
+            .and_then(Value::as_object)
+            .ok_or_else(|| "source setup selection location is malformed".to_owned())?;
+        if location.len() != 2 || location.get("kind").and_then(Value::as_str) != Some("fixed-hex")
+        {
+            return Err("source setup selection location kind is unsupported".to_owned());
+        }
+        let location_id = location
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "source setup selection location ID is malformed".to_owned())?;
+        let prefix = format!("/sides/{side}/deployments/");
+        let index = pointer
+            .strip_prefix(&prefix)
+            .and_then(|value| value.parse::<usize>().ok())
+            .ok_or_else(|| "source setup selection source pointer is malformed".to_owned())?;
+        let expected_id = format!("setup.{side}.deployment.{index}.unit.0.location");
+        if requirement_side != side
+            || pointer != format!("{prefix}{index}")
+            || id != expected_id
+            || !is_valid_unit_id(unit_id)
+            || !is_valid_hex_id(location_id)
+            || index >= deployment_count
+            || excluded_indexes.contains(&index)
+            || !included_indexes.insert(index)
+            || !unit_ids.insert(unit_id)
+            || previous_index.is_some_and(|previous| previous >= index)
+        {
+            return Err("source setup selection requirement is invalid or duplicated".to_owned());
+        }
+        previous_index = Some(index);
+        expected_policy.insert((id.to_owned(), side.to_owned()), location_id.to_owned());
+    }
+    if included_indexes.len() + excluded_indexes.len() != deployment_count {
+        return Err("source setup selection coverage omits unclassified rows".to_owned());
+    }
+    for requirement in policy_requirements {
+        let key = (
+            requirement.id.as_str().to_owned(),
+            requirement.owner.as_str().to_owned(),
+        );
+        let Some(location_id) = expected_policy.remove(&key) else {
+            return Err("session policy contains an unverified requirement".to_owned());
+        };
+        if requirement.allowed_values.len() != 1
+            || requirement.allowed_values[0].as_str() != location_id
+        {
+            return Err(
+                "session policy does not match its verified selection requirement".to_owned(),
+            );
+        }
+    }
+    if !expected_policy.is_empty() {
+        return Err("session policy omits a verified selection requirement".to_owned());
+    }
+
+    let content_bundle = object
+        .get("content_bundle")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "source setup selection has no content bundle".to_owned())?;
+    let content_sha256 = content_bundle
+        .get("content_sha256")
+        .and_then(Value::as_str)
+        .filter(|value| is_lower_hex(value, 64))
+        .ok_or_else(|| "source setup selection content digest is malformed".to_owned())?;
+    let bundle_id = content_bundle
+        .get("bundle_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "source setup selection has no bundle ID".to_owned())?;
+    let source_pin = content_bundle
+        .get("source_pin")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "source setup selection has no source pin".to_owned())?;
+    let source_commit = source_pin
+        .get("commit")
+        .and_then(Value::as_str)
+        .filter(|value| is_lower_hex(value, 40))
+        .ok_or_else(|| "source setup selection commit pin is malformed".to_owned())?;
+    let source_tree = source_pin
+        .get("tree")
+        .and_then(Value::as_str)
+        .filter(|value| is_lower_hex(value, 40))
+        .ok_or_else(|| "source setup selection tree pin is malformed".to_owned())?;
+    let bundle_identity =
+        BundleIdentity::from_components(1, content_sha256, source_commit, source_tree)
+            .map_err(|error| error.to_string())?;
+    if bundle_identity.bundle_id() != bundle_id {
+        return Err("source setup selection bundle identity is inconsistent".to_owned());
+    }
+    let digest = object
+        .get("contract_sha256")
+        .and_then(Value::as_str)
+        .filter(|value| is_lower_hex(value, 64))
+        .ok_or_else(|| "source setup selection digest is malformed".to_owned())?;
+    let mut unsigned = contract.clone();
+    unsigned
+        .as_object_mut()
+        .ok_or_else(|| "source setup selection must be an object".to_owned())?
+        .remove("contract_sha256");
+    let recomputed = canonical_state_hash(&unsigned).map_err(|error| error.to_string())?;
+    if recomputed.strip_prefix("sha256:") != Some(digest) {
+        return Err("source setup selection digest does not match its content".to_owned());
     }
     Ok(())
 }
