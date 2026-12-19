@@ -579,6 +579,46 @@ export function parseHotseatSideView(value, requestedSide) {
   return parsed;
 }
 
+/** Project only fixed groups whose exact hex is recorded in the validated snapshot. */
+export function recordedFixedGroupExcerpts(snapshot) {
+  const view = parseHotseatSideView(snapshot, snapshot?.viewer_side);
+  const truckSplits = "first_line_truck_splits" in view.own
+    ? view.own.first_line_truck_splits ?? []
+    : [];
+  const requirementsById = new Map(view.own.requirements.map((requirement) => [requirement.id, requirement]));
+  const truckSplitsByGroupId = new Map(truckSplits.map((split) => [split.group_id, split]));
+  return view.own.fixed_groups.flatMap((group) => {
+    const placement = requirementsById.get(group.id);
+    if (placement?.recorded_value !== group.location) return [];
+    const split = truckSplitsByGroupId.get(group.id);
+    if (split && split.location !== group.location) {
+      throw new Error("The recorded truck split is not bound to the fixed-group hex.");
+    }
+    let truckSplit = null;
+    if (split) {
+      if (split.recorded_value === null) {
+        truckSplit = { recorded: false };
+      } else {
+        const choice = split.choices.find((candidate) => candidate.value === split.recorded_value);
+        if (!choice) throw new Error("The recorded truck split is not among the verified choices.");
+        truckSplit = {
+          recorded: true,
+          value: choice.value,
+          truck_counts: { ...split.truck_counts },
+          motorisation_points: split.motorisation_points,
+          allocations: choice.allocations.map((allocation) => ({ ...allocation })),
+        };
+      }
+    }
+    return [{
+      group_id: group.id,
+      location: group.location,
+      unit_ids: [...group.unit_ids],
+      truck_split: truckSplit,
+    }];
+  });
+}
+
 /** Build an unapplied local command from an explicitly chosen offered split. */
 export function prepareFirstLineTruckCommand(snapshot, selectedSide, requirementId, value, requestId) {
   if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");

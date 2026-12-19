@@ -4,6 +4,7 @@ import {
   createHotseatReadGate,
   parseHotseatSideView,
   prepareFirstLineTruckCommand,
+  recordedFixedGroupExcerpts,
   type HotseatSide,
   type HotseatSideView as HotseatSideViewSnapshot,
 } from "./hotseat-side-view-parser.js";
@@ -88,6 +89,11 @@ export function HotseatSideView() {
   }
 
   const sideLabel = requestedSide === "axis" ? "Axis" : requestedSide === "cw" ? "Commonwealth" : null;
+  const confirmedGroups = snapshot ? recordedFixedGroupExcerpts(snapshot) : [];
+  const confirmedGroupIds = new Set(confirmedGroups.map((group) => group.group_id));
+  const fixedGroups = snapshot
+    ? snapshot.own.fixed_groups.map((group) => ({ ...group, recorded: confirmedGroupIds.has(group.id) }))
+    : [];
 
   return (
     <section className="hotseat-view" aria-labelledby="hotseat-view-title" aria-live="polite">
@@ -129,6 +135,59 @@ export function HotseatSideView() {
             <div><dt>Own setup records</dt><dd>{snapshot.own.recorded} / {snapshot.own.required}</dd></div>
             <div><dt>Start</dt><dd>Unavailable</dd></div>
           </dl>
+          {confirmedGroups.length > 0 && (
+            <section className="hotseat-board-excerpt" aria-labelledby="hotseat-board-excerpt-title">
+              <div className="hotseat-board-excerpt-heading">
+                <div>
+                  <p className="eyebrow">Read-only · reopened snapshot</p>
+                  <h3 id="hotseat-board-excerpt-title">Recorded setup excerpt</h3>
+                </div>
+                <span className="hotseat-board-excerpt-label">Recorded entries only</span>
+              </div>
+              <p className="hotseat-board-excerpt-note">
+                This small excerpt reflects recorded fixed-group choices at their verified map hexes. It is not a full map or a terrain/stacking legality preview.
+              </p>
+              <div className="hotseat-board-excerpt-grid">
+                {confirmedGroups.map((group) => (
+                  <article className="hotseat-board-tile" key={group.group_id} aria-label={`Recorded setup at map hex ${group.location}`}>
+                    <div className="hotseat-board-tile-heading">
+                      <span className="hotseat-board-hex">Map hex {group.location}</span>
+                      <strong>{group.group_id}</strong>
+                    </div>
+                    <h4>Pieces recorded here</h4>
+                    <ul className="hotseat-board-piece-list">
+                      {group.unit_ids.map((unitId) => (
+                        <li key={unitId}><code>{unitId}</code><span>{group.location}</span></li>
+                      ))}
+                    </ul>
+                    {group.truck_split && (
+                      <div className="hotseat-board-transport">
+                        <h4>First-line trucks at this hex</h4>
+                        {group.truck_split.recorded ? (
+                          <>
+                            <p>
+                              Recorded pool: {Object.entries(group.truck_split.truck_counts)
+                                .map(([kind, count]) => `${count} ${kind}`).join(", ")} · {group.truck_split.motorisation_points} motorisation points
+                            </p>
+                            <ul className="hotseat-board-piece-list">
+                              {group.truck_split.allocations.map((allocation) => (
+                                <li key={allocation.unit_id}>
+                                  <code>{allocation.unit_id}</code>
+                                  <span>{allocation.motorisation_points} motorisation points recorded</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </>
+                        ) : (
+                          <p className="hotseat-board-pending">No first-line truck allocation is recorded here in this snapshot.</p>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
           <div className="hotseat-view-columns">
             <section aria-labelledby="own-setup-title">
               <h3 id="own-setup-title">Selected side · {sideLabel}</h3>
@@ -170,9 +229,10 @@ export function HotseatSideView() {
                 <>
                   <h4>Fixed groups</h4>
                   <ul className="hotseat-view-list">
-                    {snapshot.own.fixed_groups.map((group) => (
+                    {fixedGroups.map((group) => (
                       <li key={group.id}>
-                        <strong>{group.id} · {group.location}</strong>
+                        <strong>{group.id}</strong>
+                        <span>{group.recorded ? `Recorded at ${group.location}` : `Not recorded · expected at ${group.location}`}</span>
                         <span>{group.unit_ids.join(", ")}</span>
                       </li>
                     ))}

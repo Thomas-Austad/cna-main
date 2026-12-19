@@ -1,5 +1,12 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-19 UTC (P07-03 recorded setup excerpt)
+
+- Baseline public `main`: `7b7e948fc3f03578905adeb9b56000418ceb5154` with exact Windows/Ubuntu CI `50502996996` green. The local handoff now derives a compact setup excerpt only from fixed groups whose exact map-hex requirement is recorded in the validated snapshot. It shows group pieces at that hex and shows truck-pool allocations only when the saved split resolves to an offered choice; pending groups stay out of the excerpt and a pending split is explicitly unassigned.
+- Browser verification used the existing compiled source-bound save/reopen regression to produce disposable before/after views: the confirmed group and hex appear in both; transport appears only after the split is recorded and reopened. Handoff clears the old tile and a mismatched-side file is rejected. No scenario data, screenshots, or browser artifacts were added to the repository.
+- Client view tests: 13 passed; pinned Node 26.14.0/npm 11.21.3 production build passed; compiled source-bound acceptance regression passed (1); local Chromium browser flow passed; `git diff --check` passed.
+- This is a read-only excerpt, not a full map or a terrain/stacking legality preview. Snapshot files are not authentication. Full setup coverage and Start remain unavailable. Detailed evidence: `docs/evidence/P07-03-recorded-setup-excerpt-2026-12-19.md`. The exact-SHA Windows/Ubuntu result and issue links will be recorded on #88 and #86 after publication.
+
 ## Current checkpoint — 2026-12-20 (P07-04 structured setup readiness)
 
 - Baseline public `main`: `47f2064c424320146fc72a6d610a89af56cf0bda`, with the prior exact-SHA Windows/Ubuntu run `50497957390` green.

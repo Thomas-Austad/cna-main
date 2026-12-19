@@ -5,6 +5,7 @@ import {
   createHotseatReadGate,
   parseHotseatSideView,
   prepareFirstLineTruckCommand,
+  recordedFixedGroupExcerpts,
 } from "../src/hotseat-side-view-parser.js";
 
 const fixturePath = new URL("./fixtures/hotseat-side-view-synthetic.json", import.meta.url);
@@ -158,9 +159,12 @@ test("shows only source-verified first-line truck splits for the selected side",
       initial_supplies: [],
       conditional_opening_reserve_candidates: [],
       fixed_groups: [{ id: groupId, location: "A0001", unit_ids: ["unit:it:synthetic-one", "unit:it:synthetic-two"] }],
-      required: 1,
-      recorded: 0,
-      requirements: [{ id: requirementId, allowed_values: ["split-1-1", "split-2-0"], recorded_value: null }],
+      required: 2,
+      recorded: 1,
+      requirements: [
+        { id: groupId, allowed_values: ["A0001"], recorded_value: "A0001" },
+        { id: requirementId, allowed_values: ["split-1-1", "split-2-0"], recorded_value: null },
+      ],
       first_line_truck_splits: [{
         requirement_id: requirementId,
         group_id: groupId,
@@ -181,6 +185,42 @@ test("shows only source-verified first-line truck splits for the selected side",
   };
   const parsed = parseHotseatSideView(v4, "axis");
   assert.deepEqual(parsed, v4);
+  assert.deepEqual(recordedFixedGroupExcerpts(parsed), [{
+    group_id: groupId,
+    location: "A0001",
+    unit_ids: ["unit:it:synthetic-one", "unit:it:synthetic-two"],
+    truck_split: { recorded: false },
+  }]);
+
+  const unrecordedGroup = structuredClone(v4);
+  unrecordedGroup.own.recorded = 0;
+  unrecordedGroup.own.requirements[0].recorded_value = null;
+  assert.deepEqual(
+    recordedFixedGroupExcerpts(parseHotseatSideView(unrecordedGroup, "axis")),
+    [],
+    "an expected but unrecorded group does not appear in the setup excerpt",
+  );
+
+  const recordedSplit = structuredClone(v4);
+  recordedSplit.own.recorded = 2;
+  recordedSplit.own.requirements[1].recorded_value = "split-1-1";
+  recordedSplit.own.first_line_truck_splits[0].recorded_value = "split-1-1";
+  assert.deepEqual(recordedFixedGroupExcerpts(parseHotseatSideView(recordedSplit, "axis")), [{
+    group_id: groupId,
+    location: "A0001",
+    unit_ids: ["unit:it:synthetic-one", "unit:it:synthetic-two"],
+    truck_split: {
+      recorded: true,
+      value: "split-1-1",
+      truck_counts: { medium: 2 },
+      motorisation_points: 2,
+      allocations: [
+        { unit_id: "unit:it:synthetic-one", motorisation_points: 1 },
+        { unit_id: "unit:it:synthetic-two", motorisation_points: 1 },
+      ],
+    },
+  }]);
+
   const duplicate = structuredClone(v4);
   duplicate.own.first_line_truck_splits[0].choices[1].allocations[0].motorisation_points = 1;
   assert.throws(() => parseHotseatSideView(duplicate, "axis"), /whole-pool distribution/);

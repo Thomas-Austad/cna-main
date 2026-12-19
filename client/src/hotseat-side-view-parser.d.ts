@@ -184,6 +184,22 @@ export type HotseatSideView =
     });
 
 export function parseHotseatSideView(value: unknown, requestedSide: HotseatSide): HotseatSideView;
+export type RecordedFixedGroupExcerpt = {
+  group_id: string;
+  location: string;
+  unit_ids: string[];
+  truck_split:
+    | { recorded: false }
+    | {
+        recorded: true;
+        value: string;
+        truck_counts: Partial<Record<"light" | "medium" | "heavy", number>>;
+        motorisation_points: number;
+        allocations: Array<{ unit_id: string; motorisation_points: number }>;
+      }
+    | null;
+};
+export function recordedFixedGroupExcerpts(snapshot: HotseatSideView): RecordedFixedGroupExcerpt[];
 export function prepareFirstLineTruckCommand(
   snapshot: HotseatSideView,
   selectedSide: HotseatSide,
