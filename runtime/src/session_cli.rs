@@ -972,14 +972,20 @@ fn hotseat_record(
     contract: &VerifiedSetupHotseat,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let requirement_id = required(&options.requirement_id, "--requirement-id")?;
-    if !contract.selections().iter().any(|selection| {
+    let selection_requirement = contract.selections().iter().any(|selection| {
         selection
             .requirements()
             .iter()
             .any(|requirement| requirement.id() == requirement_id)
-    }) {
+    });
+    let fixed_group_requirement = contract
+        .groups()
+        .iter()
+        .any(|group| group.id() == requirement_id);
+    if !selection_requirement && !fixed_group_requirement {
         return Err(
-            invalid_input("requirement ID is not in the recomputed hotseat selection").into(),
+            invalid_input("requirement ID is not in the recomputed hotseat selection or groups")
+                .into(),
         );
     }
     let mut store = load_hotseat_durable(options, policy)?;
@@ -1075,6 +1081,16 @@ fn print_hotseat_status(
                 requirement.location_id(),
             );
         }
+    }
+    for group in contract.groups() {
+        println!(
+            "verified_group side={} id={} units={} fixed_location={} ignored_fields={}",
+            group.side().as_str(),
+            group.id(),
+            group.unit_ids().join(","),
+            group.location_id(),
+            group.ignored_fields().join(","),
+        );
     }
     Ok(())
 }

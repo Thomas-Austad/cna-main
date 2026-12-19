@@ -167,7 +167,7 @@ impl SessionPolicy {
     ) -> Result<Self, EventLogError> {
         let axis = SessionToken::new("axis")?;
         let cw = SessionToken::new("cw")?;
-        let requirements = contract
+        let mut requirements = contract
             .selections()
             .iter()
             .flat_map(|selection| {
@@ -180,6 +180,19 @@ impl SessionPolicy {
                 })
             })
             .collect::<Result<Vec<_>, EventLogError>>()?;
+        requirements.extend(
+            contract
+                .groups()
+                .iter()
+                .map(|group| {
+                    Ok(SetupRequirement::new(
+                        SessionToken::new(group.id().to_owned())?,
+                        SessionToken::new(group.side().as_str().to_owned())?,
+                        vec![SessionToken::new(group.location_id().to_owned())?],
+                    ))
+                })
+                .collect::<Result<Vec<_>, EventLogError>>()?,
+        );
         let mut policy = Self::new([axis.clone(), cw], axis, requirements)?;
         policy.setup_contract = Some(contract.document().clone());
         policy
@@ -954,7 +967,7 @@ fn validate_partial_setup_contract(
     if object.get("schema_version").and_then(Value::as_u64) == Some(2) {
         return validate_selection_setup_contract(contract, object, requirements);
     }
-    if object.get("schema_version").and_then(Value::as_u64) == Some(3) {
+    if matches!(object.get("schema_version").and_then(Value::as_u64), Some(3 | 4)) {
         return validate_hotseat_setup_contract(contract, object, requirements);
     }
     let expected_keys = [
@@ -1399,7 +1412,16 @@ fn validate_hotseat_setup_contract(
     object: &serde_json::Map<String, Value>,
     policy_requirements: &[SetupRequirement],
 ) -> Result<(), String> {
-    let expected_keys = [
+    let schema_version = object.get("schema_version").and_then(Value::as_u64);
+    let is_legacy = schema_version == Some(3)
+        && object.get("contract_kind").and_then(Value::as_str)
+            == Some("cna.setup.two-side-fixed-selection.v3")
+        && !object.contains_key("fixed_groups");
+    let is_current = schema_version == Some(4)
+        && object.get("contract_kind").and_then(Value::as_str)
+            == Some("cna.setup.two-side-fixed-selection-and-groups.v4")
+        && object.contains_key("fixed_groups");
+    let legacy_keys = [
         "schema_version",
         "contract_kind",
         "selection",
@@ -1410,11 +1432,26 @@ fn validate_hotseat_setup_contract(
         "coverage",
         "contract_sha256",
     ];
-    if object.len() != expected_keys.len()
+    let current_keys = [
+        "schema_version",
+        "contract_kind",
+        "selection",
+        "mode_authority",
+        "content_bundle",
+        "source",
+        "side_inputs",
+        "fixed_groups",
+        "coverage",
+        "contract_sha256",
+    ];
+    let expected_keys: &[&str] = if is_current {
+        &current_keys
+    } else {
+        &legacy_keys
+    };
+    if !(is_legacy || is_current)
+        || object.len() != expected_keys.len()
         || expected_keys.iter().any(|key| !object.contains_key(*key))
-        || object.get("schema_version").and_then(Value::as_u64) != Some(3)
-        || object.get("contract_kind").and_then(Value::as_str)
-            != Some("cna.setup.two-side-fixed-selection.v3")
     {
         return Err("source-bound hotseat contract has an unsupported shape".to_owned());
     }
@@ -1630,6 +1667,128 @@ fn validate_hotseat_setup_contract(
                 != Some(uninterpreted_rows.len() as u64)
         {
             return Err("hotseat side coverage does not match its contract".to_owned());
+        }
+    }
+
+    if is_current {
+        let groups = object
+            .get("fixed_groups")
+            .and_then(Value::as_object)
+            .ok_or_else(|| "hotseat fixed-group coverage is absent".to_owned())?;
+        let groups_by_side = groups
+            .get("by_side")
+            .and_then(Value::as_object)
+            .ok_or_else(|| "hotseat fixed-group side map is malformed".to_owned())?;
+        if groups.len() != 4
+            || groups.get("kind").and_then(Value::as_str)
+                != Some("direct-fixed-multi-unit-row-groups")
+            || groups.get("complete").and_then(Value::as_bool) != Some(false)
+            || groups.get("start_eligible").and_then(Value::as_bool) != Some(false)
+            || groups_by_side.len() != 2
+            || !groups_by_side.contains_key("axis")
+            || !groups_by_side.contains_key("cw")
+        {
+            return Err("hotseat fixed-group coverage is malformed or Start-eligible".to_owned());
+        }
+        for side in ["axis", "cw"] {
+            let side_groups = groups_by_side
+                .get(side)
+                .and_then(Value::as_array)
+                .ok_or_else(|| "hotseat fixed-group list is malformed".to_owned())?;
+            let side_contract = side_inputs
+                .get(side)
+                .and_then(Value::as_object)
+                .ok_or_else(|| "hotseat side contract is absent".to_owned())?;
+            let side_coverage = side_contract
+                .get("coverage")
+                .and_then(Value::as_object)
+                .ok_or_else(|| "hotseat side coverage is malformed".to_owned())?;
+            let deployment_rows = side_coverage
+                .get("deployment_row_count")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "hotseat deployment-row count is malformed".to_owned())?;
+            let uninterpreted = side_coverage
+                .get("uninterpreted_row_indexes")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "hotseat uninterpreted-row list is malformed".to_owned())?;
+            let mut row_indexes = BTreeSet::new();
+            let mut previous_index = None;
+            for group in side_groups {
+                let item = group
+                    .as_object()
+                    .ok_or_else(|| "hotseat fixed-group requirement is malformed".to_owned())?;
+                let id = item
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "hotseat fixed-group ID is malformed".to_owned())?;
+                let owner = item
+                    .get("side")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "hotseat fixed-group side is malformed".to_owned())?;
+                let pointer = item
+                    .get("source_pointer")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "hotseat fixed-group source pointer is malformed".to_owned())?;
+                let prefix = format!("/sides/{side}/deployments/");
+                let index = pointer
+                    .strip_prefix(&prefix)
+                    .ok_or_else(|| "hotseat fixed-group source pointer is malformed".to_owned())?
+                    .parse::<u64>()
+                    .map_err(|_| "hotseat fixed-group source pointer is malformed".to_owned())?;
+                let expected_pointer = format!("{prefix}{index}");
+                let expected_id = format!("setup.{side}.deployment.{index}.group.location");
+                let group_unit_ids = item
+                    .get("unit_ids")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| "hotseat fixed-group members are malformed".to_owned())?;
+                let location = item
+                    .get("location")
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| "hotseat fixed-group location is malformed".to_owned())?;
+                let location_id = location
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "hotseat fixed-group location ID is malformed".to_owned())?;
+                let ignored_fields = item
+                    .get("ignored_fields")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| "hotseat fixed-group ignored fields are malformed".to_owned())?;
+                if item.len() != 6
+                    || id != expected_id
+                    || owner != side
+                    || pointer != expected_pointer
+                    || index >= deployment_rows
+                    || !uninterpreted.contains(&Value::from(index))
+                    || !row_indexes.insert(index)
+                    || previous_index.is_some_and(|previous| previous >= index)
+                    || !requirement_ids.insert(id.to_owned())
+                    || group_unit_ids.len() < 2
+                    || location.len() != 2
+                    || location.get("kind").and_then(Value::as_str) != Some("fixed-hex")
+                    || !is_valid_hex_id(location_id)
+                    || ignored_fields.len() > 1
+                    || ignored_fields.iter().any(|field| field.as_str() != Some("trucks"))
+                    || ignored_fields.windows(2).any(|pair| pair[0] >= pair[1])
+                {
+                    return Err("hotseat contains an invalid fixed-group requirement".to_owned());
+                }
+                previous_index = Some(index);
+                let mut member_ids = BTreeSet::new();
+                for unit in group_unit_ids {
+                    let unit_id = unit
+                        .as_str()
+                        .ok_or_else(|| "hotseat fixed-group member ID is malformed".to_owned())?;
+                    if !is_valid_unit_id(unit_id)
+                        || !member_ids.insert(unit_id.to_owned())
+                        || !unit_ids.insert(unit_id.to_owned())
+                    {
+                        return Err(
+                            "hotseat fixed group has an invalid or duplicate unit".to_owned(),
+                        );
+                    }
+                }
+                expected_policy.insert((id.to_owned(), side.to_owned()), location_id.to_owned());
+            }
         }
     }
 

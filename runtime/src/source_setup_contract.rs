@@ -20,8 +20,10 @@ const CONTRACT_VERSION: u64 = 1;
 const CONTRACT_KIND: &str = "cna.setup.fixed-single-unit.v1";
 const SELECTION_CONTRACT_VERSION: u64 = 2;
 const SELECTION_CONTRACT_KIND: &str = "cna.setup.direct-fixed-single-unit-selection.v2";
-const HOTSEAT_CONTRACT_VERSION: u64 = 3;
-const HOTSEAT_CONTRACT_KIND: &str = "cna.setup.two-side-fixed-selection.v3";
+const HOTSEAT_CONTRACT_VERSION: u64 = 4;
+const HOTSEAT_CONTRACT_KIND: &str = "cna.setup.two-side-fixed-selection-and-groups.v4";
+const LEGACY_HOTSEAT_CONTRACT_VERSION: u64 = 3;
+const LEGACY_HOTSEAT_CONTRACT_KIND: &str = "cna.setup.two-side-fixed-selection.v3";
 const MODE_MATRIX_PATH: &str = "docs/planning/Product_Scope_Matrix.md";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +94,7 @@ pub struct VerifiedSetupHotseat {
     scenario_id: String,
     mode: String,
     selections: Vec<VerifiedSetupSelection>,
+    groups: Vec<VerifiedSetupAtomicGroup>,
     contract_sha256: String,
     bundle_identity: BundleIdentity,
 }
@@ -109,6 +112,10 @@ impl VerifiedSetupHotseat {
         &self.selections
     }
 
+    pub fn groups(&self) -> &[VerifiedSetupAtomicGroup] {
+        &self.groups
+    }
+
     pub fn contract_sha256(&self) -> &str {
         &self.contract_sha256
     }
@@ -119,6 +126,37 @@ impl VerifiedSetupHotseat {
 
     pub(crate) fn document(&self) -> &Value {
         &self.document
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedSetupAtomicGroup {
+    id: String,
+    side: SetupSide,
+    unit_ids: Vec<String>,
+    location_id: String,
+    ignored_fields: Vec<String>,
+}
+
+impl VerifiedSetupAtomicGroup {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn side(&self) -> SetupSide {
+        self.side
+    }
+
+    pub fn unit_ids(&self) -> &[String] {
+        &self.unit_ids
+    }
+
+    pub fn location_id(&self) -> &str {
+        &self.location_id
+    }
+
+    pub fn ignored_fields(&self) -> &[String] {
+        &self.ignored_fields
     }
 }
 
@@ -320,8 +358,30 @@ struct HotseatContractDocument {
     content_bundle: ContractBundle,
     source: SelectionContractSource,
     side_inputs: BTreeMap<String, Value>,
+    #[serde(default)]
+    fixed_groups: Option<HotseatFixedGroups>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatFixedGroups {
+    kind: String,
+    by_side: BTreeMap<String, Vec<HotseatFixedGroup>>,
+    complete: bool,
+    start_eligible: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatFixedGroup {
+    id: String,
+    side: String,
+    unit_ids: Vec<String>,
+    location: ContractLocation,
+    source_pointer: String,
+    ignored_fields: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -802,8 +862,13 @@ fn validate_hotseat_contract_document(
     scenario_id: &str,
     mode: &str,
 ) -> Result<VerifiedSetupHotseat, String> {
-    if parsed.schema_version != HOTSEAT_CONTRACT_VERSION
-        || parsed.contract_kind != HOTSEAT_CONTRACT_KIND
+    let is_legacy = parsed.schema_version == LEGACY_HOTSEAT_CONTRACT_VERSION
+        && parsed.contract_kind == LEGACY_HOTSEAT_CONTRACT_KIND
+        && parsed.fixed_groups.is_none();
+    let is_current = parsed.schema_version == HOTSEAT_CONTRACT_VERSION
+        && parsed.contract_kind == HOTSEAT_CONTRACT_KIND
+        && parsed.fixed_groups.is_some();
+    if !(is_legacy || is_current)
         || parsed.selection.scenario_id != scenario_id
         || parsed.selection.mode != mode
     {
@@ -924,6 +989,79 @@ fn validate_hotseat_contract_document(
         selections.push(side_verified);
     }
 
+    let groups = if let Some(fixed_groups) = parsed.fixed_groups {
+        if fixed_groups.kind != "direct-fixed-multi-unit-row-groups"
+            || fixed_groups.complete
+            || fixed_groups.start_eligible
+            || fixed_groups.by_side.len() != 2
+            || !fixed_groups.by_side.contains_key("axis")
+            || !fixed_groups.by_side.contains_key("cw")
+        {
+            return Err("hotseat fixed-group coverage is malformed or Start-eligible".to_owned());
+        }
+        let mut verified = Vec::new();
+        for (side_name, side) in [("axis", SetupSide::Axis), ("cw", SetupSide::Commonwealth)] {
+            let side_groups = fixed_groups
+                .by_side
+                .get(side_name)
+                .ok_or_else(|| "hotseat fixed groups omit a side".to_owned())?;
+            let deployment_rows = parsed
+                .coverage
+                .by_side
+                .get(side_name)
+                .ok_or_else(|| "hotseat side coverage is absent".to_owned())?
+                .deployment_rows;
+            let mut row_indexes = BTreeSet::new();
+            let mut previous_index = None;
+            for group in side_groups {
+                let prefix = format!("/sides/{side_name}/deployments/");
+                let index_text = group
+                    .source_pointer
+                    .strip_prefix(&prefix)
+                    .ok_or_else(|| "hotseat fixed-group source pointer is malformed".to_owned())?;
+                let index = index_text.parse::<usize>().map_err(|_| {
+                    "hotseat fixed-group source pointer is malformed".to_owned()
+                })?;
+                let expected_pointer = format!("{prefix}{index}");
+                let expected_id =
+                    format!("setup.{side_name}.deployment.{index}.group.location");
+                if group.id != expected_id
+                    || group.side != side_name
+                    || group.source_pointer != expected_pointer
+                    || index >= deployment_rows
+                    || !row_indexes.insert(index)
+                    || previous_index.is_some_and(|previous| previous >= index)
+                    || group.unit_ids.len() < 2
+                    || group.location.kind != "fixed-hex"
+                    || !is_valid_hex_id(&group.location.id)
+                    || !group.ignored_fields.is_empty()
+                        && group.ignored_fields != ["trucks".to_owned()]
+                    || !requirement_ids.insert(group.id.clone())
+                {
+                    return Err("hotseat contains an invalid fixed-group requirement".to_owned());
+                }
+                previous_index = Some(index);
+                for unit_id in &group.unit_ids {
+                    if !is_valid_unit_id(unit_id) || !unit_ids.insert(unit_id.clone()) {
+                        return Err(
+                            "hotseat fixed group has an invalid or duplicate unit".to_owned(),
+                        );
+                    }
+                }
+                verified.push(VerifiedSetupAtomicGroup {
+                    id: group.id.clone(),
+                    side,
+                    unit_ids: group.unit_ids.clone(),
+                    location_id: group.location.id.clone(),
+                    ignored_fields: group.ignored_fields.clone(),
+                });
+            }
+        }
+        verified
+    } else {
+        Vec::new()
+    };
+
     let digest = &parsed.contract_sha256;
     if !is_lower_hex(digest, 64) {
         return Err("hotseat contract digest is malformed".to_owned());
@@ -944,6 +1082,7 @@ fn validate_hotseat_contract_document(
         scenario_id: scenario_id.to_owned(),
         mode: mode.to_owned(),
         selections,
+        groups,
         contract_sha256: parsed.contract_sha256,
         bundle_identity,
     })

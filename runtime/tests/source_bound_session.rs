@@ -632,6 +632,216 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     fs::write(&contract_path, contract_bytes).expect("restore paired-side contract bytes");
 }
 
+#[test]
+fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_dir = temporary.path().join("contracts");
+    fs::create_dir(&contract_dir).expect("create private test contract directory");
+    let selection = produce_first_public_hotseat_group(root, &contract_dir);
+    let group = &selection.group;
+    let contract_path = &selection.contract_path;
+    assert!(group.unit_ids.len() >= 2);
+    let contract_bytes = fs::read(contract_path).expect("read source-bound group contract");
+    let contract: Value = serde_json::from_slice(&contract_bytes).expect("parse group contract");
+    let source_group = contract["fixed_groups"]["by_side"][group.side.as_str()]
+        .as_array()
+        .expect("side group list")
+        .iter()
+        .find(|item| item["id"].as_str() == Some(group.id.as_str()))
+        .expect("contract contains selected group");
+    assert_eq!(
+        source_group["unit_ids"],
+        Value::Array(
+            group
+                .unit_ids
+                .iter()
+                .cloned()
+                .map(Value::String)
+                .collect()
+        )
+    );
+    assert_eq!(contract["fixed_groups"]["complete"].as_bool(), Some(false));
+    assert_eq!(
+        contract["fixed_groups"]["start_eligible"].as_bool(),
+        Some(false)
+    );
+
+    let save_dir = temporary.path().join("fixed-group-session");
+    let initialized = invoke_hotseat_with_identity(
+        &save_dir,
+        contract_path,
+        "source-hotseat-init",
+        &selection.scenario,
+        &selection.mode,
+        &[],
+    );
+    assert_success(&initialized, "initialize fixed-group session");
+    assert!(String::from_utf8_lossy(&initialized.stdout).contains(&format!(
+        "side={} id={}",
+        group.side, group.id
+    )));
+    let initial_bytes = capture_tree(&save_dir).expect("capture initialized group session");
+
+    let group_requirement = HotseatRequirement {
+        id: group.id.clone(),
+        side: group.side.clone(),
+        value: group.value.clone(),
+    };
+    let wrong_owner = invoke_hotseat_with_identity(
+        &save_dir,
+        contract_path,
+        "source-hotseat-record",
+        &selection.scenario,
+        &selection.mode,
+        &hotseat_record_arguments(
+            &group_requirement,
+            "fixed-group-wrong-owner",
+            0,
+            other_side(&group.side),
+            &group.value,
+        ),
+    );
+    assert_failure_contains(&wrong_owner, "does not own setup requirement");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after wrong group owner"),
+        initial_bytes
+    );
+
+    let wrong_location = invoke_hotseat_with_identity(
+        &save_dir,
+        contract_path,
+        "source-hotseat-record",
+        &selection.scenario,
+        &selection.mode,
+        &hotseat_record_arguments(
+            &group_requirement,
+            "fixed-group-wrong-location",
+            0,
+            &group.side,
+            "Z9999",
+        ),
+    );
+    assert_failure_contains(&wrong_location, "is not allowed for setup requirement");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after wrong group location"),
+        initial_bytes
+    );
+
+    let accepted = invoke_hotseat_with_identity(
+        &save_dir,
+        contract_path,
+        "source-hotseat-record",
+        &selection.scenario,
+        &selection.mode,
+        &hotseat_record_arguments(
+            &group_requirement,
+            "fixed-group-record",
+            0,
+            &group.side,
+            &group.value,
+        ),
+    );
+    assert_success(&accepted, "record complete fixed group at its declared hex");
+    let accepted_output = String::from_utf8_lossy(&accepted.stdout);
+    assert!(accepted_output.contains("accepted version=1 phase=session.setup started=false"));
+    assert!(!missing_value(&accepted_output).split(',').any(|id| id == group.id));
+    let accepted_bytes = capture_tree(&save_dir).expect("capture fixed-group record");
+
+    let reopened = invoke_hotseat_with_identity(
+        &save_dir,
+        contract_path,
+        "source-hotseat-open",
+        &selection.scenario,
+        &selection.mode,
+        &[],
+    );
+    assert_success(&reopened, "reopen fixed-group session in a fresh process");
+    let reopened_output = String::from_utf8_lossy(&reopened.stdout);
+    assert!(reopened_output.contains(&format!("side={} id={}", group.side, group.id)));
+    assert_eq!(state_hash(&accepted_output), state_hash(&reopened_output));
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after fixed-group reopen"),
+        accepted_bytes
+    );
+
+    let duplicate = invoke_hotseat_with_identity(
+        &save_dir,
+        contract_path,
+        "source-hotseat-record",
+        &selection.scenario,
+        &selection.mode,
+        &hotseat_record_arguments(
+            &group_requirement,
+            "fixed-group-duplicate",
+            1,
+            &group.side,
+            &group.value,
+        ),
+    );
+    assert_failure_contains(&duplicate, "already has a record");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after duplicate group record"),
+        accepted_bytes
+    );
+
+    let other_scenario = invoke_hotseat_with_identity(
+        &save_dir,
+        contract_path,
+        "source-hotseat-open",
+        &selection.other_scenario,
+        &selection.mode,
+        &[],
+    );
+    assert_failure_contains(&other_scenario, "source-bound hotseat verification failed");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after changed scenario rejection"),
+        accepted_bytes
+    );
+
+    let premature_start = invoke_hotseat_with_identity(
+        &save_dir,
+        contract_path,
+        "source-hotseat-start",
+        &selection.scenario,
+        &selection.mode,
+        &start_arguments("fixed-group-premature-start", 1),
+    );
+    assert_failure_contains(
+        &premature_start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after fixed-group Start rejection"),
+        accepted_bytes
+    );
+
+    let mut edited = contract;
+    edited["fixed_groups"]["by_side"][group.side.as_str()][0]["unit_ids"] =
+        Value::Array(vec![Value::String(group.unit_ids[0].clone())]);
+    fs::write(
+        contract_path,
+        serde_json::to_vec_pretty(&edited).expect("encode modified group contract"),
+    )
+    .expect("write modified group contract");
+    let changed_members = invoke_hotseat_with_identity(
+        &save_dir,
+        contract_path,
+        "source-hotseat-open",
+        &selection.scenario,
+        &selection.mode,
+        &[],
+    );
+    assert_failure_contains(&changed_members, "source-bound hotseat verification failed");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after group membership tamper"),
+        accepted_bytes
+    );
+    fs::write(contract_path, contract_bytes).expect("restore verified group contract");
+}
+
 struct SelectionRequirement {
     id: String,
     unit: String,
@@ -650,6 +860,21 @@ struct HotseatRequirement {
     id: String,
     side: String,
     value: String,
+}
+
+struct HotseatGroupRequirement {
+    id: String,
+    side: String,
+    value: String,
+    unit_ids: Vec<String>,
+}
+
+struct HotseatGroupSelection {
+    scenario: String,
+    mode: String,
+    other_scenario: String,
+    contract_path: PathBuf,
+    group: HotseatGroupRequirement,
 }
 
 struct HotseatSelection {
@@ -742,6 +967,89 @@ fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection 
         };
     }
     panic!("the validated public catalog has no compatible direct two-side selection");
+}
+
+fn produce_first_public_hotseat_group(root: &Path, output_dir: &Path) -> HotseatGroupSelection {
+    let catalog: Value = serde_json::from_slice(
+        &fs::read(root.join("docs/data/scenario-manifest.json")).expect("read scenario catalog"),
+    )
+    .expect("parse scenario catalog");
+    let interpreter = venv_python(root);
+    let verifier = root.join("scripts/setup_contract.py");
+    let scenarios = catalog["scenarios"]
+        .as_array()
+        .expect("scenario catalog array");
+
+    for (index, scenario) in scenarios.iter().enumerate() {
+        let Some(scenario_id) = scenario["id"].as_str() else {
+            continue;
+        };
+        if ["axis", "cw"].iter().any(|side| {
+            scenario["block_provenance"]["sides"][side]["deployments"].as_str()
+                != Some(scenario_id)
+        }) {
+            continue;
+        }
+        let contract_path = output_dir.join(format!("hotseat-group-{index}.json"));
+        let command = Command::new(&interpreter)
+            .current_dir(root.join("vendor/cna"))
+            .env_remove("PYTHONPATH")
+            .env_remove("PYTHONHOME")
+            .arg(&verifier)
+            .arg("produce-hotseat")
+            .arg("--scenario")
+            .arg(scenario_id)
+            .arg("--mode")
+            .arg("land-only")
+            .arg("--out")
+            .arg(&contract_path)
+            .output()
+            .expect("run public hotseat group producer");
+        if !command.status.success() {
+            continue;
+        }
+        let contract: Value = serde_json::from_slice(
+            &fs::read(&contract_path).expect("read produced hotseat contract"),
+        )
+        .expect("parse hotseat contract");
+        for side in ["axis", "cw"] {
+            let Some(groups) = contract["fixed_groups"]["by_side"][side].as_array() else {
+                continue;
+            };
+            let Some(group) = groups.first() else {
+                continue;
+            };
+            let unit_ids = group["unit_ids"]
+                .as_array()
+                .expect("group member list")
+                .iter()
+                .map(|unit| unit.as_str().expect("unit ID").to_owned())
+                .collect::<Vec<_>>();
+            assert!(unit_ids.len() >= 2);
+            let other_scenario = scenarios
+                .iter()
+                .filter_map(|item| item["id"].as_str())
+                .find(|candidate| *candidate != scenario_id)
+                .expect("catalog has a second scenario")
+                .to_owned();
+            return HotseatGroupSelection {
+                scenario: scenario_id.to_owned(),
+                mode: "land-only".to_owned(),
+                other_scenario,
+                contract_path,
+                group: HotseatGroupRequirement {
+                    id: group["id"].as_str().expect("group requirement ID").to_owned(),
+                    side: side.to_owned(),
+                    value: group["location"]["id"]
+                        .as_str()
+                        .expect("group fixed location")
+                        .to_owned(),
+                    unit_ids,
+                },
+            };
+        }
+    }
+    panic!("the validated catalog has no eligible fixed multi-unit row group");
 }
 
 fn produce_first_public_multi_row_selection(root: &Path, output: &Path) -> MultiSelection {

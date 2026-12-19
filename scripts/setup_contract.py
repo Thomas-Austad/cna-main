@@ -3,7 +3,8 @@
 Schema v1 selects one directly authored deployment row. Schema v2 deterministically
 collects the narrow fixed single-unit rows from one directly authored side block.
 Schema v3 binds both side selections to one scenario and a product-scope-validated
-module mode. No schema establishes that the whole scenario setup is valid or ready
+module mode. Schema v4 adds directly authored fixed multi-unit rows as one atomic
+setup fact. No schema establishes that the whole scenario setup is valid or ready
 to start.
 """
 
@@ -19,6 +20,7 @@ from typing import Any
 
 import cna_source_import
 import content_bundle
+import oa_manifest
 import scenario_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,8 +28,10 @@ CONTRACT_SCHEMA_VERSION = 1
 CONTRACT_KIND = "cna.setup.fixed-single-unit.v1"
 SELECTION_CONTRACT_SCHEMA_VERSION = 2
 SELECTION_CONTRACT_KIND = "cna.setup.direct-fixed-single-unit-selection.v2"
-HOTSEAT_CONTRACT_SCHEMA_VERSION = 3
-HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection.v3"
+HOTSEAT_CONTRACT_SCHEMA_VERSION = 4
+HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-and-groups.v4"
+LEGACY_HOTSEAT_CONTRACT_SCHEMA_VERSION = 3
+LEGACY_HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection.v3"
 MODE_MATRIX_PATH = "docs/planning/Product_Scope_Matrix.md"
 MODULE_MODES = {
     "land-only": "Land only",
@@ -458,6 +462,100 @@ def _derive_selection_contract(
     return body
 
 
+def _fixed_multi_unit_values(
+    row: Any,
+) -> tuple[list[str], str, list[str]] | None:
+    """Return only a literal one-hex multi-unit row with no interpreted extras."""
+    if (
+        not isinstance(row, dict)
+        or not {"placement", "units"}.issubset(row)
+        or not set(row).issubset({"placement", "units", "trucks"})
+    ):
+        return None
+    placement = row["placement"]
+    if not isinstance(placement, dict) or set(placement) != {"hexes"}:
+        return None
+    hexes = placement["hexes"]
+    if (
+        not isinstance(hexes, list)
+        or len(hexes) != 1
+        or not isinstance(hexes[0], str)
+        or HEX_ID.fullmatch(hexes[0]) is None
+    ):
+        return None
+    units = row["units"]
+    if not isinstance(units, list) or len(units) < 2:
+        return None
+    unit_ids: list[str] = []
+    for unit in units:
+        if (
+            not isinstance(unit, dict)
+            or set(unit) != {"unit"}
+            or not isinstance(unit["unit"], str)
+            or UNIT_ID.fullmatch(unit["unit"]) is None
+        ):
+            return None
+        unit_ids.append(unit["unit"])
+    if len(set(unit_ids)) != len(unit_ids):
+        return None
+    return unit_ids, hexes[0], sorted(set(row) - {"placement", "units"})
+
+
+def _derive_atomic_fixed_groups(
+    source_document: dict[str, Any],
+    side: str,
+    *,
+    oa_records: dict[str, dict[str, Any]],
+    duplicate_source_units: set[str],
+    already_supported_units: set[str],
+) -> list[dict[str, Any]]:
+    """Project exact direct rows without expanding listed members' OA children."""
+    side_document = source_document.get("sides", {}).get(side)
+    rows = side_document.get("deployments") if isinstance(side_document, dict) else None
+    if not isinstance(rows, list):
+        return []
+
+    children: dict[str, set[str]] = {}
+    for unit_id, record in oa_records.items():
+        parent = record.get("parent")
+        if isinstance(parent, str):
+            children.setdefault(parent, set()).add(unit_id)
+
+    groups: list[dict[str, Any]] = []
+    for index, row in enumerate(rows):
+        values = _fixed_multi_unit_values(row)
+        if values is None:
+            continue
+        unit_ids, location_id, ignored_fields = values
+        if any(
+            unit_id in duplicate_source_units or unit_id in already_supported_units
+            for unit_id in unit_ids
+        ):
+            continue
+        records = [oa_records.get(unit_id) for unit_id in unit_ids]
+        if any(record is None for record in records):
+            continue
+        resolved_records = [record for record in records if record is not None]
+        if any(
+            record.get("nation") != unit_id.split(":", 2)[1] or children.get(unit_id)
+            for unit_id, record in zip(unit_ids, resolved_records, strict=True)
+        ):
+            continue
+
+        pointer = f"/sides/{side}/deployments/{index}"
+        groups.append(
+            {
+                "id": f"setup.{side}.deployment.{index}.group.location",
+                "side": side,
+                "unit_ids": unit_ids,
+                "location": {"kind": "fixed-hex", "id": location_id},
+                "source_pointer": pointer,
+                "ignored_fields": ignored_fields,
+            }
+        )
+    return groups
+
+
 def verify_selection_contract(
     contract: Any,
     scope: SelectionScope,
@@ -562,6 +660,7 @@ def _derive_hotseat_contract(
     source_bytes: bytes,
     bundle_manifest: dict[str, Any],
     mode_authority: dict[str, Any],
+    oa_records: dict[str, dict[str, Any]] | None = None,
     root: Path = ROOT,
 ) -> dict[str, Any]:
     """Compose both directly authored side contracts under one checked selection."""
@@ -608,6 +707,43 @@ def _derive_hotseat_contract(
         }
         for side in sorted(SIDES)
     }
+    source_unit_counts: dict[str, int] = {}
+    for side in sorted(SIDES):
+        side_document = source_document.get("sides", {}).get(side)
+        rows = (
+            side_document.get("deployments")
+            if isinstance(side_document, dict)
+            else None
+        )
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            units = row.get("units") if isinstance(row, dict) else None
+            if not isinstance(units, list):
+                continue
+            for unit in units:
+                unit_id = unit.get("unit") if isinstance(unit, dict) else None
+                if isinstance(unit_id, str) and UNIT_ID.fullmatch(unit_id):
+                    source_unit_counts[unit_id] = source_unit_counts.get(unit_id, 0) + 1
+
+    already_supported_units = {
+        requirement["unit_id"]
+        for side_input in side_inputs.values()
+        for requirement in side_input["requirements"]
+    }
+    duplicate_source_units = {
+        unit_id for unit_id, count in source_unit_counts.items() if count > 1
+    }
+    groups_by_side = {
+        side: _derive_atomic_fixed_groups(
+            source_document,
+            side,
+            oa_records=oa_records or {},
+            duplicate_source_units=duplicate_source_units,
+            already_supported_units=already_supported_units,
+        )
+        for side in sorted(SIDES)
+    }
     body: dict[str, Any] = {
         "schema_version": HOTSEAT_CONTRACT_SCHEMA_VERSION,
         "contract_kind": HOTSEAT_CONTRACT_KIND,
@@ -616,6 +752,12 @@ def _derive_hotseat_contract(
         "content_bundle": first["content_bundle"],
         "source": first["source"],
         "side_inputs": side_inputs,
+        "fixed_groups": {
+            "kind": "direct-fixed-multi-unit-row-groups",
+            "by_side": groups_by_side,
+            "complete": False,
+            "start_eligible": False,
+        },
         "coverage": {
             "kind": "paired-side-fixed-single-unit-rows",
             "by_side": counts,
@@ -623,6 +765,39 @@ def _derive_hotseat_contract(
             "start_eligible": False,
         },
     }
+    body["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(body)
+    )
+    return body
+
+
+def verify_hotseat_contract(
+    contract: Any,
+    selection: HotseatSelection,
+    **source_inputs: Any,
+) -> str:
+    """Recompute both sides, groups, bundle pins, and digest from source."""
+    expected = _derive_hotseat_contract(selection, **source_inputs)
+    if contract != expected:
+        raise SetupContractError(
+            "contract differs from the recomputed source-backed hotseat result"
+        )
+    return expected["contract_sha256"]
+
+
+def _legacy_hotseat_v3_contract(contract_v4: dict[str, Any]) -> dict[str, Any]:
+    """Reconstruct the exact prior contract for read-only legacy sessions."""
+    if (
+        contract_v4.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or contract_v4.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v4")
+    body = {
+        key: value for key, value in contract_v4.items() if key != "contract_sha256"
+    }
+    body.pop("fixed_groups", None)
+    body["schema_version"] = LEGACY_HOTSEAT_CONTRACT_SCHEMA_VERSION
+    body["contract_kind"] = LEGACY_HOTSEAT_CONTRACT_KIND
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
@@ -657,6 +832,27 @@ def _produce_hotseat_from_project(
         source_document=source_document,
         root=root,
     )
+    oa_data_dir = root.resolve() / "vendor/cna/data"
+    try:
+        oa_manifest.check_output(
+            root.resolve() / "docs/data/oa-manifest.json", oa_data_dir
+        )
+        oa_catalog = oa_manifest.load_catalog(oa_data_dir)
+    except oa_manifest.OAManifestError as exc:
+        raise SetupContractError(
+            f"validated organization catalog is unavailable: {exc}"
+        ) from exc
+    if oa_catalog.source_pin != bundle["source_pin"]:
+        raise SetupContractError(
+            "organization catalog and content bundle source pins differ"
+        )
+    oa_records = {
+        record.unit_id: {
+            "nation": record.nation,
+            "parent": record.payload.get("parent"),
+        }
+        for record in oa_catalog.records
+    }
     contract = _derive_hotseat_contract(
         selection,
         scenario_record=record,
@@ -665,6 +861,7 @@ def _produce_hotseat_from_project(
         source_bytes=source_bytes,
         bundle_manifest=bundle,
         mode_authority=mode_authority,
+        oa_records=oa_records,
         root=root,
     )
     return contract, bundle
@@ -921,10 +1118,11 @@ def main(argv: list[str] | None = None) -> int:
                 contract, _bundle = _produce_hotseat_from_project(selection)
                 _write_contract(args.out, contract, ROOT)
                 print(
-                    "Produced schema v3 partial two-side setup contract; "
+                    "Produced schema v4 partial two-side setup contract; "
                     f"mode={selection.mode}; "
                     f"axis_requirements={contract['coverage']['by_side']['axis']['supported_rows']}; "
                     f"cw_requirements={contract['coverage']['by_side']['cw']['supported_rows']}; "
+                    f"fixed_groups={sum(len(groups) for groups in contract['fixed_groups']['by_side'].values())}; "
                     "start_eligible=false; "
                     f"sha256:{contract['contract_sha256']}"
                 )
@@ -932,17 +1130,21 @@ def main(argv: list[str] | None = None) -> int:
             contract_path = args.contract.expanduser()
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, _bundle = _produce_hotseat_from_project(selection)
-            if submitted != computed:
+            verified = computed
+            legacy = _legacy_hotseat_v3_contract(computed)
+            if submitted == legacy:
+                verified = legacy
+            elif submitted != computed:
                 raise SetupContractError(
                     "contract differs from the recomputed source-backed hotseat result"
                 )
             if args.json:
-                print(json.dumps(computed, sort_keys=True, separators=(",", ":")))
+                print(json.dumps(verified, sort_keys=True, separators=(",", ":")))
             else:
                 print(
-                    "Verified schema v3 partial two-side setup contract; "
+                    f"Verified schema v{verified['schema_version']} partial two-side setup contract; "
                     f"mode={selection.mode}; start_eligible=false; "
-                    f"sha256:{computed['contract_sha256']}"
+                    f"sha256:{verified['contract_sha256']}"
                 )
             return 0
         if args.command in {"produce-selection", "verify-selection"}:

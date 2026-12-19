@@ -186,6 +186,7 @@ def _derive_hotseat(
         dict[str, Any],
     ],
     root: Path,
+    oa_records: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     _selection, record, document, source_bytes, manifest = fixture
     selection = setup_contract.HotseatSelection("scenario:fixture-a", "land-only")
@@ -212,6 +213,7 @@ def _derive_hotseat(
         source_bytes=source_bytes,
         bundle_manifest=manifest,
         mode_authority=authority,
+        oa_records=oa_records or {},
         root=root,
     )
 
@@ -390,8 +392,10 @@ def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
     )
     contract = _derive_hotseat(fixture, tmp_path)
     assert contract == _derive_hotseat(fixture, tmp_path)
-    assert contract["schema_version"] == 3
-    assert contract["contract_kind"] == "cna.setup.two-side-fixed-selection.v3"
+    assert contract["schema_version"] == 4
+    assert (
+        contract["contract_kind"] == "cna.setup.two-side-fixed-selection-and-groups.v4"
+    )
     assert contract["selection"] == {
         "scenario_id": "scenario:fixture-a",
         "mode": "land-only",
@@ -425,6 +429,12 @@ def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
         "complete": False,
         "start_eligible": False,
     }
+    assert contract["fixed_groups"] == {
+        "kind": "direct-fixed-multi-unit-row-groups",
+        "by_side": {"axis": [], "cw": []},
+        "complete": False,
+        "start_eligible": False,
+    }
 
     edited = copy.deepcopy(contract)
     edited["side_inputs"]["cw"]["selection"]["side"] = "axis"
@@ -446,6 +456,139 @@ def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
             scenario_record=record,
             source_document=document,
             root=tmp_path,
+        )
+
+
+def test_hotseat_contract_adds_only_unambiguous_atomic_fixed_groups(
+    tmp_path: Path,
+) -> None:
+    group_a = "unit:cw:fixture-group-a"
+    group_b = "unit:cw:fixture-group-b"
+    child_parent = "unit:cw:fixture-child-parent"
+    child_unit = "unit:cw:fixture-child-unit"
+    wrong_nation = "unit:cw:fixture-wrong-nation"
+    fixture = _fixture(
+        cw_deployments=[
+            {
+                "placement": {"hexes": ["D0004"]},
+                "units": [{"unit": "unit:cw:fixture-cw-one"}],
+            },
+            {
+                "placement": {"hexes": ["E0005"]},
+                "units": [{"unit": "unit:cw:fixture-cw-two"}],
+            },
+            {
+                "placement": {"hexes": ["C0006"]},
+                "units": [{"unit": group_a}, {"unit": group_b}],
+                "trucks": {"pool": "synthetic"},
+            },
+            {
+                "placement": {"hexes": ["C0007"]},
+                "units": [
+                    {"unit": "unit:cw:fixture-note-a"},
+                    {"unit": "unit:cw:fixture-note-b"},
+                ],
+                "notes": "unsupported prose",
+            },
+            {
+                "placement": {"hexes": ["C0008"]},
+                "units": [
+                    {"unit": "unit:cw:fixture-cw-one"},
+                    {"unit": "unit:cw:fixture-duplicate"},
+                ],
+            },
+            {
+                "placement": {"hexes": ["C0009"]},
+                "units": [
+                    {"unit": child_parent},
+                    {"unit": "unit:cw:fixture-child-peer"},
+                ],
+            },
+            {
+                "placement": {"hexes": ["C0010"]},
+                "units": [
+                    {"unit": "unit:cw:fixture-nation-peer"},
+                    {"unit": wrong_nation},
+                ],
+            },
+            {
+                "placement": {"hexes": ["C0011", "C0012"]},
+                "units": [
+                    {"unit": "unit:cw:fixture-multi-hex-a"},
+                    {"unit": "unit:cw:fixture-multi-hex-b"},
+                ],
+            },
+        ]
+    )
+    contract = _derive_hotseat(
+        fixture,
+        tmp_path,
+        {
+            group_a: {"nation": "cw", "parent": None},
+            group_b: {"nation": "cw", "parent": None},
+            "unit:cw:fixture-note-a": {"nation": "cw", "parent": None},
+            "unit:cw:fixture-note-b": {"nation": "cw", "parent": None},
+            "unit:cw:fixture-duplicate": {"nation": "cw", "parent": None},
+            child_parent: {"nation": "cw", "parent": None},
+            child_unit: {"nation": "cw", "parent": child_parent},
+            "unit:cw:fixture-child-peer": {"nation": "cw", "parent": None},
+            "unit:cw:fixture-nation-peer": {"nation": "cw", "parent": None},
+            wrong_nation: {"nation": "it", "parent": None},
+            "unit:cw:fixture-multi-hex-a": {"nation": "cw", "parent": None},
+            "unit:cw:fixture-multi-hex-b": {"nation": "cw", "parent": None},
+        },
+    )
+    assert contract == _derive_hotseat(
+        fixture,
+        tmp_path,
+        {
+            group_a: {"nation": "cw", "parent": None},
+            group_b: {"nation": "cw", "parent": None},
+            "unit:cw:fixture-note-a": {"nation": "cw", "parent": None},
+            "unit:cw:fixture-note-b": {"nation": "cw", "parent": None},
+            "unit:cw:fixture-duplicate": {"nation": "cw", "parent": None},
+            child_parent: {"nation": "cw", "parent": None},
+            child_unit: {"nation": "cw", "parent": child_parent},
+            "unit:cw:fixture-child-peer": {"nation": "cw", "parent": None},
+            "unit:cw:fixture-nation-peer": {"nation": "cw", "parent": None},
+            wrong_nation: {"nation": "it", "parent": None},
+            "unit:cw:fixture-multi-hex-a": {"nation": "cw", "parent": None},
+            "unit:cw:fixture-multi-hex-b": {"nation": "cw", "parent": None},
+        },
+    )
+    groups = contract["fixed_groups"]["by_side"]["cw"]
+    assert groups == [
+        {
+            "id": "setup.cw.deployment.2.group.location",
+            "side": "cw",
+            "unit_ids": [group_a, group_b],
+            "location": {"kind": "fixed-hex", "id": "C0006"},
+            "source_pointer": "/sides/cw/deployments/2",
+            "ignored_fields": ["trucks"],
+        }
+    ]
+    assert contract["fixed_groups"]["complete"] is False
+    assert contract["fixed_groups"]["start_eligible"] is False
+
+    edited = copy.deepcopy(contract)
+    edited["fixed_groups"]["by_side"]["cw"][0]["unit_ids"].pop()
+    _reseal(edited)
+    _selection, record, document, source_bytes, manifest = fixture
+    with pytest.raises(setup_contract.SetupContractError, match="recomputed"):
+        setup_contract.verify_hotseat_contract(
+            edited,
+            setup_contract.HotseatSelection("scenario:fixture-a", "land-only"),
+            scenario_record=record,
+            scenario_source_pin=SOURCE_PIN,
+            source_document=document,
+            source_bytes=source_bytes,
+            bundle_manifest=manifest,
+            mode_authority=contract["mode_authority"],
+            root=tmp_path,
+            oa_records={
+                group_a: {"nation": "cw", "parent": None},
+                group_b: {"nation": "cw", "parent": None},
+            },
         )
 
 
@@ -483,6 +626,14 @@ def test_hotseat_cli_exports_and_recomputes_two_side_contract(
         == 0
     )
     assert "start_eligible=false" in capsys.readouterr().out
+
+    legacy = setup_contract._legacy_hotseat_v3_contract(expected)
+    contract_path.write_text(json.dumps(legacy), encoding="utf-8")
+    assert (
+        setup_contract.main(["verify-hotseat", *args, "--contract", str(contract_path)])
+        == 0
+    )
+    assert "Verified schema v3" in capsys.readouterr().out
 
     edited = copy.deepcopy(expected)
     edited["selection"]["mode"] = "land-air"
