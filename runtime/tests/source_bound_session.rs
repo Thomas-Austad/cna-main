@@ -469,13 +469,7 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         &contract_path,
         &selection,
         "source-hotseat-record",
-        &hotseat_record_arguments(
-            axis_requirement,
-            "hotseat-wrong-value",
-            0,
-            "axis",
-            "Z9999",
-        ),
+        &hotseat_record_arguments(axis_requirement, "hotseat-wrong-value", 0, "axis", "Z9999"),
     );
     assert_failure_contains(&wrong_value, "is not allowed for setup requirement");
     assert_eq!(
@@ -527,9 +521,11 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     assert_success(&axis_record, "record an Axis setup fact");
     let axis_output = String::from_utf8_lossy(&axis_record.stdout);
     assert!(axis_output.contains("accepted version=1 phase=session.setup started=false"));
-    assert!(missing_value(&axis_output)
-        .split(',')
-        .any(|value| value == cw_requirement.id));
+    assert!(
+        missing_value(&axis_output)
+            .split(',')
+            .any(|value| value == cw_requirement.id)
+    );
 
     let cw_record = invoke_hotseat(
         &save_dir,
@@ -547,12 +543,16 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     assert_success(&cw_record, "record a Commonwealth setup fact");
     let accepted_output = String::from_utf8_lossy(&cw_record.stdout);
     assert!(accepted_output.contains("accepted version=2 phase=session.setup started=false"));
-    assert!(!missing_value(&accepted_output)
-        .split(',')
-        .any(|value| value == axis_requirement.id));
-    assert!(!missing_value(&accepted_output)
-        .split(',')
-        .any(|value| value == cw_requirement.id));
+    assert!(
+        !missing_value(&accepted_output)
+            .split(',')
+            .any(|value| value == axis_requirement.id)
+    );
+    assert!(
+        !missing_value(&accepted_output)
+            .split(',')
+            .any(|value| value == cw_requirement.id)
+    );
     let accepted_bytes = capture_tree(&save_dir).expect("capture paired-side records");
 
     let reopened = invoke_hotseat(
@@ -609,7 +609,8 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     );
 
     let contract_bytes = fs::read(&contract_path).expect("read paired-side contract");
-    let mut edited: Value = serde_json::from_slice(&contract_bytes).expect("parse hotseat contract");
+    let mut edited: Value =
+        serde_json::from_slice(&contract_bytes).expect("parse hotseat contract");
     edited["content_bundle"]["content_sha256"] = Value::String("0".repeat(64));
     fs::write(
         &contract_path,
@@ -674,8 +675,7 @@ fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection 
             continue;
         };
         if ["axis", "cw"].iter().any(|side| {
-            scenario["block_provenance"]["sides"][side]["deployments"].as_str()
-                != Some(scenario_id)
+            scenario["block_provenance"]["sides"][side]["deployments"].as_str() != Some(scenario_id)
         }) {
             continue;
         }
@@ -696,10 +696,9 @@ fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection 
         if !command.status.success() {
             continue;
         }
-        let contract: Value = serde_json::from_slice(
-            &fs::read(output).expect("read produced hotseat contract"),
-        )
-        .expect("parse hotseat contract");
+        let contract: Value =
+            serde_json::from_slice(&fs::read(output).expect("read produced hotseat contract"))
+                .expect("parse hotseat contract");
         let mut requirements = Vec::new();
         for side in ["axis", "cw"] {
             for requirement in contract["side_inputs"][side]["requirements"]
@@ -719,8 +718,16 @@ fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection 
                 });
             }
         }
-        assert!(requirements.iter().any(|requirement| requirement.side == "axis"));
-        assert!(requirements.iter().any(|requirement| requirement.side == "cw"));
+        assert!(
+            requirements
+                .iter()
+                .any(|requirement| requirement.side == "axis")
+        );
+        assert!(
+            requirements
+                .iter()
+                .any(|requirement| requirement.side == "cw")
+        );
         let other_scenario = scenarios
             .iter()
             .filter_map(|item| item["id"].as_str())

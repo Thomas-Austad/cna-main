@@ -1440,7 +1440,10 @@ fn validate_hotseat_setup_contract(
         })
         .ok_or_else(|| "hotseat scenario ID is malformed".to_owned())?;
     if selection.len() != 2
-        || !matches!(mode, "land-only" | "land-air" | "land-logistics" | "land-air-logistics")
+        || !matches!(
+            mode,
+            "land-only" | "land-air" | "land-logistics" | "land-air-logistics"
+        )
     {
         return Err("hotseat scenario or module mode is unsupported".to_owned());
     }
@@ -1587,13 +1590,14 @@ fn validate_hotseat_setup_contract(
                 || !requirement_ids.insert(id.to_owned())
                 || !unit_ids.insert(unit_id.to_owned())
             {
-                return Err("hotseat requirement has a conflicting side or duplicate identity".to_owned());
+                return Err(
+                    "hotseat requirement has a conflicting side or duplicate identity".to_owned(),
+                );
             }
             let setup_requirement = SetupRequirement::new(
                 SessionToken::new(id.to_owned()).map_err(|error| error.to_string())?,
                 SessionToken::new(owner.to_owned()).map_err(|error| error.to_string())?,
-                vec![SessionToken::new(location.to_owned())
-                    .map_err(|error| error.to_string())?],
+                vec![SessionToken::new(location.to_owned()).map_err(|error| error.to_string())?],
             );
             expected_policy.insert((id.to_owned(), side.to_owned()), location.to_owned());
             side_policy.push(setup_requirement);
@@ -1620,7 +1624,9 @@ fn validate_hotseat_setup_contract(
             || row_coverage.get("deployment_rows").and_then(Value::as_u64) != Some(deployment_rows)
             || row_coverage.get("supported_rows").and_then(Value::as_u64)
                 != Some(items.len() as u64)
-            || row_coverage.get("uninterpreted_rows").and_then(Value::as_u64)
+            || row_coverage
+                .get("uninterpreted_rows")
+                .and_then(Value::as_u64)
                 != Some(uninterpreted_rows.len() as u64)
         {
             return Err("hotseat side coverage does not match its contract".to_owned());
@@ -1635,7 +1641,9 @@ fn validate_hotseat_setup_contract(
         let Some(location) = expected_policy.remove(&key) else {
             return Err("session policy contains an unverified hotseat requirement".to_owned());
         };
-        if requirement.allowed_values.len() != 1 || requirement.allowed_values[0].as_str() != location {
+        if requirement.allowed_values.len() != 1
+            || requirement.allowed_values[0].as_str() != location
+        {
             return Err("session policy differs from its verified hotseat requirement".to_owned());
         }
     }

@@ -462,7 +462,10 @@ pub fn verify_setup_hotseat_contract(
     mode: &str,
 ) -> Result<VerifiedSetupHotseat, String> {
     validate_scenario_id(scenario_id)?;
-    if !matches!(mode, "land-only" | "land-air" | "land-logistics" | "land-air-logistics") {
+    if !matches!(
+        mode,
+        "land-only" | "land-air" | "land-logistics" | "land-air-logistics"
+    ) {
         return Err("module mode is unsupported".to_owned());
     }
     let contract_path = absolute_input_file(contract_path)?;
@@ -485,7 +488,10 @@ pub fn verify_setup_hotseat_contract(
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(if detail.is_empty() {
-            format!("source-bound hotseat verification failed with {}", output.status)
+            format!(
+                "source-bound hotseat verification failed with {}",
+                output.status
+            )
         } else {
             format!("source-bound hotseat verification failed: {detail}")
         });
@@ -803,7 +809,10 @@ fn validate_hotseat_contract_document(
     {
         return Err("verified hotseat selection does not match the command".to_owned());
     }
-    if !matches!(mode, "land-only" | "land-air" | "land-logistics" | "land-air-logistics") {
+    if !matches!(
+        mode,
+        "land-only" | "land-air" | "land-logistics" | "land-air-logistics"
+    ) {
         return Err("verified hotseat module mode is unsupported".to_owned());
     }
     let slug = scenario_id
@@ -881,9 +890,8 @@ fn validate_hotseat_contract_document(
         {
             return Err("hotseat side contracts do not share source and bundle pins".to_owned());
         }
-        let side_parsed: SelectionContractDocument =
-            serde_json::from_value(side_document.clone())
-                .map_err(|error| format!("hotseat side contract has an invalid shape: {error}"))?;
+        let side_parsed: SelectionContractDocument = serde_json::from_value(side_document.clone())
+            .map_err(|error| format!("hotseat side contract has an invalid shape: {error}"))?;
         let side_verified = validate_selection_contract_document(
             side_parsed,
             side_document.clone(),
@@ -908,7 +916,9 @@ fn validate_hotseat_contract_document(
             if !requirement_ids.insert(requirement.id.clone())
                 || !unit_ids.insert(requirement.unit_id.clone())
             {
-                return Err("hotseat contains a duplicated cross-side requirement or unit".to_owned());
+                return Err(
+                    "hotseat contains a duplicated cross-side requirement or unit".to_owned(),
+                );
             }
         }
         selections.push(side_verified);

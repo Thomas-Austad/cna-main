@@ -22,9 +22,10 @@ pub fn run(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         print_usage();
         return Ok(());
     }
-    if arguments.first().is_some_and(|action| {
-        action.starts_with("source-hotseat-")
-    }) {
+    if arguments
+        .first()
+        .is_some_and(|action| action.starts_with("source-hotseat-"))
+    {
         return run_source_hotseat_bound(arguments);
     }
     if arguments.first().is_some_and(|action| {
@@ -533,12 +534,9 @@ fn run_source_bound(arguments: &[String]) -> Result<(), Box<dyn std::error::Erro
 fn run_source_hotseat_bound(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let options = parse_hotseat_arguments(arguments)?;
     validate_hotseat_action(&options)?;
-    let contract = verify_setup_hotseat_contract(
-        &options.contract_path,
-        &options.scenario_id,
-        &options.mode,
-    )
-    .map_err(invalid_input)?;
+    let contract =
+        verify_setup_hotseat_contract(&options.contract_path, &options.scenario_id, &options.mode)
+            .map_err(invalid_input)?;
     let policy = SessionPolicy::from_verified_setup_hotseat(&contract)?;
     match options.action.as_str() {
         "source-hotseat-init" => hotseat_initialize(&options, &policy, &contract),
@@ -583,11 +581,7 @@ fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArgumen
                 next_value(arguments, &mut index, flag)?,
                 flag,
             )?,
-            "--mode" => set_once(
-                &mut mode,
-                next_value(arguments, &mut index, flag)?,
-                flag,
-            )?,
+            "--mode" => set_once(&mut mode, next_value(arguments, &mut index, flag)?, flag)?,
             "--requirement-id" => set_once(
                 &mut requirement_id,
                 next_value(arguments, &mut index, flag)?,
@@ -984,7 +978,9 @@ fn hotseat_record(
             .iter()
             .any(|requirement| requirement.id() == requirement_id)
     }) {
-        return Err(invalid_input("requirement ID is not in the recomputed hotseat selection").into());
+        return Err(
+            invalid_input("requirement ID is not in the recomputed hotseat selection").into(),
+        );
     }
     let mut store = load_hotseat_durable(options, policy)?;
     let receipt = apply_setup_record(
