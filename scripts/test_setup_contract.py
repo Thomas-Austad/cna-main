@@ -727,10 +727,10 @@ def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
     )
     contract = _derive_hotseat(fixture, tmp_path)
     assert contract == _derive_hotseat(fixture, tmp_path)
-    assert contract["schema_version"] == 8
+    assert contract["schema_version"] == 9
     assert (
         contract["contract_kind"]
-        == "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-and-truck-splits.v8"
+        == "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-and-opening-hq.v9"
     )
     assert contract["initial_unit_state_schema_version"] == 1
     assert contract["initial_supply_state_schema_version"] == 1
@@ -739,6 +739,13 @@ def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
         "schema_version": 1,
         "kind": "direct-fixed-first-line-truck-motorisation-splits",
         "allocations": [],
+        "complete": False,
+        "start_eligible": False,
+    }
+    assert contract["opening_headquarters"] == {
+        "schema_version": 1,
+        "kind": "direct-fixed-hq-counter-only-opening-state",
+        "units": [],
         "complete": False,
         "start_eligible": False,
     }
@@ -1000,6 +1007,14 @@ def test_hotseat_cli_exports_and_recomputes_two_side_contract(
         == 0
     )
     assert "start_eligible=false" in capsys.readouterr().out
+
+    legacy_v8 = setup_contract._legacy_hotseat_v8_contract(expected)
+    contract_path.write_text(json.dumps(legacy_v8), encoding="utf-8")
+    assert (
+        setup_contract.main(["verify-hotseat", *args, "--contract", str(contract_path)])
+        == 0
+    )
+    assert "Verified schema v8" in capsys.readouterr().out
 
     legacy_v7 = setup_contract._legacy_hotseat_v7_contract(expected)
     contract_path.write_text(json.dumps(legacy_v7), encoding="utf-8")

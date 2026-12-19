@@ -23,8 +23,8 @@ use crate::phase_command::{
     reduce_phase_transition_event,
 };
 use crate::source_setup_contract::{
-    VerifiedConditionalOpeningReserveCandidate, VerifiedInitialSupply, VerifiedInitialUnit,
-    VerifiedSetupContract, VerifiedSetupHotseat, VerifiedSetupSelection,
+    PrintedCell, VerifiedConditionalOpeningReserveCandidate, VerifiedInitialSupply,
+    VerifiedInitialUnit, VerifiedSetupContract, VerifiedSetupHotseat, VerifiedSetupSelection,
 };
 use crate::{DurableCommandError, DurableEventStore, DurableTransactionReceipt};
 
@@ -421,7 +421,7 @@ fn validate_initial_units(
         .ok_or_else(|| "source setup contract must be an object".to_owned())?;
     if !matches!(
         object.get("schema_version").and_then(Value::as_u64),
-        Some(5..=8)
+        Some(5..=9)
     ) || object
         .get("initial_unit_state_schema_version")
         .and_then(Value::as_u64)
@@ -714,7 +714,7 @@ fn validate_initial_supplies(
         .ok_or_else(|| "initial supply requires a source-verified setup contract".to_owned())?;
     if !matches!(
         contract.get("schema_version").and_then(Value::as_u64),
-        Some(6..=8)
+        Some(6..=9)
     ) || contract
         .get("initial_supply_state_schema_version")
         .and_then(Value::as_u64)
@@ -863,6 +863,78 @@ pub struct LocalHotseatOwnState {
     pub initial_supplies: Vec<LocalHotseatInitialSupply>,
     pub conditional_opening_reserve_candidates: Vec<LocalHotseatConditionalReserveCandidate>,
     pub first_line_truck_splits: Vec<LocalHotseatFirstLineTruckSplit>,
+    pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatOpeningHeadquarters {
+    pub unit_id: String,
+    pub side: String,
+    pub nation: String,
+    pub location: String,
+    pub source_pointer: String,
+    pub scenario_scope: &'static str,
+    pub characteristics: LocalHotseatOpeningHeadquartersCharacteristics,
+    pub organization: LocalHotseatOpeningHeadquartersOrganization,
+    pub strength: LocalHotseatOpeningHeadquartersStrength,
+    pub source: LocalHotseatOpeningHeadquartersSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatOpeningHeadquartersCharacteristics {
+    pub id_code: String,
+    pub reference: String,
+    pub unit_type: String,
+    pub equivalent: String,
+    pub echelon: String,
+    pub cpa: PrintedCell,
+    pub combat_ratings: BTreeMap<String, PrintedCell>,
+    pub maximum_toe: PrintedCell,
+    pub assignment_note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatOpeningHeadquartersOrganization {
+    pub assigned_parent: Option<String>,
+    pub formation_id: String,
+    pub included_unit_ids: Vec<String>,
+    pub included_subordinate_unit_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatOpeningHeadquartersStrength {
+    pub status: &'static str,
+    pub basis: &'static str,
+    pub current_toe_points: u32,
+    pub weapon_system_points: Vec<LocalHotseatOpeningHeadquartersWeaponPoints>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatOpeningHeadquartersWeaponPoints {
+    pub weapon_id: String,
+    pub points: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatOpeningHeadquartersSource {
+    pub scenario_path: String,
+    pub scenario_sha256: String,
+    pub oa_path: String,
+    pub oa_sha256: String,
+    pub characteristics_path: String,
+    pub characteristics_sha256: String,
+    pub map_path: String,
+    pub map_sha256: String,
+    pub places_path: String,
+    pub places_sha256: String,
+    pub rules: Vec<LocalHotseatOpeningHeadquartersRuleSource>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatOpeningHeadquartersRuleSource {
+    pub reference: String,
+    pub path: String,
+    pub sha256: String,
 }
 
 /// Source-derived coverage for the selected side. The row counts describe the
@@ -1375,10 +1447,77 @@ impl SessionState {
                         .map(|record| record.value.as_str().to_owned()),
                 })
                 .collect(),
+            opening_headquarters: contract
+                .opening_headquarters()
+                .iter()
+                .filter(|headquarters| headquarters.side.as_str() == viewer_side.as_str())
+                .map(|headquarters| LocalHotseatOpeningHeadquarters {
+                    unit_id: headquarters.unit_id.as_str().to_owned(),
+                    side: headquarters.side.as_str().to_owned(),
+                    nation: headquarters.nation.as_str().to_owned(),
+                    location: headquarters.location.as_str().to_owned(),
+                    source_pointer: headquarters.source_pointer.clone(),
+                    scenario_scope: "headquarters-counter-only",
+                    characteristics: LocalHotseatOpeningHeadquartersCharacteristics {
+                        id_code: headquarters.id_code.clone(),
+                        reference: headquarters.characteristics_reference.clone(),
+                        unit_type: "Headquarters".to_owned(),
+                        equivalent: "hq".to_owned(),
+                        echelon: headquarters.echelon.clone(),
+                        cpa: headquarters.cpa.clone(),
+                        combat_ratings: headquarters.combat_ratings.clone(),
+                        maximum_toe: headquarters.maximum_toe.clone(),
+                        assignment_note: headquarters.assignment_note.clone(),
+                    },
+                    organization: LocalHotseatOpeningHeadquartersOrganization {
+                        assigned_parent: None,
+                        formation_id: headquarters.formation_id.clone(),
+                        included_unit_ids: vec![headquarters.unit_id.as_str().to_owned()],
+                        included_subordinate_unit_ids: Vec::new(),
+                    },
+                    strength: LocalHotseatOpeningHeadquartersStrength {
+                        status: "explicit-current",
+                        basis: "oa-explicit-toe-lines",
+                        current_toe_points: headquarters.current_toe_points,
+                        weapon_system_points: headquarters
+                            .weapon_system_points
+                            .iter()
+                            .map(|weapon| LocalHotseatOpeningHeadquartersWeaponPoints {
+                                weapon_id: weapon.weapon_id.clone(),
+                                points: weapon.points,
+                            })
+                            .collect(),
+                    },
+                    source: LocalHotseatOpeningHeadquartersSource {
+                        scenario_path: headquarters.source.scenario_path.clone(),
+                        scenario_sha256: headquarters.source.scenario_sha256.clone(),
+                        oa_path: headquarters.source.oa_path.clone(),
+                        oa_sha256: headquarters.source.oa_sha256.clone(),
+                        characteristics_path: headquarters.source.characteristics_path.clone(),
+                        characteristics_sha256: headquarters.source.characteristics_sha256.clone(),
+                        map_path: headquarters.source.map_path.clone(),
+                        map_sha256: headquarters.source.map_sha256.clone(),
+                        places_path: headquarters.source.places_path.clone(),
+                        places_sha256: headquarters.source.places_sha256.clone(),
+                        rules: headquarters
+                            .source
+                            .rules
+                            .iter()
+                            .map(|(reference, path, sha256)| {
+                                LocalHotseatOpeningHeadquartersRuleSource {
+                                    reference: reference.clone(),
+                                    path: path.clone(),
+                                    sha256: sha256.clone(),
+                                }
+                            })
+                            .collect(),
+                    },
+                })
+                .collect(),
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
-            schema: "cna-local-hotseat-view/v4",
+            schema: "cna-local-hotseat-view/v7",
             viewer_side: viewer_side.as_str().to_owned(),
             phase: self.phase.current().as_str().to_owned(),
             started: self.started,
@@ -1929,7 +2068,7 @@ fn validate_partial_setup_contract(
     }
     if matches!(
         object.get("schema_version").and_then(Value::as_u64),
-        Some(3..=8)
+        Some(3..=9)
     ) {
         return validate_hotseat_setup_contract(contract, object, requirements);
     }
@@ -2460,7 +2599,7 @@ fn validate_hotseat_setup_contract(
             .and_then(Value::as_array)
             .is_some()
         && !object.contains_key("first_line_truck_splits");
-    let is_current = schema_version == Some(8)
+    let is_v8_legacy = schema_version == Some(8)
         && object.get("contract_kind").and_then(Value::as_str)
             == Some(
                 "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-and-truck-splits.v8",
@@ -2478,7 +2617,28 @@ fn validate_hotseat_setup_contract(
             .get("conditional_opening_reserve_candidates")
             .and_then(Value::as_array)
             .is_some()
-        && object.get("first_line_truck_splits").is_some();
+        && object.get("first_line_truck_splits").is_some()
+        && !object.contains_key("opening_headquarters");
+    let is_current = schema_version == Some(9)
+        && object.get("contract_kind").and_then(Value::as_str)
+            == Some(
+                "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-and-opening-hq.v9",
+            )
+        && object.contains_key("fixed_groups")
+        && object
+            .get("initial_unit_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(1)
+        && object
+            .get("initial_supply_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(1)
+        && object
+            .get("conditional_opening_reserve_candidates")
+            .and_then(Value::as_array)
+            .is_some()
+        && object.get("first_line_truck_splits").is_some()
+        && object.get("opening_headquarters").is_some();
     let legacy_keys = [
         "schema_version",
         "contract_kind",
@@ -2560,7 +2720,26 @@ fn validate_hotseat_setup_contract(
         "coverage",
         "contract_sha256",
     ];
+    let v9_keys = [
+        "schema_version",
+        "contract_kind",
+        "selection",
+        "mode_authority",
+        "content_bundle",
+        "source",
+        "side_inputs",
+        "fixed_groups",
+        "initial_unit_state_schema_version",
+        "initial_supply_state_schema_version",
+        "conditional_opening_reserve_candidates",
+        "first_line_truck_splits",
+        "opening_headquarters",
+        "coverage",
+        "contract_sha256",
+    ];
     let expected_keys: &[&str] = if is_current {
+        &v9_keys
+    } else if is_v8_legacy {
         &v8_keys
     } else if is_v7_legacy {
         &v7_keys
@@ -2573,7 +2752,12 @@ fn validate_hotseat_setup_contract(
     } else {
         &legacy_keys
     };
-    let has_groups = is_groups_legacy || is_v5_legacy || is_v6_legacy || is_v7_legacy || is_current;
+    let has_groups = is_groups_legacy
+        || is_v5_legacy
+        || is_v6_legacy
+        || is_v7_legacy
+        || is_v8_legacy
+        || is_current;
     if !(is_legacy || has_groups)
         || object.len() != expected_keys.len()
         || expected_keys.iter().any(|key| !object.contains_key(*key))

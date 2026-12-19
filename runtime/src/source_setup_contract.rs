@@ -24,14 +24,17 @@ const CONTRACT_VERSION: u64 = 1;
 const CONTRACT_KIND: &str = "cna.setup.fixed-single-unit.v1";
 const SELECTION_CONTRACT_VERSION: u64 = 2;
 const SELECTION_CONTRACT_KIND: &str = "cna.setup.direct-fixed-single-unit-selection.v2";
-const HOTSEAT_CONTRACT_VERSION: u64 = 8;
-const HOTSEAT_CONTRACT_KIND: &str =
+const HOTSEAT_CONTRACT_VERSION: u64 = 9;
+const HOTSEAT_CONTRACT_KIND: &str = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-and-opening-hq.v9";
+const LEGACY_HOTSEAT_V8_VERSION: u64 = 8;
+const LEGACY_HOTSEAT_V8_KIND: &str =
     "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-and-truck-splits.v8";
 const LEGACY_HOTSEAT_V7_VERSION: u64 = 7;
 const LEGACY_HOTSEAT_V7_KIND: &str =
     "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7";
 const HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION: u64 = 1;
 const HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 1;
+const HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION: u64 = 1;
 const HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION: u64 = 2;
 const LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION: u64 = 1;
 const LEGACY_HOTSEAT_V6_VERSION: u64 = 6;
@@ -132,6 +135,7 @@ pub struct VerifiedSetupHotseat {
     initial_supplies: Vec<VerifiedInitialSupply>,
     conditional_opening_reserve_candidates: Vec<VerifiedConditionalOpeningReserveCandidate>,
     first_line_truck_splits: Vec<VerifiedFirstLineTruckSplit>,
+    opening_headquarters: Vec<VerifiedOpeningHeadquarters>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -360,9 +364,9 @@ enum VerifiedWeaponSystemPointsStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct VerifiedInitialWeaponPoints {
-    weapon_id: String,
-    points: u32,
+pub(crate) struct VerifiedInitialWeaponPoints {
+    pub(crate) weapon_id: String,
+    pub(crate) points: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -391,6 +395,52 @@ pub(crate) struct VerifiedInitialSupply {
     supply_limit: u32,
     source_pointer: String,
     source: VerifiedInitialSupplySource,
+}
+
+/// A directly authored HQ-counter-only opening row. It is deliberately not a
+/// `UnitState`: chart maximums can be printed conditional marks and the
+/// explicit opening TOE is retained independently from those chart cells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VerifiedOpeningHeadquarters {
+    pub(crate) unit_id: RuntimeUnitId,
+    pub(crate) side: SideId,
+    pub(crate) nation: NationId,
+    pub(crate) location: HexId,
+    pub(crate) source_pointer: String,
+    pub(crate) id_code: String,
+    pub(crate) characteristics_reference: String,
+    pub(crate) echelon: String,
+    pub(crate) cpa: PrintedCell,
+    pub(crate) combat_ratings: BTreeMap<String, PrintedCell>,
+    pub(crate) maximum_toe: PrintedCell,
+    pub(crate) assignment_note: String,
+    pub(crate) formation_id: String,
+    pub(crate) current_toe_points: u32,
+    pub(crate) weapon_system_points: Vec<VerifiedInitialWeaponPoints>,
+    pub(crate) source: OpeningHeadquartersSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum PrintedCell {
+    Numeric(i64),
+    Printed(String),
+    Blank,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OpeningHeadquartersSource {
+    pub(crate) scenario_path: String,
+    pub(crate) scenario_sha256: String,
+    pub(crate) oa_path: String,
+    pub(crate) oa_sha256: String,
+    pub(crate) characteristics_path: String,
+    pub(crate) characteristics_sha256: String,
+    pub(crate) map_path: String,
+    pub(crate) map_sha256: String,
+    pub(crate) places_path: String,
+    pub(crate) places_sha256: String,
+    pub(crate) rules: Vec<(String, String, String)>,
 }
 
 impl VerifiedInitialSupply {
@@ -561,6 +611,10 @@ impl VerifiedSetupHotseat {
 
     pub fn first_line_truck_splits(&self) -> &[VerifiedFirstLineTruckSplit] {
         &self.first_line_truck_splits
+    }
+
+    pub(crate) fn opening_headquarters(&self) -> &[VerifiedOpeningHeadquarters] {
+        &self.opening_headquarters
     }
 
     pub(crate) fn document(&self) -> &Value {
@@ -822,8 +876,106 @@ struct HotseatContractDocument {
     conditional_opening_reserve_candidates: Option<Vec<VerifiedConditionalOpeningReserveCandidate>>,
     #[serde(default)]
     first_line_truck_splits: Option<HotseatFirstLineTruckSplits>,
+    #[serde(default)]
+    opening_headquarters: Option<HotseatOpeningHeadquarters>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningHeadquarters {
+    schema_version: u64,
+    kind: String,
+    units: Vec<HotseatOpeningHeadquartersDocument>,
+    complete: bool,
+    start_eligible: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningHeadquartersDocument {
+    unit_id: String,
+    side: String,
+    nation: String,
+    location_id: String,
+    source_pointer: String,
+    scenario_scope: String,
+    characteristics: HotseatOpeningHeadquartersCharacteristics,
+    organization: HotseatOpeningHeadquartersOrganization,
+    strength: HotseatOpeningHeadquartersStrength,
+    source: HotseatOpeningHeadquartersSourceDocument,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningHeadquartersCharacteristics {
+    id_code: String,
+    reference: String,
+    unit_type: String,
+    equivalent: String,
+    echelon: String,
+    cpa: PrintedCellDocument,
+    combat_ratings: BTreeMap<String, PrintedCellDocument>,
+    maximum_toe: PrintedCellDocument,
+    assignment_note: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrintedCellDocument {
+    kind: String,
+    #[serde(default)]
+    value: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningHeadquartersOrganization {
+    assigned_parent: Option<String>,
+    formation_id: String,
+    included_unit_ids: Vec<String>,
+    included_subordinate_unit_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningHeadquartersStrength {
+    status: String,
+    basis: String,
+    current_toe_points: u32,
+    weapon_system_points: Vec<HotseatOpeningHeadquartersWeaponPoints>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningHeadquartersWeaponPoints {
+    weapon_id: String,
+    points: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningHeadquartersSourceDocument {
+    scenario_path: String,
+    scenario_sha256: String,
+    oa_path: String,
+    oa_sha256: String,
+    characteristics_path: String,
+    characteristics_sha256: String,
+    map_path: String,
+    map_sha256: String,
+    places_path: String,
+    places_sha256: String,
+    rules: Vec<HotseatOpeningHeadquartersRuleSource>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningHeadquartersRuleSource {
+    reference: String,
+    path: String,
+    sha256: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1152,6 +1304,15 @@ pub fn verify_setup_hotseat_contract(
         .map_err(|error| format!("verified hotseat output has an invalid shape: {error}"))?;
     let mut verified = validate_hotseat_contract_document(parsed, document, scenario_id, mode)?;
     verified.map_cells = validate_hotseat_map_resolution(envelope.map, &verified)?;
+    for headquarters in &verified.opening_headquarters {
+        if !verified
+            .map_cells
+            .iter()
+            .any(|cell| cell.id == headquarters.location)
+        {
+            return Err("opening headquarters location is absent from the verified map".to_owned());
+        }
+    }
     for candidate in &verified.conditional_opening_reserve_candidates {
         let cell = verified
             .map_cells
@@ -1891,6 +2052,16 @@ fn validate_hotseat_contract_document(
             == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
         && parsed.conditional_opening_reserve_candidates.is_some()
         && parsed.first_line_truck_splits.is_none();
+    let is_legacy_v8 = parsed.schema_version == LEGACY_HOTSEAT_V8_VERSION
+        && parsed.contract_kind == LEGACY_HOTSEAT_V8_KIND
+        && parsed.fixed_groups.is_some()
+        && parsed.initial_unit_state_schema_version
+            == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION)
+        && parsed.initial_supply_state_schema_version
+            == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
+        && parsed.conditional_opening_reserve_candidates.is_some()
+        && parsed.first_line_truck_splits.is_some()
+        && parsed.opening_headquarters.is_none();
     let is_current = parsed.schema_version == HOTSEAT_CONTRACT_VERSION
         && parsed.contract_kind == HOTSEAT_CONTRACT_KIND
         && parsed.fixed_groups.is_some()
@@ -1899,8 +2070,15 @@ fn validate_hotseat_contract_document(
         && parsed.initial_supply_state_schema_version
             == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
         && parsed.conditional_opening_reserve_candidates.is_some()
-        && parsed.first_line_truck_splits.is_some();
-    if !(is_legacy_v3 || is_legacy_v4 || is_legacy_v5 || is_legacy_v6 || is_legacy_v7 || is_current)
+        && parsed.first_line_truck_splits.is_some()
+        && parsed.opening_headquarters.is_some();
+    if !(is_legacy_v3
+        || is_legacy_v4
+        || is_legacy_v5
+        || is_legacy_v6
+        || is_legacy_v7
+        || is_legacy_v8
+        || is_current)
         || parsed.selection.scenario_id != scenario_id
         || parsed.selection.mode != mode
     {
@@ -1910,7 +2088,7 @@ fn validate_hotseat_contract_document(
         .conditional_opening_reserve_candidates
         .clone()
         .unwrap_or_default();
-    if is_current || is_legacy_v7 {
+    if is_current || is_legacy_v7 || is_legacy_v8 {
         validate_conditional_opening_reserve_candidates(
             &reserve_candidates,
             scenario_id,
@@ -2108,11 +2286,19 @@ fn validate_hotseat_contract_document(
     };
 
     let first_line_truck_splits = match parsed.first_line_truck_splits {
-        Some(splits) if is_current => {
+        Some(splits) if is_current || is_legacy_v8 => {
             validate_first_line_truck_splits(splits, &groups, scenario_id, mode, &parsed.source)?
         }
-        None if !is_current => Vec::new(),
+        None if !is_current && !is_legacy_v8 => Vec::new(),
         _ => return Err("first-line truck splits do not match the hotseat schema".to_owned()),
+    };
+
+    let opening_headquarters = match parsed.opening_headquarters {
+        Some(document) if is_current => {
+            validate_opening_headquarters(document, scenario_id, mode, &parsed.source)?
+        }
+        None if !is_current => Vec::new(),
+        _ => return Err("opening headquarters do not match the hotseat schema".to_owned()),
     };
 
     let digest = &parsed.contract_sha256;
@@ -2147,7 +2333,205 @@ fn validate_hotseat_contract_document(
         initial_supplies: Vec::new(),
         conditional_opening_reserve_candidates: reserve_candidates,
         first_line_truck_splits,
+        opening_headquarters,
     })
+}
+
+fn validate_opening_headquarters(
+    document: HotseatOpeningHeadquarters,
+    scenario_id: &str,
+    mode: &str,
+    scenario_source: &SelectionContractSource,
+) -> Result<Vec<VerifiedOpeningHeadquarters>, String> {
+    if document.schema_version != HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION
+        || document.kind != "direct-fixed-hq-counter-only-opening-state"
+        || document.complete
+        || document.start_eligible
+        || document.units.len() > 128
+        || (scenario_id != "scenario:grazianis-offensive" || mode != "land-only")
+            && !document.units.is_empty()
+    {
+        return Err("opening headquarters coverage is malformed or Start-eligible".to_owned());
+    }
+
+    let rating_fields = [
+        "anti_air",
+        "barrage",
+        "anti_armour",
+        "vulnerability",
+        "armour_protection",
+        "close_assault_offence",
+        "close_assault_defence",
+    ];
+    let rule_pins = [
+        ("CNA1979:59.2", "rules/scenarios/00-reading-scenarios.md"),
+        ("CNA1979:3.3", "rules/10-units-and-state.md"),
+        ("CNA1979:3.31", "rules/10-units-and-state.md"),
+        ("CNA1979:3.34", "rules/10-units-and-state.md"),
+        ("CNA1979:3.5", "rules/10-units-and-state.md"),
+    ];
+    let mut seen = BTreeSet::new();
+    let mut verified = Vec::with_capacity(document.units.len());
+    for unit in document.units {
+        let expected_pointer_prefix = "/sides/axis/deployments/";
+        let pointer_suffix = unit
+            .source_pointer
+            .strip_prefix(expected_pointer_prefix)
+            .ok_or_else(|| "opening headquarters source pointer is malformed".to_owned())?;
+        let mut pointer_parts = pointer_suffix.split("/units/");
+        let row_index = pointer_parts.next().unwrap_or_default();
+        let unit_index = pointer_parts.next().unwrap_or_default();
+        if pointer_parts.next().is_some()
+            || row_index.parse::<usize>().is_err()
+            || unit_index.parse::<usize>().is_err()
+        {
+            return Err("opening headquarters source pointer is malformed".to_owned());
+        }
+
+        if unit.side != "axis"
+            || unit.nation != "it"
+            || unit.scenario_scope != "headquarters-counter-only"
+            || !unit.unit_id.starts_with("unit:it:")
+            || !seen.insert(unit.unit_id.clone())
+            || !is_valid_hex_id(&unit.location_id)
+            || unit.characteristics.unit_type != "Headquarters"
+            || unit.characteristics.equivalent != "hq"
+            || unit.characteristics.reference
+                != format!("unit-characteristics:it:{}", unit.characteristics.id_code)
+            || unit.characteristics.id_code.is_empty()
+            || unit.characteristics.echelon.is_empty()
+            || unit.characteristics.assignment_note.is_empty()
+            || unit.characteristics.combat_ratings.len() != rating_fields.len()
+            || rating_fields
+                .iter()
+                .any(|field| !unit.characteristics.combat_ratings.contains_key(*field))
+            || unit.organization.assigned_parent.is_some()
+            || unit.organization.formation_id.is_empty()
+            || unit.organization.included_unit_ids != [unit.unit_id.clone()]
+            || !unit.organization.included_subordinate_unit_ids.is_empty()
+            || unit.strength.status != "explicit-current"
+            || unit.strength.basis != "oa-explicit-toe-lines"
+            || unit.strength.current_toe_points == 0
+            || unit.strength.weapon_system_points.is_empty()
+        {
+            return Err(
+                "opening headquarters does not match its typed counter-only source row".to_owned(),
+            );
+        }
+
+        let cpa = validate_printed_cell(unit.characteristics.cpa)?;
+        let maximum_toe = validate_printed_cell(unit.characteristics.maximum_toe)?;
+        let mut combat_ratings = BTreeMap::new();
+        for (field, value) in unit.characteristics.combat_ratings {
+            combat_ratings.insert(field, validate_printed_cell(value)?);
+        }
+
+        let mut current_toe_points = 0_u32;
+        let mut weapon_ids = BTreeSet::new();
+        let mut weapon_system_points = Vec::with_capacity(unit.strength.weapon_system_points.len());
+        for weapon in unit.strength.weapon_system_points {
+            if !weapon.weapon_id.starts_with("weapon:it:")
+                || weapon.points == 0
+                || !weapon_ids.insert(weapon.weapon_id.clone())
+            {
+                return Err("opening headquarters contains an invalid OA weapon line".to_owned());
+            }
+            current_toe_points = current_toe_points
+                .checked_add(weapon.points)
+                .ok_or_else(|| "opening headquarters TOE total overflows".to_owned())?;
+            weapon_system_points.push(VerifiedInitialWeaponPoints {
+                weapon_id: weapon.weapon_id,
+                points: weapon.points,
+            });
+        }
+        if current_toe_points != unit.strength.current_toe_points {
+            return Err("opening headquarters TOE does not equal its explicit OA lines".to_owned());
+        }
+
+        let expected_oa_path = "data/oa/it.json";
+        let expected_characteristics_path = "data/tables/unit-characteristics.json";
+        if unit.source.scenario_path != scenario_source.path
+            || unit.source.scenario_sha256 != scenario_source.sha256
+            || unit.source.oa_path != expected_oa_path
+            || unit.source.characteristics_path != expected_characteristics_path
+            || unit.source.map_path != "data/map/hexes.json"
+            || unit.source.places_path != "data/map/places.json"
+            || !is_lower_hex(&unit.source.scenario_sha256, 64)
+            || !is_lower_hex(&unit.source.oa_sha256, 64)
+            || !is_lower_hex(&unit.source.characteristics_sha256, 64)
+            || !is_lower_hex(&unit.source.map_sha256, 64)
+            || !is_lower_hex(&unit.source.places_sha256, 64)
+            || unit.source.rules.len() != rule_pins.len()
+        {
+            return Err(
+                "opening headquarters source pins do not match the verified scenario".to_owned(),
+            );
+        }
+        let mut verified_rules = Vec::with_capacity(rule_pins.len());
+        for (rule, expected) in unit.source.rules.into_iter().zip(rule_pins) {
+            if rule.reference != expected.0
+                || rule.path != expected.1
+                || !is_lower_hex(&rule.sha256, 64)
+            {
+                return Err("opening headquarters rule-source pins are malformed".to_owned());
+            }
+            verified_rules.push((rule.reference, rule.path, rule.sha256));
+        }
+
+        let unit_id = RuntimeUnitId::new(unit.unit_id)
+            .map_err(|error| format!("invalid opening HQ runtime ID: {error}"))?;
+        let side =
+            SideId::new(unit.side).map_err(|error| format!("invalid opening HQ side: {error}"))?;
+        let nation = NationId::new(unit.nation)
+            .map_err(|error| format!("invalid opening HQ nation: {error}"))?;
+        let location = HexId::new(unit.location_id)
+            .map_err(|error| format!("invalid opening HQ location: {error}"))?;
+        verified.push(VerifiedOpeningHeadquarters {
+            unit_id,
+            side,
+            nation,
+            location,
+            source_pointer: unit.source_pointer,
+            id_code: unit.characteristics.id_code,
+            characteristics_reference: unit.characteristics.reference,
+            echelon: unit.characteristics.echelon,
+            cpa,
+            combat_ratings,
+            maximum_toe,
+            assignment_note: unit.characteristics.assignment_note,
+            formation_id: unit.organization.formation_id,
+            current_toe_points,
+            weapon_system_points,
+            source: OpeningHeadquartersSource {
+                scenario_path: unit.source.scenario_path,
+                scenario_sha256: unit.source.scenario_sha256,
+                oa_path: unit.source.oa_path,
+                oa_sha256: unit.source.oa_sha256,
+                characteristics_path: unit.source.characteristics_path,
+                characteristics_sha256: unit.source.characteristics_sha256,
+                map_path: unit.source.map_path,
+                map_sha256: unit.source.map_sha256,
+                places_path: unit.source.places_path,
+                places_sha256: unit.source.places_sha256,
+                rules: verified_rules,
+            },
+        });
+    }
+    Ok(verified)
+}
+
+fn validate_printed_cell(document: PrintedCellDocument) -> Result<PrintedCell, String> {
+    match (document.kind.as_str(), document.value) {
+        ("numeric", Some(value)) => value
+            .as_i64()
+            .map(PrintedCell::Numeric)
+            .ok_or_else(|| "printed numeric chart cell is malformed".to_owned()),
+        ("printed", Some(Value::String(value))) if !value.is_empty() && value.trim() == value => {
+            Ok(PrintedCell::Printed(value))
+        }
+        ("blank", None) => Ok(PrintedCell::Blank),
+        _ => Err("printed chart cell has an invalid tagged value".to_owned()),
+    }
 }
 
 fn validate_first_line_truck_splits(

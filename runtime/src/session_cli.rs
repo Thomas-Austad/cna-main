@@ -1069,7 +1069,7 @@ fn hotseat_view(
         .ok_or_else(|| invalid_input("hotseat view serializer returned a non-object"))?;
     object.insert(
         "schema".to_owned(),
-        serde_json::Value::String("cna-local-hotseat-view/v6".to_owned()),
+        serde_json::Value::String("cna-local-hotseat-view/v7".to_owned()),
     );
     object.insert("session_binding".to_owned(), serde_json::to_value(binding)?);
     println!("{}", serde_json::to_string(&output)?);

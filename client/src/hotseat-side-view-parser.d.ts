@@ -1,4 +1,8 @@
 export type HotseatSide = "axis" | "cw";
+export type PrintedChartCell =
+  | { kind: "numeric"; value: number }
+  | { kind: "printed"; value: string }
+  | { kind: "blank" };
 
 type HotseatSideViewBase = {
   viewer_side: HotseatSide;
@@ -113,6 +117,50 @@ type HotseatSideViewBase = {
       code: "modeled_opening_choice_pending" | "known_source_choice_unresolved" | "setup_coverage_unverified";
       reference_id: string | null;
     }>;
+    opening_headquarters?: Array<{
+      unit_id: string;
+      side: "axis";
+      nation: "it";
+      location: string;
+      source_pointer: string;
+      scenario_scope: "headquarters-counter-only";
+      characteristics: {
+        id_code: string;
+        reference: string;
+        unit_type: "Headquarters";
+        equivalent: "hq";
+        echelon: string;
+        cpa: PrintedChartCell;
+        combat_ratings: Record<string, PrintedChartCell>;
+        maximum_toe: PrintedChartCell;
+        assignment_note: string;
+      };
+      organization: {
+        assigned_parent: null;
+        formation_id: string;
+        included_unit_ids: string[];
+        included_subordinate_unit_ids: string[];
+      };
+      strength: {
+        status: "explicit-current";
+        basis: "oa-explicit-toe-lines";
+        current_toe_points: number;
+        weapon_system_points: Array<{ weapon_id: string; points: number }>;
+      };
+      source: {
+        scenario_path: string;
+        scenario_sha256: string;
+        oa_path: string;
+        oa_sha256: string;
+        characteristics_path: string;
+        characteristics_sha256: string;
+        map_path: string;
+        map_sha256: string;
+        places_path: string;
+        places_sha256: string;
+        rules: Array<{ reference: string; path: string; sha256: string }>;
+      };
+    }>;
   };
   opponent_readiness: { required: number; recorded: number; complete: boolean };
 };
@@ -180,6 +228,18 @@ export type HotseatSideView =
         first_line_truck_splits: NonNullable<HotseatSideViewBase["own"]["first_line_truck_splits"]>;
         setup_coverage: NonNullable<HotseatSideViewBase["own"]["setup_coverage"]>;
         readiness_reasons: NonNullable<HotseatSideViewBase["own"]["readiness_reasons"]>;
+      };
+    })
+  | (HotseatSideViewBase & {
+      schema: "cna-local-hotseat-view/v7";
+      session_binding: HotseatSessionBinding;
+      own: HotseatSideViewBase["own"] & {
+        initial_supplies: NonNullable<HotseatSideViewBase["own"]["initial_supplies"]>;
+        conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
+        first_line_truck_splits: NonNullable<HotseatSideViewBase["own"]["first_line_truck_splits"]>;
+        setup_coverage: NonNullable<HotseatSideViewBase["own"]["setup_coverage"]>;
+        readiness_reasons: NonNullable<HotseatSideViewBase["own"]["readiness_reasons"]>;
+        opening_headquarters: NonNullable<HotseatSideViewBase["own"]["opening_headquarters"]>;
       };
     });
 

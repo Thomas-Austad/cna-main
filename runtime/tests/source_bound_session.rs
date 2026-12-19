@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use cna_clock::event_log::canonical_state_hash;
 use cna_runtime::source_setup_contract::verify_setup_hotseat_contract;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
@@ -1347,6 +1347,169 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
 }
 
 #[test]
+fn compiled_hotseat_reopens_a_source_explicit_hq_counter_without_subordinates() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary.path().join("verified-hq-hotseat.json");
+    let selection = produce_first_public_hotseat(root, &contract_path);
+    assert_eq!(selection.scenario, "scenario:grazianis-offensive");
+    assert_eq!(selection.mode, "land-only");
+    let contract_bytes = fs::read(&contract_path).expect("read verified HQ contract");
+    let contract: Value = serde_json::from_slice(&contract_bytes).expect("parse HQ contract");
+    let headquarters = contract["opening_headquarters"]["units"]
+        .as_array()
+        .expect("typed HQ projection array");
+    assert_eq!(headquarters.len(), 1);
+    let hq = &headquarters[0];
+    assert_eq!(hq["unit_id"], "unit:it:libyan-tank-command-hq");
+    assert_eq!(hq["side"], "axis");
+    assert_eq!(hq["nation"], "it");
+    assert_eq!(hq["location_id"], "C4807");
+    assert_eq!(hq["scenario_scope"], "headquarters-counter-only");
+    assert_eq!(hq["organization"]["assigned_parent"], Value::Null);
+    assert_eq!(
+        hq["organization"]["included_unit_ids"],
+        json!([hq["unit_id"].clone()])
+    );
+    assert_eq!(
+        hq["organization"]["included_subordinate_unit_ids"],
+        json!([])
+    );
+    assert_eq!(hq["strength"]["status"], "explicit-current");
+    assert_eq!(hq["strength"]["basis"], "oa-explicit-toe-lines");
+    assert_eq!(hq["strength"]["current_toe_points"], 1);
+    assert_eq!(
+        hq["strength"]["weapon_system_points"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(hq["strength"]["weapon_system_points"][0]["points"], 1);
+    assert_eq!(hq["characteristics"]["unit_type"], "Headquarters");
+    assert_eq!(hq["characteristics"]["equivalent"], "hq");
+    assert_eq!(hq["characteristics"]["echelon"], "division");
+    assert_eq!(hq["characteristics"]["maximum_toe"]["kind"], "printed");
+    assert_eq!(hq["characteristics"]["maximum_toe"]["value"], "(1)");
+    assert_eq!(contract["coverage"]["complete"], false);
+    assert_eq!(contract["coverage"]["start_eligible"], false);
+
+    let save_dir = temporary.path().join("hq-counter-only-session");
+    let initialized = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(&initialized, "initialize HQ counter-only setup");
+    let initial_bytes = capture_tree(&save_dir).expect("capture initial setup bytes");
+    let opened = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(&opened, "reopen HQ counter-only setup in a new process");
+    assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
+
+    let axis_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("axis"),
+    );
+    assert_success(&axis_view, "emit owning-side HQ view");
+    let axis_view: Value = serde_json::from_slice(&axis_view.stdout).expect("parse axis HQ view");
+    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v7");
+    assert_eq!(
+        axis_view["own"]["opening_headquarters"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        axis_view["own"]["opening_headquarters"][0]["unit_id"],
+        hq["unit_id"]
+    );
+    assert_eq!(
+        axis_view["own"]["opening_headquarters"][0]["location"],
+        "C4807"
+    );
+    assert_eq!(
+        axis_view["own"]["opening_headquarters"][0]["strength"]["current_toe_points"],
+        1
+    );
+    assert_eq!(
+        axis_view["own"]["opening_headquarters"][0]["organization"]["included_subordinate_unit_ids"],
+        json!([])
+    );
+
+    let cw_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(&cw_view, "emit opposing-side coarse view");
+    let cw_view: Value = serde_json::from_slice(&cw_view.stdout).expect("parse CW view");
+    assert!(
+        cw_view["own"]["opening_headquarters"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!cw_view.to_string().contains("libyan-tank-command-hq"));
+
+    for (field, value) in [
+        ("strength", json!(2)),
+        ("side", json!("cw")),
+        ("source", json!("0".repeat(64))),
+    ] {
+        let mut forged: Value = serde_json::from_slice(&contract_bytes).unwrap();
+        match field {
+            "strength" => {
+                forged["opening_headquarters"]["units"][0]["strength"]["current_toe_points"] = value
+            }
+            "side" => forged["opening_headquarters"]["units"][0]["side"] = value,
+            "source" => forged["opening_headquarters"]["units"][0]["source"]["oa_sha256"] = value,
+            _ => unreachable!(),
+        }
+        refresh_hotseat_contract_digest(&mut forged);
+        fs::write(&contract_path, serde_json::to_vec(&forged).unwrap()).unwrap();
+        let rejected = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-open",
+            &[],
+        );
+        assert_failure_contains(&rejected, "source-bound hotseat verification failed");
+        assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
+    }
+    fs::write(&contract_path, &contract_bytes).expect("restore exact source contract");
+
+    let premature_start = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-start",
+        &start_arguments("hq-counter-only-premature-start", 0),
+    );
+    assert_failure_contains(
+        &premature_start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
+}
+
+#[test]
 fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -1524,7 +1687,7 @@ fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split(
     assert_success(&side_view, "emit current compiled side snapshot");
     let view_text = String::from_utf8_lossy(&side_view.stdout);
     let pending_view: Value = serde_json::from_str(view_text.trim()).expect("parse readiness view");
-    assert_eq!(pending_view["schema"], "cna-local-hotseat-view/v6");
+    assert_eq!(pending_view["schema"], "cna-local-hotseat-view/v7");
     assert_eq!(pending_view["own"]["setup_coverage"]["complete"], false);
     assert_eq!(
         pending_view["own"]["setup_coverage"]["start_eligible"],
@@ -2618,7 +2781,7 @@ fn assert_hotseat_side_view(
         .map(str::to_owned)
         .collect()
     );
-    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v6"));
+    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v7"));
     assert_eq!(view["viewer_side"].as_str(), Some(viewer_side));
     assert_eq!(view["phase"].as_str(), Some("session.setup"));
     assert_eq!(
@@ -2633,7 +2796,8 @@ fn assert_hotseat_side_view(
             "conditional_opening_reserve_candidates",
             "first_line_truck_splits",
             "setup_coverage",
-            "readiness_reasons"
+            "readiness_reasons",
+            "opening_headquarters"
         ]
         .into_iter()
         .map(str::to_owned)
@@ -2662,6 +2826,30 @@ fn assert_hotseat_side_view(
         .iter()
         .filter(|split| split["side"].as_str() == Some(viewer_side))
         .collect::<Vec<_>>();
+    let expected_hq = contract["opening_headquarters"]["units"]
+        .as_array()
+        .expect("opening HQ projection list")
+        .iter()
+        .filter(|headquarters| headquarters["side"].as_str() == Some(viewer_side))
+        .collect::<Vec<_>>();
+    let visible_hq = view["own"]["opening_headquarters"]
+        .as_array()
+        .expect("only own opening HQ projections are visible");
+    assert_eq!(visible_hq.len(), expected_hq.len());
+    for headquarters in expected_hq {
+        let visible = visible_hq
+            .iter()
+            .find(|visible| visible["unit_id"] == headquarters["unit_id"])
+            .expect("own HQ record is visible to its side");
+        let mut expected_visible = headquarters.clone();
+        let location = expected_visible
+            .as_object_mut()
+            .expect("opening HQ projection is an object")
+            .remove("location_id")
+            .expect("contract opening HQ location exists");
+        expected_visible["location"] = location;
+        assert_eq!(visible, &expected_visible);
+    }
     let opponent_contract_groups = contract["fixed_groups"]["by_side"][other]
         .as_array()
         .expect("opponent fixed groups exist in verified contract");
@@ -3786,6 +3974,20 @@ fn viewer_side_arguments(side: &str) -> Vec<String> {
 
 fn other_side(side: &str) -> &'static str {
     if side == "axis" { "cw" } else { "axis" }
+}
+
+fn refresh_hotseat_contract_digest(contract: &mut Value) {
+    let object = contract
+        .as_object_mut()
+        .expect("hotseat contract is a JSON object");
+    object.remove("contract_sha256");
+    let digest = canonical_state_hash(contract).expect("rehash edited contract");
+    contract["contract_sha256"] = Value::String(
+        digest
+            .strip_prefix("sha256:")
+            .expect("canonical hash has a SHA-256 prefix")
+            .to_owned(),
+    );
 }
 
 fn state_hash(output: &str) -> &str {

@@ -357,6 +357,79 @@ test("prepares an unapplied truck command bound to the parsed session and explic
     prepareFirstLineTruckCommand(parsedReadiness, "axis", "synthetic-split", "split-1-1", "request-three").value,
     "split-1-1",
   );
+  const hqView = {
+    ...readinessView,
+    schema: "cna-local-hotseat-view/v7",
+    own: {
+      ...readinessView.own,
+      opening_headquarters: [{
+        unit_id: "unit:it:fixture-hq",
+        side: "axis",
+        nation: "it",
+        location: "C4807",
+        source_pointer: "/sides/axis/deployments/10/units/0",
+        scenario_scope: "headquarters-counter-only",
+        characteristics: {
+          id_code: "d",
+          reference: "unit-characteristics:it:d",
+          unit_type: "Headquarters",
+          equivalent: "hq",
+          echelon: "division",
+          cpa: { kind: "printed", value: "30*" },
+          combat_ratings: {
+            anti_air: { kind: "blank" }, barrage: { kind: "blank" },
+            anti_armour: { kind: "blank" }, vulnerability: { kind: "blank" },
+            armour_protection: { kind: "blank" }, close_assault_offence: { kind: "blank" },
+            close_assault_defence: { kind: "blank" },
+          },
+          maximum_toe: { kind: "printed", value: "(1)" },
+          assignment_note: "Synthetic printed assignment note",
+        },
+        organization: {
+          assigned_parent: null,
+          formation_id: "formation:fixture",
+          included_unit_ids: ["unit:it:fixture-hq"],
+          included_subordinate_unit_ids: [],
+        },
+        strength: {
+          status: "explicit-current",
+          basis: "oa-explicit-toe-lines",
+          current_toe_points: 1,
+          weapon_system_points: [{ weapon_id: "weapon:it:fixture", points: 1 }],
+        },
+        source: {
+          scenario_path: "data/scenarios/grazianis-offensive.json",
+          scenario_sha256: "a".repeat(64),
+          oa_path: "data/oa/it.json",
+          oa_sha256: "b".repeat(64),
+          characteristics_path: "data/tables/unit-characteristics.json",
+          characteristics_sha256: "c".repeat(64),
+          map_path: "data/map/hexes.json",
+          map_sha256: "d".repeat(64),
+          places_path: "data/map/places.json",
+          places_sha256: "e".repeat(64),
+          rules: [
+            { reference: "CNA1979:59.2", path: "rules/scenarios/00-reading-scenarios.md", sha256: "1".repeat(64) },
+            { reference: "CNA1979:3.3", path: "rules/10-units-and-state.md", sha256: "2".repeat(64) },
+            { reference: "CNA1979:3.31", path: "rules/10-units-and-state.md", sha256: "3".repeat(64) },
+            { reference: "CNA1979:3.34", path: "rules/10-units-and-state.md", sha256: "4".repeat(64) },
+            { reference: "CNA1979:3.5", path: "rules/10-units-and-state.md", sha256: "5".repeat(64) },
+          ],
+        },
+      }],
+    },
+  };
+  const parsedHqView = parseHotseatSideView(hqView, "axis");
+  assert.equal(parsedHqView.own.opening_headquarters[0].strength.current_toe_points, 1);
+  assert.deepEqual(parsedHqView.own.opening_headquarters[0].characteristics.maximum_toe, { kind: "printed", value: "(1)" });
+  assert.deepEqual(parsedHqView.own.opening_headquarters[0].organization.included_subordinate_unit_ids, []);
+  assert.equal(
+    prepareFirstLineTruckCommand(parsedHqView, "axis", "synthetic-split", "split-1-1", "request-hq").value,
+    "split-1-1",
+  );
+  const leakedSubordinate = structuredClone(hqView);
+  leakedSubordinate.own.opening_headquarters[0].organization.included_subordinate_unit_ids = ["unit:it:fixture-child"];
+  assert.throws(() => parseHotseatSideView(leakedSubordinate, "axis"), /unsupported subordinate/);
   const falseClear = structuredClone(readinessView);
   falseClear.own.readiness_reasons = [{ code: "setup_coverage_unverified", reference_id: null }];
   assert.throws(() => parseHotseatSideView(falseClear, "axis"), /do not match the verified source and saved state/);

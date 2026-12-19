@@ -5,6 +5,7 @@ const HOTSEAT_VIEW_SCHEMAS = new Set([
   "cna-local-hotseat-view/v4",
   "cna-local-hotseat-view/v5",
   "cna-local-hotseat-view/v6",
+  "cna-local-hotseat-view/v7",
 ]);
 const SIDES = new Set(["axis", "cw"]);
 const MAX_ITEMS = 10000;
@@ -50,8 +51,9 @@ function uniqueStrings(values, field, maximum) {
 }
 
 function validateOwnState(own, viewerSide, schema) {
-  const v6 = schema === "cna-local-hotseat-view/v6";
-  const v5OrLater = schema === "cna-local-hotseat-view/v5" || v6;
+  const v7 = schema === "cna-local-hotseat-view/v7";
+  const v6OrLater = schema === "cna-local-hotseat-view/v6" || v7;
+  const v5OrLater = schema === "cna-local-hotseat-view/v5" || v6OrLater;
   const v4OrLater = schema === "cna-local-hotseat-view/v4" || v5OrLater;
   const ownKeys = ["required", "recorded", "requirements", "fixed_groups", "initial_units"];
   if (schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4OrLater) {
@@ -59,7 +61,8 @@ function validateOwnState(own, viewerSide, schema) {
   }
   if (schema === "cna-local-hotseat-view/v3" || v4OrLater) ownKeys.push("conditional_opening_reserve_candidates");
   if (v4OrLater) ownKeys.push("first_line_truck_splits");
-  if (v6) ownKeys.push("setup_coverage", "readiness_reasons");
+  if (v6OrLater) ownKeys.push("setup_coverage", "readiness_reasons");
+  if (v7) ownKeys.push("opening_headquarters");
   if (!hasExactKeys(own, ownKeys)) {
     throw new Error("The selected side's setup details have an unsupported shape.");
   }
@@ -314,10 +317,13 @@ function validateOwnState(own, viewerSide, schema) {
   const firstLineTruckSplits = v4OrLater
     ? validateFirstLineTruckSplits(own.first_line_truck_splits, viewerSide, requirements, fixedGroups)
     : [];
-  const setupCoverage = v6 ? validateSetupCoverage(own.setup_coverage) : null;
-  const readinessReasons = v6
+  const setupCoverage = v6OrLater ? validateSetupCoverage(own.setup_coverage) : null;
+  const readinessReasons = v6OrLater
     ? validateReadinessReasons(own.readiness_reasons, setupCoverage, firstLineTruckSplits, conditionalReserves)
     : null;
+  const openingHeadquarters = v7
+    ? validateOpeningHeadquarters(own.opening_headquarters, viewerSide)
+    : [];
   const recorded = requirements.filter(({ recorded_value }) => recorded_value !== null).length;
   if (!boundedCount(own.required) || own.required !== requirements.length ||
       !boundedCount(own.recorded) || own.recorded !== recorded) {
@@ -333,11 +339,179 @@ function validateOwnState(own, viewerSide, schema) {
   if (schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4OrLater) normalized.initial_supplies = initialSupplies;
   if (schema === "cna-local-hotseat-view/v3" || v4OrLater) normalized.conditional_opening_reserve_candidates = conditionalReserves;
   if (v4OrLater) normalized.first_line_truck_splits = firstLineTruckSplits;
-  if (v6) {
+  if (v6OrLater) {
     normalized.setup_coverage = setupCoverage;
     normalized.readiness_reasons = readinessReasons;
   }
+  if (v7) normalized.opening_headquarters = openingHeadquarters;
   return normalized;
+}
+
+function validatePrintedCell(value, field) {
+  if (hasExactKeys(value, ["kind"]) && value.kind === "blank") return { kind: "blank" };
+  if (hasExactKeys(value, ["kind", "value"]) && value.kind === "numeric" && Number.isSafeInteger(value.value)) {
+    return { kind: "numeric", value: value.value };
+  }
+  if (hasExactKeys(value, ["kind", "value"]) && value.kind === "printed") {
+    return { kind: "printed", value: boundedText(value.value, `${field} printed value`) };
+  }
+  throw new Error(`The ${field} printed chart cell is invalid.`);
+}
+
+function validateOpeningHeadquarters(value, viewerSide) {
+  if (!Array.isArray(value) || value.length > 128) {
+    throw new Error("The opening headquarters list is invalid or too large.");
+  }
+  const seen = new Set();
+  return value.map((unit) => {
+    if (!hasExactKeys(unit, [
+      "unit_id", "side", "nation", "location", "source_pointer", "scenario_scope",
+      "characteristics", "organization", "strength", "source",
+    ])) throw new Error("An opening headquarters record has an unsupported shape.");
+    const unitId = boundedId(unit.unit_id, "opening HQ unit ID");
+    if (unit.side !== viewerSide || unit.nation !== "it" || !unitId.startsWith("unit:it:") || seen.has(unitId)) {
+      throw new Error("An opening headquarters record is outside the selected side or repeats an identity.");
+    }
+    seen.add(unitId);
+    const location = boundedId(unit.location, "opening HQ location");
+    if (!/^[A-E][0-9]{4}$/.test(location) || unit.scenario_scope !== "headquarters-counter-only") {
+      throw new Error("An opening headquarters location or counter-only scope is invalid.");
+    }
+    const sourcePointer = boundedText(unit.source_pointer, "opening HQ source pointer");
+    if (!/^\/sides\/axis\/deployments\/[0-9]+\/units\/[0-9]+$/.test(sourcePointer)) {
+      throw new Error("An opening headquarters source pointer is invalid.");
+    }
+    if (!hasExactKeys(unit.characteristics, [
+      "id_code", "reference", "unit_type", "equivalent", "echelon", "cpa", "combat_ratings",
+      "maximum_toe", "assignment_note",
+    ])) throw new Error("Opening headquarters characteristics have an unsupported shape.");
+    const characteristics = unit.characteristics;
+    if (boundedId(characteristics.unit_type, "HQ type") !== "Headquarters" ||
+        boundedId(characteristics.equivalent, "HQ equivalent") !== "hq" ||
+        boundedId(characteristics.reference, "HQ characteristic reference") !== `unit-characteristics:it:${characteristics.id_code}`) {
+      throw new Error("The opening HQ characteristic identity is inconsistent.");
+    }
+    const ratingKeys = ["anti_air", "barrage", "anti_armour", "vulnerability", "armour_protection", "close_assault_offence", "close_assault_defence"];
+    if (!hasExactKeys(characteristics.combat_ratings, ratingKeys)) {
+      throw new Error("Opening HQ combat ratings have an unsupported shape.");
+    }
+    const combatRatings = Object.fromEntries(ratingKeys.map((key) => [
+      key, validatePrintedCell(characteristics.combat_ratings[key], `HQ ${key}`),
+    ]));
+    const normalizedCharacteristics = {
+      id_code: boundedId(characteristics.id_code, "HQ ID code"),
+      reference: characteristics.reference,
+      unit_type: characteristics.unit_type,
+      equivalent: characteristics.equivalent,
+      echelon: boundedId(characteristics.echelon, "HQ echelon"),
+      cpa: validatePrintedCell(characteristics.cpa, "HQ CPA"),
+      combat_ratings: combatRatings,
+      maximum_toe: validatePrintedCell(characteristics.maximum_toe, "HQ maximum TOE"),
+      assignment_note: boundedText(characteristics.assignment_note, "HQ assignment note"),
+    };
+    if (!hasExactKeys(unit.organization, [
+      "assigned_parent", "formation_id", "included_unit_ids", "included_subordinate_unit_ids",
+    ]) || unit.organization.assigned_parent !== null ||
+        !Array.isArray(unit.organization.included_unit_ids) || unit.organization.included_unit_ids.length !== 1 ||
+        unit.organization.included_unit_ids[0] !== unitId ||
+        !Array.isArray(unit.organization.included_subordinate_unit_ids) || unit.organization.included_subordinate_unit_ids.length !== 0) {
+      throw new Error("The opening HQ organization would include an unsupported subordinate.");
+    }
+    const organization = {
+      assigned_parent: null,
+      formation_id: boundedId(unit.organization.formation_id, "HQ formation ID"),
+      included_unit_ids: [unitId],
+      included_subordinate_unit_ids: [],
+    };
+    if (!hasExactKeys(unit.strength, ["status", "basis", "current_toe_points", "weapon_system_points"]) ||
+        unit.strength.status !== "explicit-current" || unit.strength.basis !== "oa-explicit-toe-lines" ||
+        !Number.isSafeInteger(unit.strength.current_toe_points) || unit.strength.current_toe_points <= 0 ||
+        !Array.isArray(unit.strength.weapon_system_points) || unit.strength.weapon_system_points.length === 0) {
+      throw new Error("The opening HQ current strength is not explicit and bounded.");
+    }
+    const weaponIds = new Set();
+    const weapons = unit.strength.weapon_system_points.map((line) => {
+      if (!hasExactKeys(line, ["weapon_id", "points"]) || typeof line.weapon_id !== "string" ||
+          !line.weapon_id.startsWith("weapon:it:") || !Number.isSafeInteger(line.points) || line.points <= 0 || weaponIds.has(line.weapon_id)) {
+        throw new Error("An opening HQ TOE line is invalid or duplicated.");
+      }
+      weaponIds.add(line.weapon_id);
+      return { weapon_id: boundedId(line.weapon_id, "HQ weapon ID"), points: line.points };
+    });
+    if (weapons.reduce((sum, line) => sum + line.points, 0) !== unit.strength.current_toe_points) {
+      throw new Error("The opening HQ TOE lines do not equal current strength.");
+    }
+    const normalizedSource = validateOpeningHeadquartersSource(unit.source);
+    return {
+      unit_id: unitId,
+      side: viewerSide,
+      nation: unit.nation,
+      location,
+      source_pointer: sourcePointer,
+      scenario_scope: unit.scenario_scope,
+      characteristics: normalizedCharacteristics,
+      organization,
+      strength: {
+        status: unit.strength.status,
+        basis: unit.strength.basis,
+        current_toe_points: unit.strength.current_toe_points,
+        weapon_system_points: weapons,
+      },
+      source: normalizedSource,
+    };
+  });
+}
+
+function validateOpeningHeadquartersSource(value) {
+  if (!hasExactKeys(value, [
+    "scenario_path", "scenario_sha256", "oa_path", "oa_sha256", "characteristics_path",
+    "characteristics_sha256", "map_path", "map_sha256", "places_path", "places_sha256", "rules",
+  ])) throw new Error("Opening headquarters source pins have an unsupported shape.");
+  const expectedPaths = {
+    scenario_path: "data/scenarios/grazianis-offensive.json",
+    oa_path: "data/oa/it.json",
+    characteristics_path: "data/tables/unit-characteristics.json",
+    map_path: "data/map/hexes.json",
+    places_path: "data/map/places.json",
+  };
+  for (const [field, expected] of Object.entries(expectedPaths)) {
+    if (value[field] !== expected) throw new Error("Opening headquarters source path is unsupported.");
+  }
+  for (const field of ["scenario_sha256", "oa_sha256", "characteristics_sha256", "map_sha256", "places_sha256"]) {
+    if (typeof value[field] !== "string" || !/^[0-9a-f]{64}$/.test(value[field])) {
+      throw new Error("Opening headquarters source digest is invalid.");
+    }
+  }
+  const refs = [
+    ["CNA1979:59.2", "rules/scenarios/00-reading-scenarios.md"],
+    ["CNA1979:3.3", "rules/10-units-and-state.md"],
+    ["CNA1979:3.31", "rules/10-units-and-state.md"],
+    ["CNA1979:3.34", "rules/10-units-and-state.md"],
+    ["CNA1979:3.5", "rules/10-units-and-state.md"],
+  ];
+  if (!Array.isArray(value.rules) || value.rules.length !== refs.length) {
+    throw new Error("Opening headquarters rule pins are incomplete.");
+  }
+  const rules = value.rules.map((rule, index) => {
+    if (!hasExactKeys(rule, ["reference", "path", "sha256"]) || rule.reference !== refs[index][0] ||
+        rule.path !== refs[index][1] || typeof rule.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(rule.sha256)) {
+      throw new Error("Opening headquarters rule pin is invalid.");
+    }
+    return { reference: rule.reference, path: rule.path, sha256: rule.sha256 };
+  });
+  return {
+    scenario_path: value.scenario_path,
+    scenario_sha256: value.scenario_sha256,
+    oa_path: value.oa_path,
+    oa_sha256: value.oa_sha256,
+    characteristics_path: value.characteristics_path,
+    characteristics_sha256: value.characteristics_sha256,
+    map_path: value.map_path,
+    map_sha256: value.map_sha256,
+    places_path: value.places_path,
+    places_sha256: value.places_sha256,
+    rules,
+  };
 }
 
 function validateSetupCoverage(value) {
@@ -501,8 +675,9 @@ function validateFirstLineTruckSplits(value, viewerSide, requirements, fixedGrou
 /** Validate and copy a deliberately small local hotseat handoff snapshot. */
 export function parseHotseatSideView(value, requestedSide) {
   if (!SIDES.has(requestedSide)) throw new Error("Choose a side before loading a local snapshot.");
-  const v6 = isRecord(value) && value.schema === "cna-local-hotseat-view/v6";
-  const v5OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v5" || v6);
+  const v7 = isRecord(value) && value.schema === "cna-local-hotseat-view/v7";
+  const v6OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v6" || v7);
+  const v5OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v5" || v6OrLater);
   const rootKeys = [
     "schema", "viewer_side", "phase", "started", "start_eligible", "own", "opponent_readiness",
   ];
@@ -630,8 +805,8 @@ export function recordedFixedGroupExcerpts(snapshot) {
 export function prepareFirstLineTruckCommand(snapshot, selectedSide, requirementId, value, requestId) {
   if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
   const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
-  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6") || !verifiedShape.session_binding) {
-    throw new Error("Load a current compiled v5 or v6 snapshot for the selected side first.");
+  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6" && verifiedShape.schema !== "cna-local-hotseat-view/v7") || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v5, v6, or v7 snapshot for the selected side first.");
   }
   const split = verifiedShape.own.first_line_truck_splits.find((candidate) => candidate.requirement_id === requirementId);
   if (!split || split.recorded_value !== null || !split.choices.some((choice) => choice.value === value)) {

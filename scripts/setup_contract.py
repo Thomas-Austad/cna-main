@@ -41,10 +41,11 @@ CONTRACT_SCHEMA_VERSION = 1
 CONTRACT_KIND = "cna.setup.fixed-single-unit.v1"
 SELECTION_CONTRACT_SCHEMA_VERSION = 2
 SELECTION_CONTRACT_KIND = "cna.setup.direct-fixed-single-unit-selection.v2"
-HOTSEAT_CONTRACT_SCHEMA_VERSION = 8
-HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-and-truck-splits.v8"
+HOTSEAT_CONTRACT_SCHEMA_VERSION = 9
+HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-and-opening-hq.v9"
 HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION = 1
 HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 1
+HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION = 1
 HOTSEAT_FIRST_LINE_TRUCK_SPLIT_SCHEMA_VERSION = 1
 HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 2
 LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 1
@@ -54,6 +55,8 @@ LEGACY_HOTSEAT_V6_KIND = (
 )
 LEGACY_HOTSEAT_V7_SCHEMA_VERSION = 7
 LEGACY_HOTSEAT_V7_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7"
+LEGACY_HOTSEAT_V8_SCHEMA_VERSION = 8
+LEGACY_HOTSEAT_V8_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-and-truck-splits.v8"
 LEGACY_HOTSEAT_V5_SCHEMA_VERSION = 5
 LEGACY_HOTSEAT_V5_KIND = (
     "cna.setup.two-side-fixed-selection-groups-and-initial-units.v5"
@@ -1200,6 +1203,15 @@ def _derive_hotseat_contract(
         side_inputs["axis"]["requirements"],
         root=root,
     )
+    opening_headquarters = _derive_opening_headquarters(
+        selection,
+        scenario_record,
+        source_document,
+        bundle_manifest,
+        oa_records or {},
+        named_place_locations,
+        root=root,
+    )
     body: dict[str, Any] = {
         "schema_version": HOTSEAT_CONTRACT_SCHEMA_VERSION,
         "contract_kind": HOTSEAT_CONTRACT_KIND,
@@ -1218,6 +1230,7 @@ def _derive_hotseat_contract(
         },
         "conditional_opening_reserve_candidates": reserve_candidates,
         "first_line_truck_splits": first_line_truck_splits,
+        "opening_headquarters": opening_headquarters,
         "coverage": {
             "kind": "paired-side-fixed-single-unit-rows",
             "by_side": counts,
@@ -1240,7 +1253,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    legacy_v7 = _legacy_hotseat_v7_contract(expected)
+    legacy_v8 = _legacy_hotseat_v8_contract(expected)
+    if contract == legacy_v8:
+        return legacy_v8["contract_sha256"]
+    legacy_v7 = _legacy_hotseat_v7_contract(legacy_v8)
     if contract == legacy_v7:
         return legacy_v7["contract_sha256"]
     legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(legacy_v7)
@@ -1251,11 +1267,35 @@ def verify_hotseat_contract(
     )
 
 
-def _legacy_hotseat_v7_contract(current: dict[str, Any]) -> dict[str, Any]:
-    """Reconstruct the prior v7 projection without the new truck-split field."""
+def _legacy_hotseat_v8_contract(current: dict[str, Any]) -> dict[str, Any]:
+    """Reconstruct the exact v8 contract without the HQ opening projection."""
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v9")
+    legacy = {
+        key: value
+        for key, value in current.items()
+        if key not in {"contract_sha256", "opening_headquarters"}
+    }
+    legacy["schema_version"] = LEGACY_HOTSEAT_V8_SCHEMA_VERSION
+    legacy["contract_kind"] = LEGACY_HOTSEAT_V8_KIND
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(
+            {key: value for key, value in legacy.items() if key != "contract_sha256"}
+        )
+    )
+    return legacy
+
+
+def _legacy_hotseat_v7_contract(current: dict[str, Any]) -> dict[str, Any]:
+    """Reconstruct the prior v7 projection without the new truck-split field."""
+    if current.get("schema_version") == HOTSEAT_CONTRACT_SCHEMA_VERSION:
+        current = _legacy_hotseat_v8_contract(current)
+    if (
+        current.get("schema_version") != LEGACY_HOTSEAT_V8_SCHEMA_VERSION
+        or current.get("contract_kind") != LEGACY_HOTSEAT_V8_KIND
     ):
         raise SetupContractError("current hotseat contract is not schema v8")
     legacy = {
@@ -2032,6 +2072,277 @@ def _derive_initial_unit_projection(
     }
 
 
+def _printed_cell_projection(value: Any) -> dict[str, Any]:
+    """Preserve a chart cell without interpreting a printed mark as a number."""
+    if value is None:
+        return {"kind": "blank"}
+    if isinstance(value, int) and not isinstance(value, bool):
+        return {"kind": "numeric", "value": value}
+    if isinstance(value, str) and value and value.strip() == value:
+        return {"kind": "printed", "value": value}
+    raise SetupContractError("HQ characteristics contain an invalid printed cell")
+
+
+def _derive_opening_headquarters(
+    selection: HotseatSelection,
+    scenario_record: scenario_manifest.ScenarioRecord,
+    source_document: dict[str, Any],
+    bundle_manifest: dict[str, Any],
+    oa_records: dict[str, dict[str, Any]],
+    named_place_locations: dict[str, tuple[str, str]] | None,
+    *,
+    root: Path,
+) -> dict[str, Any]:
+    """Resolve direct HQ-counter-only openings with explicit OA strength.
+
+    This first source-backed scope is Graziani's Offensive, Land-only. It does
+    not promote the row to a setup requirement, expand OA children, derive a
+    numeric maximum from printed notation, or establish stacking legality.
+    """
+    result: dict[str, Any] = {
+        "schema_version": HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION,
+        "kind": "direct-fixed-hq-counter-only-opening-state",
+        "units": [],
+        "complete": False,
+        "start_eligible": False,
+    }
+    if (
+        selection.scenario_id != "scenario:grazianis-offensive"
+        or selection.mode != "land-only"
+    ):
+        return result
+
+    side_provenance = scenario_record.block_provenance.get("sides", {})
+    axis_provenance = (
+        side_provenance.get("axis", {}) if isinstance(side_provenance, dict) else {}
+    )
+    if (
+        scenario_record.scenario_id != selection.scenario_id
+        or axis_provenance.get("deployments") != selection.scenario_id
+    ):
+        return result
+
+    placements_by_unit: dict[str, list[tuple[int, int, dict[str, Any], str]]] = {}
+    unit_counts: dict[str, int] = {}
+    for side in sorted(SIDES):
+        side_document = source_document.get("sides", {}).get(side)
+        rows = (
+            side_document.get("deployments")
+            if isinstance(side_document, dict)
+            else None
+        )
+        if not isinstance(rows, list):
+            continue
+        for row_index, row in enumerate(rows):
+            units = row.get("units") if isinstance(row, dict) else None
+            if not isinstance(units, list):
+                continue
+            for unit_index, unit in enumerate(units):
+                unit_id = unit.get("unit") if isinstance(unit, dict) else None
+                if not isinstance(unit_id, str) or UNIT_ID.fullmatch(unit_id) is None:
+                    continue
+                unit_counts[unit_id] = unit_counts.get(unit_id, 0) + 1
+                if side == "axis" and unit.get("alone") is True:
+                    pointer = (
+                        f"/sides/{side}/deployments/{row_index}/units/{unit_index}"
+                    )
+                    placements_by_unit.setdefault(unit_id, []).append(
+                        (row_index, unit_index, row, pointer)
+                    )
+
+    scenario_path = str(_safe_source_path(scenario_record.source_file))
+    scenario_ledger = _ledger_record(bundle_manifest, scenario_path)
+    oa_path = "data/oa/it.json"
+    _oa_bytes, oa_ledger = _verified_bundle_bytes(
+        bundle_manifest, root, oa_path, "Italian organization table"
+    )
+    characteristics_path = "data/tables/unit-characteristics.json"
+    _characteristics_bytes, characteristics_ledger = _verified_bundle_bytes(
+        bundle_manifest, root, characteristics_path, "unit characteristics table"
+    )
+    map_path = MAP_HEXES_PATH
+    _map_bytes, map_ledger = _verified_bundle_bytes(
+        bundle_manifest, root, map_path, "map hex catalog"
+    )
+    places_path = MAP_PLACES_PATH
+    _places_bytes, places_ledger = _verified_bundle_bytes(
+        bundle_manifest, root, places_path, "named-place catalog"
+    )
+    rule_paths = [
+        ("CNA1979:59.2", "rules/scenarios/00-reading-scenarios.md"),
+        ("CNA1979:3.3", "rules/10-units-and-state.md"),
+        ("CNA1979:3.31", "rules/10-units-and-state.md"),
+        ("CNA1979:3.34", "rules/10-units-and-state.md"),
+        ("CNA1979:3.5", "rules/10-units-and-state.md"),
+    ]
+    rule_sources: list[dict[str, str]] = []
+    for reference, source_path in rule_paths:
+        _rule_bytes, ledger = _verified_bundle_bytes(
+            bundle_manifest, root, source_path, "headquarters source rule"
+        )
+        rule_sources.append(
+            {"reference": reference, "path": source_path, "sha256": ledger["sha256"]}
+        )
+
+    projections: list[dict[str, Any]] = []
+    for unit_id, placements in sorted(placements_by_unit.items()):
+        if len(placements) != 1 or unit_counts.get(unit_id) != 1:
+            continue
+        _row_index, _unit_index, row, pointer = placements[0]
+        unit_items = row.get("units")
+        placement = row.get("placement")
+        if not isinstance(unit_items, list) or not isinstance(placement, dict):
+            continue
+        unit_item = next(
+            (
+                item
+                for item in unit_items
+                if isinstance(item, dict) and item.get("unit") == unit_id
+            ),
+            None,
+        )
+        if unit_item is None or set(unit_item) != {"unit", "alone"}:
+            continue
+        location_id: str | None = None
+        if (
+            set(placement) == {"hexes"}
+            and isinstance(placement["hexes"], list)
+            and len(placement["hexes"]) == 1
+            and isinstance(placement["hexes"][0], str)
+            and HEX_ID.fullmatch(placement["hexes"][0])
+        ):
+            location_id = placement["hexes"][0]
+        elif (
+            set(placement) == {"place"}
+            and isinstance(placement["place"], str)
+            and named_place_locations is not None
+            and placement["place"] in named_place_locations
+        ):
+            location_id = named_place_locations[placement["place"]][1]
+        if location_id is None:
+            continue
+
+        record = oa_records.get(unit_id)
+        if not isinstance(record, dict):
+            continue
+        payload = record.get("payload")
+        characteristics = record.get("characteristics")
+        weapon_refs = record.get("weapon_refs")
+        toe = payload.get("toe") if isinstance(payload, dict) else None
+        if (
+            record.get("nation") != "it"
+            or record.get("source_file") != oa_path
+            or record.get("special_kind") is not None
+            or not isinstance(payload, dict)
+            or payload.get("arrives") != "deployed"
+            or payload.get("parent") is not None
+            or not isinstance(payload.get("id_code"), str)
+            or not isinstance(payload.get("echelon"), str)
+            or not payload["echelon"]
+            or not isinstance(characteristics, dict)
+            or characteristics.get("unit_type") != "Headquarters"
+            or characteristics.get("equivalent") != "hq"
+            or "max_toe" not in characteristics
+            or "cpa" not in characteristics
+            or "assign_note" not in characteristics
+            or not isinstance(toe, list)
+            or not toe
+            or not isinstance(weapon_refs, list)
+            or len(weapon_refs) != len(toe)
+        ):
+            continue
+
+        current_toe_points = 0
+        resolved_weapons: list[dict[str, Any]] = []
+        for line, reference in zip(toe, weapon_refs, strict=True):
+            if (
+                not isinstance(line, dict)
+                or set(line) != {"weapon", "points"}
+                or not isinstance(line.get("weapon"), str)
+                or not isinstance(line.get("points"), int)
+                or isinstance(line.get("points"), bool)
+                or line["points"] <= 0
+                or not isinstance(reference, dict)
+                or reference.get("source_name") != line["weapon"]
+                or not isinstance(reference.get("weapon_id"), str)
+                or not reference["weapon_id"].startswith("weapon:it:")
+                or reference.get("points") != line["points"]
+                or reference.get("disposition") != "resolved"
+            ):
+                resolved_weapons = []
+                break
+            current_toe_points += line["points"]
+            resolved_weapons.append(
+                {"weapon_id": reference["weapon_id"], "points": line["points"]}
+            )
+        if not resolved_weapons or current_toe_points <= 0:
+            continue
+
+        rating_fields = (
+            "anti_air",
+            "barrage",
+            "anti_armour",
+            "vulnerability",
+            "armour_protection",
+            "close_assault_offence",
+            "close_assault_defence",
+        )
+        if any(field not in characteristics for field in rating_fields):
+            continue
+        projections.append(
+            {
+                "unit_id": unit_id,
+                "side": "axis",
+                "nation": "it",
+                "location_id": location_id,
+                "source_pointer": pointer,
+                "scenario_scope": "headquarters-counter-only",
+                "characteristics": {
+                    "id_code": payload["id_code"],
+                    "reference": f"unit-characteristics:it:{payload['id_code']}",
+                    "unit_type": characteristics["unit_type"],
+                    "equivalent": characteristics["equivalent"],
+                    "echelon": payload["echelon"],
+                    "cpa": _printed_cell_projection(characteristics["cpa"]),
+                    "combat_ratings": {
+                        field: _printed_cell_projection(characteristics[field])
+                        for field in rating_fields
+                    },
+                    "maximum_toe": _printed_cell_projection(characteristics["max_toe"]),
+                    "assignment_note": characteristics["assign_note"],
+                },
+                "organization": {
+                    "assigned_parent": payload.get("parent"),
+                    "formation_id": record.get("formation_id"),
+                    "included_unit_ids": [unit_id],
+                    "included_subordinate_unit_ids": [],
+                },
+                "strength": {
+                    "status": "explicit-current",
+                    "basis": "oa-explicit-toe-lines",
+                    "current_toe_points": current_toe_points,
+                    "weapon_system_points": resolved_weapons,
+                },
+                "source": {
+                    "scenario_path": scenario_path,
+                    "scenario_sha256": scenario_ledger["sha256"],
+                    "oa_path": oa_path,
+                    "oa_sha256": oa_ledger["sha256"],
+                    "characteristics_path": characteristics_path,
+                    "characteristics_sha256": characteristics_ledger["sha256"],
+                    "map_path": map_path,
+                    "map_sha256": map_ledger["sha256"],
+                    "places_path": places_path,
+                    "places_sha256": places_ledger["sha256"],
+                    "rules": rule_sources,
+                },
+            }
+        )
+
+    result["units"] = projections
+    return result
+
+
 def _resolve_hotseat_initial_units(
     contract: dict[str, Any], bundle: dict[str, Any], root: Path
 ) -> dict[str, Any]:
@@ -2042,6 +2353,7 @@ def _resolve_hotseat_initial_units(
         contract.get("schema_version")
         not in {
             HOTSEAT_CONTRACT_SCHEMA_VERSION,
+            LEGACY_HOTSEAT_V8_SCHEMA_VERSION,
             LEGACY_HOTSEAT_V6_SCHEMA_VERSION,
             LEGACY_HOTSEAT_V5_SCHEMA_VERSION,
         }
@@ -2213,7 +2525,11 @@ def _resolve_hotseat_initial_supplies(
     contract_sha = contract.get("contract_sha256")
     if (
         contract.get("schema_version")
-        not in {HOTSEAT_CONTRACT_SCHEMA_VERSION, LEGACY_HOTSEAT_V6_SCHEMA_VERSION}
+        not in {
+            HOTSEAT_CONTRACT_SCHEMA_VERSION,
+            LEGACY_HOTSEAT_V8_SCHEMA_VERSION,
+            LEGACY_HOTSEAT_V6_SCHEMA_VERSION,
+        }
         or contract.get("initial_supply_state_schema_version")
         != HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
         or not isinstance(selection, dict)
@@ -2625,6 +2941,7 @@ def _produce_hotseat_from_project(
         characteristic = characteristics.get((oa_record.nation, code))
         oa_records[oa_record.unit_id] = {
             "nation": oa_record.nation,
+            "formation_id": oa_record.formation_id,
             "parent": oa_record.payload.get("parent"),
             "arrives": oa_record.payload.get("arrives"),
             "payload": oa_record.payload,
@@ -2924,11 +3241,14 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
-                legacy_v7 = _legacy_hotseat_v7_contract(computed)
+                legacy_v8 = _legacy_hotseat_v8_contract(computed)
+                legacy_v7 = _legacy_hotseat_v7_contract(legacy_v8)
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_v7:
+                if submitted == legacy_v8:
+                    verified = legacy_v8
+                elif submitted == legacy_v7:
                     verified = legacy_v7
                 elif legacy_v7_reserve is not None and submitted == legacy_v7_reserve:
                     verified = legacy_v7_reserve
@@ -2968,6 +3288,7 @@ def main(argv: list[str] | None = None) -> int:
                 cells, map_record = _resolve_hotseat_map_cells(verified, bundle, ROOT)
                 if verified["schema_version"] in {
                     HOTSEAT_CONTRACT_SCHEMA_VERSION,
+                    LEGACY_HOTSEAT_V8_SCHEMA_VERSION,
                     LEGACY_HOTSEAT_V6_SCHEMA_VERSION,
                     LEGACY_HOTSEAT_V5_SCHEMA_VERSION,
                 }:
@@ -2985,6 +3306,7 @@ def main(argv: list[str] | None = None) -> int:
                     }
                 if verified["schema_version"] in {
                     HOTSEAT_CONTRACT_SCHEMA_VERSION,
+                    LEGACY_HOTSEAT_V8_SCHEMA_VERSION,
                     LEGACY_HOTSEAT_V6_SCHEMA_VERSION,
                 }:
                     initial_supplies = _resolve_hotseat_initial_supplies(
