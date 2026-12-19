@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use cna_clock::event_log::canonical_state_hash;
 use cna_runtime::source_setup_contract::verify_setup_hotseat_contract;
 use serde_json::Value;
 
@@ -481,6 +482,7 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         .iter()
         .find(|requirement| requirement.side == "cw")
         .expect("validated selection contains a Commonwealth row");
+    let initial_missing_count = selection.requirements.len() + verified_contract.groups().len();
     let save_dir = temporary.path().join("two-side-session");
 
     let initialized = invoke_hotseat(
@@ -496,13 +498,148 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     assert!(initialized_output.contains("complete=false start_eligible=false"));
     assert!(initialized_output.contains("axis="));
     assert!(initialized_output.contains("cw="));
+    assert!(initialized_output.contains(&format!("missing_count={initial_missing_count}")));
     assert!(initialized_output.contains(&format!(
         "map_lookup=verified typed_cells={}",
         verified_contract.map_cells().len()
     )));
-    assert!(initialized_output.contains(&format!("side=axis id={}", axis_requirement.id)));
-    assert!(initialized_output.contains(&format!("side=cw id={}", cw_requirement.id)));
+    assert_hotseat_output_redacted(&initialized_output, &contract_document);
     let initial_bytes = capture_tree(&save_dir).expect("capture initialized hotseat save");
+
+    let snapshot_relative = initial_bytes
+        .keys()
+        .find(|path| path.file_name().is_some_and(|name| name == "snapshot.json"))
+        .expect("initialized save contains a committed snapshot")
+        .clone();
+    let snapshot: Value = serde_json::from_slice(&initial_bytes[&snapshot_relative])
+        .expect("parse initial session snapshot");
+    let initial_units = snapshot["initial_state"]["policy"]["initial_units"]
+        .as_array()
+        .expect("typed initial-unit state is persisted in the policy");
+    assert!(
+        !initial_units.is_empty(),
+        "selected validated catalog should resolve at least one explicit understrength unit"
+    );
+    assert_eq!(
+        initial_units,
+        snapshot["state"]["policy"]["initial_units"]
+            .as_array()
+            .expect("current state carries the same immutable source roster")
+    );
+    let mut saw_understrength = false;
+    for unit in initial_units {
+        let unit_id = unit["state"]["runtime_id"]
+            .as_str()
+            .expect("typed initial unit runtime ID");
+        assert!(
+            !initialized_output.contains(unit_id),
+            "hotseat status must not expose concrete unit identities"
+        );
+        let side = unit["state"]["side"]
+            .as_str()
+            .expect("typed initial unit side");
+        let location = unit["state"]["location"]["location"]["id"]
+            .as_str()
+            .expect("typed initial unit map hex");
+        let requirement = contract_document["side_inputs"][side]["requirements"]
+            .as_array()
+            .expect("source side requirements")
+            .iter()
+            .find(|requirement| requirement["unit_id"].as_str() == Some(unit_id))
+            .expect("initial unit is a source-verified fixed requirement");
+        assert_eq!(requirement["location"]["id"].as_str(), Some(location));
+        assert_eq!(
+            requirement["source_pointer"].as_str(),
+            unit["source_pointer"].as_str()
+        );
+        assert!(expected_locations.contains(location));
+        assert!(source_map["hexes"]
+            .as_array()
+            .expect("map cells")
+            .iter()
+            .any(|cell| cell["id"].as_str() == Some(location)));
+        let current = unit["strength"]["current_toe_points"]
+            .as_u64()
+            .expect("explicit starting TOE points");
+        let maximum = unit["characteristics"]["maximum_toe_points"]
+            .as_u64()
+            .expect("separate maximum TOE points");
+        assert!(current > 0 && current <= maximum);
+        assert_eq!(
+            unit["strength"]["basis"].as_str(),
+            Some("oa-understrength-mark")
+        );
+        assert_eq!(
+            unit["weapon_system_points_status"].as_str(),
+            Some("not-derived")
+        );
+        assert_eq!(unit["weapon_system_points"].as_array().map(Vec::len), Some(0));
+        assert_eq!(unit["organization"]["assigned_parent"], Value::Null);
+        saw_understrength |= current < maximum;
+    }
+    assert!(saw_understrength, "maximum TOE must not be used as current TOE");
+
+    let tampered_save = temporary.path().join("tampered-initial-unit");
+    for (relative, bytes) in &initial_bytes {
+        let path = tampered_save.join(relative);
+        fs::create_dir_all(path.parent().expect("captured path has parent"))
+            .expect("create tampered-save parent");
+        fs::write(path, bytes).expect("copy disposable initial save");
+    }
+    let generation_relative = snapshot_relative
+        .parent()
+        .expect("snapshot is inside generation")
+        .to_path_buf();
+    let generation_path = tampered_save.join(&generation_relative);
+    let mut forged: Value = serde_json::from_slice(
+        &fs::read(generation_path.join("snapshot.json")).expect("read copied snapshot"),
+    )
+    .expect("parse copied snapshot");
+    let first_initial = &mut forged["initial_state"]["policy"]["initial_units"][0]
+        ["strength"]["current_toe_points"];
+    let original_current = first_initial.as_u64().expect("initial current TOE");
+    let changed_current = original_current + 1;
+    *first_initial = Value::from(changed_current);
+    forged["state"]["policy"]["initial_units"][0]["strength"]["current_toe_points"] =
+        Value::from(changed_current);
+    forged["state_hash"] = Value::String(
+        canonical_state_hash(&forged["state"]).expect("rehash forged current state"),
+    );
+    let version = forged["version"].as_u64().expect("snapshot version");
+    let snapshot_digest = canonical_state_hash(&forged).expect("rehash forged snapshot");
+    let digest_suffix = snapshot_digest
+        .strip_prefix("sha256:")
+        .expect("canonical hash has SHA-256 prefix");
+    let new_generation_name = format!("save-{version:020}-{digest_suffix}");
+    let new_generation_path = tampered_save.join(&new_generation_name);
+    fs::rename(&generation_path, &new_generation_path)
+        .expect("publish well-formed tampered generation in disposable save");
+    fs::write(
+        new_generation_path.join("snapshot.json"),
+        serde_json::to_vec(&forged).expect("encode tampered snapshot"),
+    )
+    .expect("write tampered snapshot");
+    fs::write(
+        new_generation_path.join("COMMITTED"),
+        format!("format=1\nversion={version}\ndigest={snapshot_digest}\n"),
+    )
+    .expect("write matching marker for semantic tamper test");
+    let tampered_before_open = capture_tree(&tampered_save).expect("capture tampered save");
+    let conflicting_initial_state = invoke_hotseat(
+        &tampered_save,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_failure_contains(
+        &conflicting_initial_state,
+        "saved setup policy differs from the requested immutable policy",
+    );
+    assert_eq!(
+        capture_tree(&tampered_save).expect("capture after conflicting current-state rejection"),
+        tampered_before_open
+    );
 
     let wrong_owner = invoke_hotseat(
         &save_dir,
@@ -579,12 +716,9 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     );
     assert_success(&axis_record, "record an Axis setup fact");
     let axis_output = String::from_utf8_lossy(&axis_record.stdout);
+    assert_hotseat_output_redacted(&axis_output, &contract_document);
     assert!(axis_output.contains("accepted version=1 phase=session.setup started=false"));
-    assert!(
-        missing_value(&axis_output)
-            .split(',')
-            .any(|value| value == cw_requirement.id)
-    );
+    assert!(axis_output.contains(&format!("missing_count={}", initial_missing_count - 1)));
 
     let cw_record = invoke_hotseat(
         &save_dir,
@@ -601,17 +735,9 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     );
     assert_success(&cw_record, "record a Commonwealth setup fact");
     let accepted_output = String::from_utf8_lossy(&cw_record.stdout);
+    assert_hotseat_output_redacted(&accepted_output, &contract_document);
     assert!(accepted_output.contains("accepted version=2 phase=session.setup started=false"));
-    assert!(
-        !missing_value(&accepted_output)
-            .split(',')
-            .any(|value| value == axis_requirement.id)
-    );
-    assert!(
-        !missing_value(&accepted_output)
-            .split(',')
-            .any(|value| value == cw_requirement.id)
-    );
+    assert!(accepted_output.contains(&format!("missing_count={}", initial_missing_count - 2)));
     let accepted_bytes = capture_tree(&save_dir).expect("capture paired-side records");
 
     let reopened = invoke_hotseat(
@@ -628,8 +754,8 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         "map_lookup=verified typed_cells={}",
         verified_contract.map_cells().len()
     )));
-    assert!(reopened_output.contains(&format!("side=axis id={}", axis_requirement.id)));
-    assert!(reopened_output.contains(&format!("side=cw id={}", cw_requirement.id)));
+    assert_hotseat_output_redacted(&reopened_output, &contract_document);
+    assert!(reopened_output.contains(&format!("missing_count={}", initial_missing_count - 2)));
     assert_eq!(state_hash(&accepted_output), state_hash(&reopened_output));
     assert_eq!(
         capture_tree(&save_dir).expect("capture after paired-side reopen"),
@@ -724,6 +850,24 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
         contract["fixed_groups"]["start_eligible"].as_bool(),
         Some(false)
     );
+    let total_requirement_count = ["axis", "cw"]
+        .iter()
+        .map(|side| {
+            contract["side_inputs"][*side]["requirements"]
+                .as_array()
+                .expect("side requirement list")
+                .len()
+        })
+        .sum::<usize>()
+        + ["axis", "cw"]
+            .iter()
+            .map(|side| {
+                contract["fixed_groups"]["by_side"][*side]
+                    .as_array()
+                    .expect("side group list")
+                    .len()
+            })
+            .sum::<usize>();
 
     let save_dir = temporary.path().join("fixed-group-session");
     let initialized = invoke_hotseat_with_identity(
@@ -735,9 +879,9 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
         &[],
     );
     assert_success(&initialized, "initialize fixed-group session");
-    assert!(
-        String::from_utf8_lossy(&initialized.stdout)
-            .contains(&format!("side={} id={}", group.side, group.id))
+    assert_hotseat_output_redacted(
+        &String::from_utf8_lossy(&initialized.stdout),
+        &contract,
     );
     let initial_bytes = capture_tree(&save_dir).expect("capture initialized group session");
 
@@ -802,12 +946,12 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
     );
     assert_success(&accepted, "record complete fixed group at its declared hex");
     let accepted_output = String::from_utf8_lossy(&accepted.stdout);
+    assert_hotseat_output_redacted(&accepted_output, &contract);
     assert!(accepted_output.contains("accepted version=1 phase=session.setup started=false"));
-    assert!(
-        !missing_value(&accepted_output)
-            .split(',')
-            .any(|id| id == group.id)
-    );
+    assert!(accepted_output.contains(&format!(
+        "missing_count={}",
+        total_requirement_count - 1
+    )));
     let accepted_bytes = capture_tree(&save_dir).expect("capture fixed-group record");
 
     let mut mismatched_map_contract: Value =
@@ -852,7 +996,7 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
     );
     assert_success(&reopened, "reopen fixed-group session in a fresh process");
     let reopened_output = String::from_utf8_lossy(&reopened.stdout);
-    assert!(reopened_output.contains(&format!("side={} id={}", group.side, group.id)));
+    assert_hotseat_output_redacted(&reopened_output, &contract);
     assert_eq!(state_hash(&accepted_output), state_hash(&reopened_output));
     assert_eq!(
         capture_tree(&save_dir).expect("capture after fixed-group reopen"),
@@ -938,6 +1082,49 @@ struct SelectionRequirement {
     id: String,
     unit: String,
     value: String,
+}
+
+fn assert_hotseat_output_redacted(output: &str, contract: &Value) {
+    assert!(!output.contains("verified_requirement"));
+    assert!(!output.contains("verified_group"));
+    assert!(!output.contains("fixed_location="));
+    assert!(!output.contains("current_toe_points"));
+    assert!(!output.contains("maximum_toe_points"));
+    for side in ["axis", "cw"] {
+        let requirements = contract["side_inputs"][side]["requirements"]
+            .as_array()
+            .expect("side requirements");
+        for requirement in requirements {
+            for value in [
+                requirement["unit_id"].as_str().expect("unit ID"),
+                requirement["location"]["id"].as_str().expect("fixed hex"),
+            ] {
+                assert!(
+                    !output.contains(value),
+                    "paired hotseat status must not reveal unit identities or locations"
+                );
+            }
+        }
+        let groups = contract["fixed_groups"]["by_side"][side]
+            .as_array()
+            .expect("fixed groups");
+        for group in groups {
+            assert!(
+                !output.contains(group["id"].as_str().expect("group ID")),
+                "paired hotseat status must not reveal group identities"
+            );
+            assert!(
+                !output.contains(group["location"]["id"].as_str().expect("group hex")),
+                "paired hotseat status must not reveal group locations"
+            );
+            for unit in group["unit_ids"].as_array().expect("group unit IDs") {
+                assert!(
+                    !output.contains(unit.as_str().expect("unit ID")),
+                    "paired hotseat status must not reveal group members"
+                );
+            }
+        }
+    }
 }
 
 struct MultiSelection {

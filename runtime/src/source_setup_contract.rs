@@ -12,19 +12,26 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use cna_clock::entities::{HexId, LocationNode, LocationNodeRegistry, UnitLocation};
+use cna_clock::entities::{
+    HexId, LocationNode, LocationNodeRegistry, NationId, RuntimeUnitId, SideId, UnitDefinitionId,
+    UnitLocation, UnitRegistry, UnitState,
+};
 use cna_clock::event_log::{BundleIdentity, canonical_state_hash};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const CONTRACT_VERSION: u64 = 1;
 const CONTRACT_KIND: &str = "cna.setup.fixed-single-unit.v1";
 const SELECTION_CONTRACT_VERSION: u64 = 2;
 const SELECTION_CONTRACT_KIND: &str = "cna.setup.direct-fixed-single-unit-selection.v2";
-const HOTSEAT_CONTRACT_VERSION: u64 = 4;
-const HOTSEAT_CONTRACT_KIND: &str = "cna.setup.two-side-fixed-selection-and-groups.v4";
-const LEGACY_HOTSEAT_CONTRACT_VERSION: u64 = 3;
-const LEGACY_HOTSEAT_CONTRACT_KIND: &str = "cna.setup.two-side-fixed-selection.v3";
+const HOTSEAT_CONTRACT_VERSION: u64 = 5;
+const HOTSEAT_CONTRACT_KIND: &str =
+    "cna.setup.two-side-fixed-selection-groups-and-initial-units.v5";
+const HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION: u64 = 1;
+const LEGACY_HOTSEAT_V4_VERSION: u64 = 4;
+const LEGACY_HOTSEAT_V4_KIND: &str = "cna.setup.two-side-fixed-selection-and-groups.v4";
+const LEGACY_HOTSEAT_V3_VERSION: u64 = 3;
+const LEGACY_HOTSEAT_V3_KIND: &str = "cna.setup.two-side-fixed-selection.v3";
 const MODE_MATRIX_PATH: &str = "docs/planning/Product_Scope_Matrix.md";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +67,7 @@ pub struct VerifiedSetupRequirement {
     id: String,
     unit_id: String,
     location_id: String,
+    source_pointer: String,
 }
 
 impl VerifiedSetupRequirement {
@@ -73,6 +81,10 @@ impl VerifiedSetupRequirement {
 
     pub fn location_id(&self) -> &str {
         &self.location_id
+    }
+
+    pub fn source_pointer(&self) -> &str {
+        &self.source_pointer
     }
 }
 
@@ -99,6 +111,8 @@ pub struct VerifiedSetupHotseat {
     contract_sha256: String,
     bundle_identity: BundleIdentity,
     map_cells: Vec<VerifiedMapCell>,
+    initial_unit_state_schema_version: Option<u64>,
+    initial_units: Vec<VerifiedInitialUnit>,
 }
 
 /// A typed map cell resolved from the same verified content bundle as a
@@ -108,6 +122,93 @@ pub struct VerifiedSetupHotseat {
 pub struct VerifiedMapCell {
     id: HexId,
     terrain: String,
+}
+
+/// A source-derived typed starting unit. The current TOE count is distinct
+/// from the characteristic chart's maximum, and this projection does not
+/// establish terrain legality, stacking, or combat effects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VerifiedInitialUnit {
+    state: UnitState,
+    source_pointer: String,
+    characteristics: VerifiedInitialCharacteristics,
+    organization: VerifiedInitialOrganization,
+    strength: VerifiedInitialStrength,
+    weapon_system_points_status: VerifiedWeaponSystemPointsStatus,
+    weapon_system_points: Vec<VerifiedInitialWeaponPoints>,
+    source: VerifiedInitialUnitSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerifiedInitialCharacteristics {
+    id_code: String,
+    reference: String,
+    unit_type: String,
+    equivalent: String,
+    maximum_toe_points: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerifiedInitialOrganization {
+    chart_slots_filled: Vec<String>,
+    infantry_type: String,
+    assigned_parent: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerifiedInitialStrength {
+    basis: VerifiedInitialStrengthBasis,
+    current_toe_points: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum VerifiedInitialStrengthBasis {
+    OaUnderstrengthMark,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum VerifiedWeaponSystemPointsStatus {
+    NotDerived,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerifiedInitialWeaponPoints {
+    weapon_id: String,
+    points: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerifiedInitialUnitSource {
+    oa_path: String,
+    oa_sha256: String,
+    characteristics_path: String,
+    characteristics_sha256: String,
+}
+
+impl VerifiedInitialUnit {
+    pub(crate) fn state(&self) -> &UnitState {
+        &self.state
+    }
+
+    pub(crate) fn maximum_toe_points(&self) -> u32 {
+        self.characteristics.maximum_toe_points
+    }
+
+    pub(crate) fn current_toe_points(&self) -> u32 {
+        self.strength.current_toe_points
+    }
+
+    pub(crate) fn source_pointer(&self) -> &str {
+        &self.source_pointer
+    }
 }
 
 impl VerifiedMapCell {
@@ -147,6 +248,14 @@ impl VerifiedSetupHotseat {
 
     pub fn map_cells(&self) -> &[VerifiedMapCell] {
         &self.map_cells
+    }
+
+    pub fn initial_unit_state_schema_version(&self) -> Option<u64> {
+        self.initial_unit_state_schema_version
+    }
+
+    pub(crate) fn initial_units(&self) -> &[VerifiedInitialUnit] {
+        &self.initial_units
     }
 
     pub(crate) fn document(&self) -> &Value {
@@ -385,6 +494,8 @@ struct HotseatContractDocument {
     side_inputs: BTreeMap<String, Value>,
     #[serde(default)]
     fixed_groups: Option<HotseatFixedGroups>,
+    #[serde(default)]
+    initial_unit_state_schema_version: Option<u64>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -394,6 +505,75 @@ struct HotseatContractDocument {
 struct HotseatVerificationEnvelope {
     contract: Value,
     map: HotseatMapResolution,
+    initial_units: HotseatInitialUnitsResolution,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatInitialUnitsResolution {
+    schema_version: u64,
+    scenario_id: String,
+    mode: String,
+    contract_sha256: String,
+    bundle_id: String,
+    units: Vec<HotseatInitialUnitDocument>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatInitialUnitDocument {
+    unit_id: String,
+    side: String,
+    nation: String,
+    location_id: String,
+    source_pointer: String,
+    characteristics: HotseatInitialCharacteristicsDocument,
+    organization: HotseatInitialOrganizationDocument,
+    strength: HotseatInitialStrengthDocument,
+    weapon_system_points_status: String,
+    weapon_system_points: Vec<HotseatInitialWeaponPointsDocument>,
+    source: HotseatInitialUnitSourceDocument,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatInitialCharacteristicsDocument {
+    id_code: String,
+    reference: String,
+    unit_type: String,
+    equivalent: String,
+    maximum_toe_points: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatInitialOrganizationDocument {
+    chart_slots_filled: Vec<String>,
+    infantry_type: String,
+    assigned_parent: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatInitialStrengthDocument {
+    basis: String,
+    current_toe_points: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatInitialWeaponPointsDocument {
+    weapon_id: String,
+    points: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatInitialUnitSourceDocument {
+    oa_path: String,
+    oa_sha256: String,
+    characteristics_path: String,
+    characteristics_sha256: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -615,7 +795,175 @@ pub fn verify_setup_hotseat_contract(
         .map_err(|error| format!("verified hotseat output has an invalid shape: {error}"))?;
     let mut verified = validate_hotseat_contract_document(parsed, document, scenario_id, mode)?;
     verified.map_cells = validate_hotseat_map_resolution(envelope.map, &verified)?;
+    verified.initial_units = validate_hotseat_initial_units(
+        envelope.initial_units,
+        &verified,
+        &verified.map_cells,
+    )?;
     Ok(verified)
+}
+
+fn validate_hotseat_initial_units(
+    resolution: HotseatInitialUnitsResolution,
+    contract: &VerifiedSetupHotseat,
+    map_cells: &[VerifiedMapCell],
+) -> Result<Vec<VerifiedInitialUnit>, String> {
+    if resolution.scenario_id != contract.scenario_id
+        || resolution.mode != contract.mode
+        || resolution.contract_sha256 != contract.contract_sha256
+        || resolution.bundle_id != contract.bundle_identity.bundle_id()
+    {
+        return Err("hotseat initial-unit binding mismatch".to_owned());
+    }
+
+    match contract.initial_unit_state_schema_version {
+        None if resolution.schema_version == 0 && resolution.units.is_empty() => {
+            return Ok(Vec::new());
+        }
+        Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION)
+            if resolution.schema_version == HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION => {}
+        _ => return Err("hotseat initial-unit state schema is unsupported".to_owned()),
+    }
+
+    let mut verified_units = Vec::with_capacity(resolution.units.len());
+    let mut registry = UnitRegistry::default();
+    let location_registry = LocationNodeRegistry::new(
+        map_cells
+            .iter()
+            .map(|cell| LocationNode::Hex(cell.id.clone())),
+    )
+    .map_err(|error| format!("cannot build initial-unit map registry: {error}"))?;
+    let mut seen = BTreeSet::new();
+
+    for unit in resolution.units {
+        let requirement = contract
+            .selections
+            .iter()
+            .flat_map(|selection| selection.requirements.iter())
+            .find(|requirement| requirement.unit_id == unit.unit_id)
+            .ok_or_else(|| "initial unit is not a verified fixed requirement".to_owned())?;
+        let nation = unit
+            .unit_id
+            .strip_prefix("unit:")
+            .and_then(|value| value.split_once(':'))
+            .map(|(nation, _)| nation)
+            .ok_or_else(|| "initial unit identity is malformed".to_owned())?;
+        let expected_side = match nation {
+            "cw" => "cw",
+            "de" | "it" => "axis",
+            _ => return Err("initial unit has an unsupported nation".to_owned()),
+        };
+        let expected_oa_path = format!("data/oa/{nation}.json");
+        let expected_characteristics_reference = format!(
+            "unit-characteristics:{nation}:{}",
+            unit.characteristics.id_code
+        );
+        let expected_location = HexId::new(unit.location_id.clone())
+            .map_err(|error| format!("initial unit has an invalid hex: {error}"))?;
+        let node = LocationNode::Hex(expected_location.clone());
+        if !seen.insert(unit.unit_id.clone())
+            || unit.side != expected_side
+            || unit.side != requirement_side(contract, requirement)
+            || unit.location_id != requirement.location_id
+            || unit.source_pointer != requirement.source_pointer
+            || unit.nation != nation
+            || unit.characteristics.reference != expected_characteristics_reference
+            || unit.characteristics.id_code.is_empty()
+            || unit.characteristics.unit_type.is_empty()
+            || unit.characteristics.equivalent.is_empty()
+            || unit.characteristics.maximum_toe_points == 0
+            || unit.strength.current_toe_points == 0
+            || unit.strength.current_toe_points > unit.characteristics.maximum_toe_points
+            || unit.strength.basis != "oa-understrength-mark"
+            || unit.organization.chart_slots_filled.len() != 1
+            || unit.organization.chart_slots_filled[0].is_empty()
+            || !matches!(unit.organization.infantry_type.as_str(), "machine-gun" | "heavy-weapons")
+            || unit.organization.assigned_parent.is_some()
+            || unit.weapon_system_points_status != "not-derived"
+            || !unit.weapon_system_points.is_empty()
+            || unit.source.oa_path != expected_oa_path
+            || !is_lower_hex(&unit.source.oa_sha256, 64)
+            || unit.source.characteristics_path != "data/tables/unit-characteristics.json"
+            || !is_lower_hex(&unit.source.characteristics_sha256, 64)
+        {
+            return Err("initial unit does not match its verified source row".to_owned());
+        }
+        location_registry
+            .validate(&UnitLocation::at(node))
+            .map_err(|error| format!("initial unit location is not in the verified map: {error}"))?;
+
+        let runtime_id = RuntimeUnitId::new(unit.unit_id.clone())
+            .map_err(|error| format!("invalid initial runtime unit ID: {error}"))?;
+        let definition_id = UnitDefinitionId::new(unit.unit_id.clone())
+            .map_err(|error| format!("invalid initial unit definition ID: {error}"))?;
+        let side = SideId::new(unit.side.clone())
+            .map_err(|error| format!("invalid initial unit side: {error}"))?;
+        let nation = NationId::new(unit.nation.clone())
+            .map_err(|error| format!("invalid initial unit nation: {error}"))?;
+        let state = UnitState::new(
+            runtime_id,
+            definition_id,
+            side,
+            nation,
+            UnitLocation::at(node),
+        );
+        registry
+            .insert(state.clone())
+            .map_err(|error| format!("cannot register initial unit: {error}"))?;
+        verified_units.push(VerifiedInitialUnit {
+            state,
+            source_pointer: unit.source_pointer,
+            characteristics: VerifiedInitialCharacteristics {
+                id_code: unit.characteristics.id_code,
+                reference: unit.characteristics.reference,
+                unit_type: unit.characteristics.unit_type,
+                equivalent: unit.characteristics.equivalent,
+                maximum_toe_points: unit.characteristics.maximum_toe_points,
+            },
+            organization: VerifiedInitialOrganization {
+                chart_slots_filled: unit.organization.chart_slots_filled,
+                infantry_type: unit.organization.infantry_type,
+                assigned_parent: unit.organization.assigned_parent,
+            },
+            strength: VerifiedInitialStrength {
+                basis: VerifiedInitialStrengthBasis::OaUnderstrengthMark,
+                current_toe_points: unit.strength.current_toe_points,
+            },
+            weapon_system_points_status: VerifiedWeaponSystemPointsStatus::NotDerived,
+            weapon_system_points: unit
+                .weapon_system_points
+                .into_iter()
+                .map(|weapon| VerifiedInitialWeaponPoints {
+                    weapon_id: weapon.weapon_id,
+                    points: weapon.points,
+                })
+                .collect(),
+            source: VerifiedInitialUnitSource {
+                oa_path: unit.source.oa_path,
+                oa_sha256: unit.source.oa_sha256,
+                characteristics_path: unit.source.characteristics_path,
+                characteristics_sha256: unit.source.characteristics_sha256,
+            },
+        });
+    }
+    Ok(verified_units)
+}
+
+fn requirement_side<'a>(
+    contract: &'a VerifiedSetupHotseat,
+    requirement: &VerifiedSetupRequirement,
+) -> &'a str {
+    contract
+        .selections
+        .iter()
+        .find(|selection| {
+            selection
+                .requirements
+                .iter()
+                .any(|candidate| candidate.id == requirement.id)
+        })
+        .map(|selection| selection.side.as_str())
+        .unwrap_or("")
 }
 
 fn validate_hotseat_map_resolution(
@@ -924,6 +1272,7 @@ fn validate_selection_contract_document(
             id: requirement.id.clone(),
             unit_id: requirement.unit_id.clone(),
             location_id: requirement.location.id.clone(),
+            source_pointer: requirement.source_pointer.clone(),
         });
     }
     if requirement_indexes.len() + uninterpreted.len() != coverage.deployment_row_count {
@@ -980,13 +1329,20 @@ fn validate_hotseat_contract_document(
     scenario_id: &str,
     mode: &str,
 ) -> Result<VerifiedSetupHotseat, String> {
-    let is_legacy = parsed.schema_version == LEGACY_HOTSEAT_CONTRACT_VERSION
-        && parsed.contract_kind == LEGACY_HOTSEAT_CONTRACT_KIND
-        && parsed.fixed_groups.is_none();
+    let is_legacy_v3 = parsed.schema_version == LEGACY_HOTSEAT_V3_VERSION
+        && parsed.contract_kind == LEGACY_HOTSEAT_V3_KIND
+        && parsed.fixed_groups.is_none()
+        && parsed.initial_unit_state_schema_version.is_none();
+    let is_legacy_v4 = parsed.schema_version == LEGACY_HOTSEAT_V4_VERSION
+        && parsed.contract_kind == LEGACY_HOTSEAT_V4_KIND
+        && parsed.fixed_groups.is_some()
+        && parsed.initial_unit_state_schema_version.is_none();
     let is_current = parsed.schema_version == HOTSEAT_CONTRACT_VERSION
         && parsed.contract_kind == HOTSEAT_CONTRACT_KIND
-        && parsed.fixed_groups.is_some();
-    if !(is_legacy || is_current)
+        && parsed.fixed_groups.is_some()
+        && parsed.initial_unit_state_schema_version
+            == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION);
+    if !(is_legacy_v3 || is_legacy_v4 || is_current)
         || parsed.selection.scenario_id != scenario_id
         || parsed.selection.mode != mode
     {
@@ -1203,6 +1559,8 @@ fn validate_hotseat_contract_document(
         contract_sha256: parsed.contract_sha256,
         bundle_identity,
         map_cells: Vec::new(),
+        initial_unit_state_schema_version: parsed.initial_unit_state_schema_version,
+        initial_units: Vec::new(),
     })
 }
 

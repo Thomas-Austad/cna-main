@@ -1,5 +1,13 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-19 (P07-01 typed initial-unit projection)
+
+- Baseline public `main`: `8e79ae1f0d07caabc2648fb69b3ca942cba53346`. The source-bound hotseat path already validated fixed placement requirements and map cells, but did not retain a typed initial unit.
+- The hotseat contract now carries a v1 initial-unit projection derived at runtime from the currently verified bundle, OA catalog, characteristics, and fixed map-cell resolution. The supported subset is deliberately narrow: a unique, deployed, standalone OA row with an explicit positive understrength mark, one filled organization slot, no child, parent, TOE weapon rows, assigned/replacement/shift/special state, or weapon references. Current strength comes from the explicit mark; maximum remains a separate characteristic. Other rows remain unprojected.
+- The compiled session policy retains the typed `UnitState` and supporting provenance internally, and the immutable source contract is reverified on a fresh open. Weapon-system points are explicitly `not-derived`, rather than represented as an assertion of no weapons. Paired hotseat status now reports only coarse per-side counts and the map-cell count; it does not print member IDs, fixed locations, or starting strength. Source-bound sessions remain partial and cannot Start. No source values or source-specific fixtures were added, and no rule case is marked implemented: terrain legality, stacking, formation effects, and full setup remain unverified.
+- Local checks: setup-contract tests **21 passed**; actual scenario contract production and verification resolved one initial-unit state and typed map cells; Python compile, Ruff lint/format, content-bundle/scenario/OA/map/data checks, rights inventory, traceability, SPI trace audit, backlog validation, and `git diff --check` passed. The local Rust compiler was unavailable; exact-SHA Windows/Ubuntu runtime, Rust format and Clippy evidence is gated on CI and will be recorded in the #86 delivery comment.
+- Detailed behavior and commands: `docs/evidence/P07-01-typed-initial-unit-projection-2026-12-19.md`. This partial adapter does not satisfy original #86 acceptance, G7, or a playable-scenario claim.
+
 ## Current checkpoint — 2026-12-19 (P07-03 atomic fixed-group handoff)
 
 - Baseline public `main`: `4ed300be598a85f44d124f89ee474ff3cd81c91a`; origin matched before edits. The finite-alternative fallback was selected because source-backed multi-hex rows are group/distribution rows, not single-unit choice lists.

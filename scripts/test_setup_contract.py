@@ -392,10 +392,12 @@ def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
     )
     contract = _derive_hotseat(fixture, tmp_path)
     assert contract == _derive_hotseat(fixture, tmp_path)
-    assert contract["schema_version"] == 4
+    assert contract["schema_version"] == 5
     assert (
-        contract["contract_kind"] == "cna.setup.two-side-fixed-selection-and-groups.v4"
+        contract["contract_kind"]
+        == "cna.setup.two-side-fixed-selection-groups-and-initial-units.v5"
     )
+    assert contract["initial_unit_state_schema_version"] == 1
     assert contract["selection"] == {
         "scenario_id": "scenario:fixture-a",
         "mode": "land-only",
@@ -627,7 +629,15 @@ def test_hotseat_cli_exports_and_recomputes_two_side_contract(
     )
     assert "start_eligible=false" in capsys.readouterr().out
 
-    legacy = setup_contract._legacy_hotseat_v3_contract(expected)
+    legacy_v4 = setup_contract._legacy_hotseat_v4_contract(expected)
+    contract_path.write_text(json.dumps(legacy_v4), encoding="utf-8")
+    assert (
+        setup_contract.main(["verify-hotseat", *args, "--contract", str(contract_path)])
+        == 0
+    )
+    assert "Verified schema v4" in capsys.readouterr().out
+
+    legacy = setup_contract._legacy_hotseat_v3_contract(legacy_v4)
     contract_path.write_text(json.dumps(legacy), encoding="utf-8")
     assert (
         setup_contract.main(["verify-hotseat", *args, "--contract", str(contract_path)])
@@ -758,6 +768,18 @@ def test_hotseat_verifier_can_return_ephemeral_map_resolution(
         "_resolve_hotseat_map_cells",
         lambda _contract, _bundle, _root: (cells, map_record),
     )
+    monkeypatch.setattr(
+        setup_contract,
+        "_resolve_hotseat_initial_units",
+        lambda _contract, _bundle, _root: {
+            "schema_version": 1,
+            "scenario_id": expected["selection"]["scenario_id"],
+            "mode": expected["selection"]["mode"],
+            "contract_sha256": expected["contract_sha256"],
+            "bundle_id": bundle["bundle_id"],
+            "units": [],
+        },
+    )
     contract_path = tmp_path / "hotseat.json"
     contract_path.write_text(json.dumps(expected), encoding="utf-8")
     result = setup_contract.main(
@@ -778,6 +800,92 @@ def test_hotseat_verifier_can_return_ephemeral_map_resolution(
     assert output["contract"] == expected
     assert output["map"]["bundle_id"] == bundle["bundle_id"]
     assert output["map"]["cells"] == cells
+    assert output["initial_units"]["schema_version"] == 1
+    assert output["initial_units"]["units"] == []
+
+
+def test_initial_unit_projection_uses_explicit_understrength_and_never_maximum() -> (
+    None
+):
+    payload = {
+        "id": "unit:it:fixture-u-mark",
+        "id_code": "synthetic-code",
+        "name": "Synthetic source fixture",
+        "arrives": "deployed",
+        "toe_mark": "U@73",
+        "parent": None,
+        "toe": [],
+        "fills": ["infantry-battalion"],
+        "infantry_type": "heavy-weapons",
+    }
+    record = setup_contract.oa_manifest.OARecord(
+        unit_id=payload["id"],
+        name=payload["name"],
+        nation="it",
+        formation_id="formation:it:fixture",
+        formation_name="Synthetic source fixture",
+        source_file="data/oa/it.json",
+        source_references=(),
+        payload=payload,
+        characteristics_ref="unit-characteristics:it:synthetic-code",
+        weapon_refs=(),
+        special_kind=None,
+    )
+    requirement = {
+        "unit_id": payload["id"],
+        "side": "axis",
+        "location": {"kind": "fixed-hex", "id": "E9999"},
+        "source_pointer": "/sides/axis/deployments/0",
+    }
+    characteristic = {
+        "unit_type": "Synthetic type",
+        "equivalent": "battalion",
+        "max_toe": 88,
+    }
+    projection = setup_contract._derive_initial_unit_projection(
+        requirement,
+        record,
+        characteristic,
+        child_count=0,
+        source_digest="a" * 64,
+        characteristics_digest="b" * 64,
+    )
+    assert projection is not None
+    assert projection["strength"] == {
+        "basis": "oa-understrength-mark",
+        "current_toe_points": 73,
+    }
+    assert projection["characteristics"]["maximum_toe_points"] == 88
+    assert projection["weapon_system_points_status"] == "not-derived"
+    assert projection["weapon_system_points"] == []
+
+    unsupported = setup_contract.oa_manifest.OARecord(
+        **{
+            **record.__dict__,
+            "payload": {**payload, "parent": "unit:it:fixture-parent"},
+        }
+    )
+    assert (
+        setup_contract._derive_initial_unit_projection(
+            requirement,
+            unsupported,
+            characteristic,
+            child_count=0,
+            source_digest="a" * 64,
+            characteristics_digest="b" * 64,
+        )
+        is None
+    )
+
+    with pytest.raises(setup_contract.SetupContractError, match="conflict"):
+        setup_contract._derive_initial_unit_projection(
+            requirement,
+            record,
+            {**characteristic, "max_toe": 1},
+            child_count=0,
+            source_digest="a" * 64,
+            characteristics_digest="b" * 64,
+        )
 
 
 def test_edited_requirement_rejected_even_when_caller_rehashes_it() -> None:

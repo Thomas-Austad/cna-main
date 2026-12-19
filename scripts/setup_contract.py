@@ -4,8 +4,9 @@ Schema v1 selects one directly authored deployment row. Schema v2 deterministica
 collects the narrow fixed single-unit rows from one directly authored side block.
 Schema v3 binds both side selections to one scenario and a product-scope-validated
 module mode. Schema v4 adds directly authored fixed multi-unit rows as one atomic
-setup fact. No schema establishes that the whole scenario setup is valid or ready
-to start.
+setup fact. Schema v5 adds a narrowly source-derived projection for supported
+explicit understrength marks. No schema establishes that the whole scenario
+setup is valid or ready to start.
 """
 
 from __future__ import annotations
@@ -33,8 +34,11 @@ CONTRACT_SCHEMA_VERSION = 1
 CONTRACT_KIND = "cna.setup.fixed-single-unit.v1"
 SELECTION_CONTRACT_SCHEMA_VERSION = 2
 SELECTION_CONTRACT_KIND = "cna.setup.direct-fixed-single-unit-selection.v2"
-HOTSEAT_CONTRACT_SCHEMA_VERSION = 4
-HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-and-groups.v4"
+HOTSEAT_CONTRACT_SCHEMA_VERSION = 5
+HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-groups-and-initial-units.v5"
+HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION = 1
+LEGACY_HOTSEAT_V4_SCHEMA_VERSION = 4
+LEGACY_HOTSEAT_V4_KIND = "cna.setup.two-side-fixed-selection-and-groups.v4"
 LEGACY_HOTSEAT_CONTRACT_SCHEMA_VERSION = 3
 LEGACY_HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection.v3"
 MODE_MATRIX_PATH = "docs/planning/Product_Scope_Matrix.md"
@@ -753,6 +757,7 @@ def _derive_hotseat_contract(
     body: dict[str, Any] = {
         "schema_version": HOTSEAT_CONTRACT_SCHEMA_VERSION,
         "contract_kind": HOTSEAT_CONTRACT_KIND,
+        "initial_unit_state_schema_version": HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION,
         "selection": selected,
         "mode_authority": mode_authority,
         "content_bundle": first["content_bundle"],
@@ -877,13 +882,284 @@ def _resolve_hotseat_map_cells(
     return result, ledger_record
 
 
-def _legacy_hotseat_v3_contract(contract_v4: dict[str, Any]) -> dict[str, Any]:
-    """Reconstruct the exact prior contract for read-only legacy sessions."""
+def _verified_bundle_bytes(
+    bundle: dict[str, Any], root: Path, source_path: str, label: str
+) -> tuple[bytes, dict[str, Any]]:
+    """Read one source file only when its bytes match the verified bundle ledger."""
+    ledger_record = _ledger_record(bundle, source_path)
+    project_path = _project_file(root.resolve(), f"vendor/cna/{source_path}", label)
+    try:
+        source_bytes = project_path.read_bytes()
+    except OSError as exc:
+        raise SetupContractError(f"{label}: cannot read verified source") from exc
+    if content_bundle._sha256(source_bytes) != ledger_record.get("sha256") or len(
+        source_bytes
+    ) != ledger_record.get("size_bytes"):
+        raise SetupContractError(
+            f"{label}: bytes differ from the verified bundle ledger"
+        )
+    return source_bytes, ledger_record
+
+
+def _derive_initial_unit_projection(
+    requirement: dict[str, Any],
+    oa_record: oa_manifest.OARecord,
+    characteristic: dict[str, Any],
+    *,
+    child_count: int,
+    source_digest: str,
+    characteristics_digest: str,
+) -> dict[str, Any] | None:
+    """Project only a self-contained unit with an explicit understrength mark.
+
+    This intentionally does not treat a maximum as current strength, expand
+    parents/children, infer a weapon system, or accept an OA row without a
+    numeric source-authored current TOE mark.
+    """
+    unit = oa_record.payload
+    mark = unit.get("toe_mark")
+    if not isinstance(mark, str) or not mark.startswith("U@"):
+        return None
+    match = re.fullmatch(r"U@([1-9][0-9]*)", mark)
+    if match is None:
+        raise SetupContractError("OA understrength mark is malformed")
+    current_points = int(match.group(1))
+    maximum_points = characteristic.get("max_toe")
     if (
-        contract_v4.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
-        or contract_v4.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+        oa_record.unit_id != requirement.get("unit_id")
+        or oa_record.nation not in {"cw", "it", "de"}
+        or not oa_record.unit_id.startswith(f"unit:{oa_record.nation}:")
+        or unit.get("arrives") != "deployed"
+        or unit.get("id_code") is None
+        or oa_record.characteristics_ref
+        != f"unit-characteristics:{oa_record.nation}:{unit.get('id_code')}"
     ):
-        raise SetupContractError("current hotseat contract is not schema v4")
+        raise SetupContractError(
+            "OA or characteristics do not support an unambiguous initial-unit state"
+        )
+    if (
+        unit.get("parent") is not None
+        or unit.get("toe") != []
+        or unit.get("assigns")
+        or unit.get("replaces")
+        or unit.get("shifts")
+        or oa_record.special_kind is not None
+        or child_count != 0
+        or not isinstance(unit.get("fills"), list)
+        or len(unit["fills"]) != 1
+        or not isinstance(unit.get("infantry_type"), str)
+        or unit.get("infantry_type") not in {"machine-gun", "heavy-weapons"}
+        or oa_record.weapon_refs
+    ):
+        return None
+    if (
+        not isinstance(maximum_points, int)
+        or isinstance(maximum_points, bool)
+        or maximum_points < current_points
+        or current_points <= 0
+        or not isinstance(characteristic.get("unit_type"), str)
+        or not isinstance(characteristic.get("equivalent"), str)
+        or not isinstance(requirement.get("side"), str)
+        or not isinstance(requirement.get("location", {}).get("id"), str)
+        or not isinstance(requirement.get("source_pointer"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", source_digest)
+        or not re.fullmatch(r"[0-9a-f]{64}", characteristics_digest)
+    ):
+        raise SetupContractError(
+            "explicit initial TOE points conflict with the source characteristics"
+        )
+
+    return {
+        "unit_id": oa_record.unit_id,
+        "side": requirement["side"],
+        "nation": oa_record.nation,
+        "location_id": requirement["location"]["id"],
+        "source_pointer": requirement["source_pointer"],
+        "characteristics": {
+            "id_code": unit["id_code"],
+            "reference": oa_record.characteristics_ref,
+            "unit_type": characteristic["unit_type"],
+            "equivalent": characteristic["equivalent"],
+            "maximum_toe_points": maximum_points,
+        },
+        "organization": {
+            "chart_slots_filled": unit["fills"],
+            "infantry_type": unit["infantry_type"],
+            "assigned_parent": None,
+        },
+        "strength": {
+            "basis": "oa-understrength-mark",
+            "current_toe_points": current_points,
+        },
+        "weapon_system_points_status": "not-derived",
+        "weapon_system_points": [],
+        "source": {
+            "oa_path": oa_record.source_file,
+            "oa_sha256": source_digest,
+            "characteristics_path": "data/tables/unit-characteristics.json",
+            "characteristics_sha256": characteristics_digest,
+        },
+    }
+
+
+def _resolve_hotseat_initial_units(
+    contract: dict[str, Any], bundle: dict[str, Any], root: Path
+) -> dict[str, Any]:
+    """Resolve the narrow, fully source-backed initial-unit subset for v5."""
+    contract_sha = contract.get("contract_sha256")
+    selection = contract.get("selection")
+    if (
+        contract.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or contract.get("initial_unit_state_schema_version")
+        != HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION
+        or not isinstance(selection, dict)
+        or not isinstance(contract_sha, str)
+    ):
+        raise SetupContractError(
+            "initial-unit state requires the current hotseat contract"
+        )
+
+    try:
+        oa_manifest.check_output(
+            root.resolve() / "docs/data/oa-manifest.json",
+            root.resolve() / "vendor/cna/data",
+        )
+        catalog = oa_manifest.load_catalog(root.resolve() / "vendor/cna/data")
+    except oa_manifest.OAManifestError as exc:
+        raise SetupContractError(
+            f"validated organization catalog is unavailable: {exc}"
+        ) from exc
+    if catalog.source_pin != bundle.get("source_pin"):
+        raise SetupContractError(
+            "organization catalog and content bundle source pins differ"
+        )
+
+    characteristic_bytes, characteristic_ledger = _verified_bundle_bytes(
+        bundle,
+        root,
+        "data/tables/unit-characteristics.json",
+        "unit characteristics table",
+    )
+    characteristic_document = _strict_json_bytes(
+        characteristic_bytes, "unit characteristics table"
+    )
+    characteristic_rows = characteristic_document.get("rows")
+    if not isinstance(characteristic_rows, list):
+        raise SetupContractError("unit characteristics table has no rows")
+    characteristic_by_id: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in characteristic_rows:
+        key = (row.get("nation"), row.get("id_code")) if isinstance(row, dict) else None
+        if key is None or key in characteristic_by_id:
+            raise SetupContractError(
+                "unit characteristics contain a duplicate or malformed key"
+            )
+        characteristic_by_id[key] = row
+
+    oa_file_digests: dict[str, str] = {}
+    for nation in sorted({record.nation for record in catalog.records}):
+        path = f"data/oa/{nation}.json"
+        _oa_bytes, ledger = _verified_bundle_bytes(
+            bundle, root, path, f"{nation} organization table"
+        )
+        oa_file_digests[nation] = str(ledger["sha256"])
+
+    record_by_id = {record.unit_id: record for record in catalog.records}
+    child_counts: dict[str, int] = {}
+    for record in catalog.records:
+        parent = record.payload.get("parent")
+        if isinstance(parent, str):
+            child_counts[parent] = child_counts.get(parent, 0) + 1
+
+    scenario_path = str(contract["source"]["path"])
+    scenario_bytes, _scenario_ledger = _verified_bundle_bytes(
+        bundle, root, scenario_path, "selected scenario source"
+    )
+    scenario = _strict_json_bytes(scenario_bytes, "selected scenario source")
+    unit_counts: dict[str, int] = {}
+    for side in SIDES:
+        side_document = scenario.get("sides", {}).get(side, {})
+        rows = (
+            side_document.get("deployments", [])
+            if isinstance(side_document, dict)
+            else []
+        )
+        if not isinstance(rows, list):
+            raise SetupContractError("selected scenario deployments are malformed")
+        for row in rows:
+            members = row.get("units", []) if isinstance(row, dict) else []
+            if not isinstance(members, list):
+                continue
+            for member in members:
+                member_id = member.get("unit") if isinstance(member, dict) else None
+                if isinstance(member_id, str):
+                    unit_counts[member_id] = unit_counts.get(member_id, 0) + 1
+
+    initial_units: list[dict[str, Any]] = []
+    for side in sorted(SIDES):
+        side_contract = contract["side_inputs"][side]
+        for requirement in side_contract["requirements"]:
+            unit_id = requirement["unit_id"]
+            record = record_by_id.get(unit_id)
+            if record is None:
+                continue
+            mark = record.payload.get("toe_mark")
+            if not isinstance(mark, str) or not mark.startswith("U@"):
+                continue
+            if unit_counts.get(unit_id) != 1:
+                raise SetupContractError(
+                    "initial-unit identity is repeated in the scenario source"
+                )
+            char_key = (record.nation, str(record.payload.get("id_code")))
+            characteristic = characteristic_by_id.get(char_key)
+            if characteristic is None:
+                raise SetupContractError("initial-unit characteristics row is absent")
+            projection = _derive_initial_unit_projection(
+                requirement,
+                record,
+                characteristic,
+                child_count=child_counts.get(unit_id, 0),
+                source_digest=oa_file_digests[record.nation],
+                characteristics_digest=str(characteristic_ledger["sha256"]),
+            )
+            if projection is not None:
+                initial_units.append(projection)
+
+    return {
+        "schema_version": HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION,
+        "scenario_id": selection["scenario_id"],
+        "mode": selection["mode"],
+        "contract_sha256": contract_sha,
+        "bundle_id": bundle["bundle_id"],
+        "units": initial_units,
+    }
+
+
+def _legacy_hotseat_v4_contract(contract_v5: dict[str, Any]) -> dict[str, Any]:
+    """Reconstruct the prior v4 contract for read-only legacy sessions."""
+    if (
+        contract_v5.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or contract_v5.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v5")
+    body = {
+        key: value for key, value in contract_v5.items() if key != "contract_sha256"
+    }
+    body.pop("initial_unit_state_schema_version", None)
+    body["schema_version"] = LEGACY_HOTSEAT_V4_SCHEMA_VERSION
+    body["contract_kind"] = LEGACY_HOTSEAT_V4_KIND
+    body["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(body)
+    )
+    return body
+
+
+def _legacy_hotseat_v3_contract(contract_v4: dict[str, Any]) -> dict[str, Any]:
+    """Reconstruct the exact v3 contract from its preserved v4 representation."""
+    if (
+        contract_v4.get("schema_version") != LEGACY_HOTSEAT_V4_SCHEMA_VERSION
+        or contract_v4.get("contract_kind") != LEGACY_HOTSEAT_V4_KIND
+    ):
+        raise SetupContractError("legacy hotseat contract is not schema v4")
     body = {
         key: value for key, value in contract_v4.items() if key != "contract_sha256"
     }
@@ -1215,7 +1491,7 @@ def main(argv: list[str] | None = None) -> int:
                 contract, _bundle = _produce_hotseat_from_project(selection)
                 _write_contract(args.out, contract, ROOT)
                 print(
-                    "Produced schema v4 partial two-side setup contract; "
+                    "Produced schema v5 partial two-side setup contract; "
                     f"mode={selection.mode}; "
                     f"axis_requirements={contract['coverage']['by_side']['axis']['supported_rows']}; "
                     f"cw_requirements={contract['coverage']['by_side']['cw']['supported_rows']}; "
@@ -1228,15 +1504,31 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
-            legacy = _legacy_hotseat_v3_contract(computed)
-            if submitted == legacy:
-                verified = legacy
+            legacy_v4 = _legacy_hotseat_v4_contract(computed)
+            legacy_v3 = _legacy_hotseat_v3_contract(legacy_v4)
+            if submitted == legacy_v4:
+                verified = legacy_v4
+            elif submitted == legacy_v3:
+                verified = legacy_v3
             elif submitted != computed:
                 raise SetupContractError(
                     "contract differs from the recomputed source-backed hotseat result"
                 )
             if args.resolve_map_cells:
                 cells, map_record = _resolve_hotseat_map_cells(verified, bundle, ROOT)
+                if verified["schema_version"] == HOTSEAT_CONTRACT_SCHEMA_VERSION:
+                    initial_units = _resolve_hotseat_initial_units(
+                        verified, bundle, ROOT
+                    )
+                else:
+                    initial_units = {
+                        "schema_version": 0,
+                        "scenario_id": selection.scenario_id,
+                        "mode": selection.mode,
+                        "contract_sha256": verified["contract_sha256"],
+                        "bundle_id": bundle["bundle_id"],
+                        "units": [],
+                    }
                 result = {
                     "contract": verified,
                     "map": {
@@ -1248,6 +1540,7 @@ def main(argv: list[str] | None = None) -> int:
                         "sha256": map_record["sha256"],
                         "cells": cells,
                     },
+                    "initial_units": initial_units,
                 }
                 if args.json:
                     print(json.dumps(result, sort_keys=True, separators=(",", ":")))

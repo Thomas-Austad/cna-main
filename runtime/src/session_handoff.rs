@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 
+use cna_clock::entities::{LocationNode, UnitLocation};
 use cna_clock::event_log::{
     BundleIdentity, EventLogError, EventStore, GameEvent, LoggedEvent, MigrationRegistry,
     canonical_state_hash,
@@ -22,7 +23,7 @@ use crate::phase_command::{
     reduce_phase_transition_event,
 };
 use crate::source_setup_contract::{
-    VerifiedSetupContract, VerifiedSetupHotseat, VerifiedSetupSelection,
+    VerifiedInitialUnit, VerifiedSetupContract, VerifiedSetupHotseat, VerifiedSetupSelection,
 };
 use crate::{DurableCommandError, DurableEventStore, DurableTransactionReceipt};
 
@@ -87,6 +88,8 @@ pub struct SessionPolicy {
     requirements: Vec<SetupRequirement>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     setup_contract: Option<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    initial_units: Vec<VerifiedInitialUnit>,
 }
 
 impl SessionPolicy {
@@ -104,6 +107,7 @@ impl SessionPolicy {
             first_choice_side,
             requirements,
             setup_contract: None,
+            initial_units: Vec::new(),
         };
         policy
             .validate()
@@ -195,6 +199,7 @@ impl SessionPolicy {
         );
         let mut policy = Self::new([axis.clone(), cw], axis, requirements)?;
         policy.setup_contract = Some(contract.document().clone());
+        policy.initial_units = contract.initial_units().to_vec();
         policy
             .validate()
             .map_err(EventLogError::InvariantRejected)?;
@@ -219,6 +224,12 @@ impl SessionPolicy {
 
     pub fn requirements(&self) -> &[SetupRequirement] {
         &self.requirements
+    }
+
+    /// Source-verified typed initial units available to the private setup
+    /// runtime. These are intentionally not included in hotseat status output.
+    pub(crate) fn initial_units(&self) -> &[VerifiedInitialUnit] {
+        &self.initial_units
     }
 
     pub fn fingerprint(&self) -> Result<String, EventLogError> {
@@ -325,6 +336,12 @@ impl SessionPolicy {
             validate_partial_setup_contract(contract, &self.requirements)?;
         }
 
+        validate_initial_units(
+            &self.initial_units,
+            self.setup_contract.as_ref(),
+            &self.requirements,
+        )?;
+
         let mut requirement_ids = BTreeSet::new();
         for requirement in &self.requirements {
             validate_token(requirement.id.as_str())?;
@@ -357,6 +374,107 @@ impl SessionPolicy {
         }
         Ok(())
     }
+}
+
+fn validate_initial_units(
+    units: &[VerifiedInitialUnit],
+    contract: Option<&Value>,
+    requirements: &[SetupRequirement],
+) -> Result<(), String> {
+    if units.is_empty() {
+        return Ok(());
+    }
+    let contract = contract.ok_or_else(|| {
+        "initial units require a source-verified setup contract".to_owned()
+    })?;
+    let object = contract
+        .as_object()
+        .ok_or_else(|| "source setup contract must be an object".to_owned())?;
+    if object.get("schema_version").and_then(Value::as_u64) != Some(5)
+        || object.get("initial_unit_state_schema_version").and_then(Value::as_u64) != Some(1)
+    {
+        return Err("initial units require the verified source-unit schema".to_owned());
+    }
+
+    let side_inputs = object
+        .get("side_inputs")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "source hotseat side inputs are absent".to_owned())?;
+    let mut ids = BTreeSet::new();
+    for unit in units {
+        let unit_id = unit.state().runtime_id().as_str();
+        let definition_id = unit.state().definition_id().as_str();
+        let side = unit.state().side().as_str();
+        let UnitLocation::At(LocationNode::Hex(hex)) = unit.state().location() else {
+            return Err("source initial unit must have a validated map hex".to_owned());
+        };
+        if unit_id != definition_id || !ids.insert(unit_id.to_owned()) {
+            return Err("source initial unit identity is duplicated or inconsistent".to_owned());
+        }
+        let side_contract = side_inputs
+            .get(side)
+            .and_then(Value::as_object)
+            .ok_or_else(|| "source initial unit side contract is absent".to_owned())?;
+        let source_requirements = side_contract
+            .get("requirements")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "source initial unit requirements are absent".to_owned())?;
+        let matches: Vec<_> = source_requirements
+            .iter()
+            .filter(|requirement| {
+                requirement.get("unit_id").and_then(Value::as_str) == Some(unit_id)
+            })
+            .collect();
+        if matches.len() != 1 {
+            return Err("source initial unit has no unique verified setup requirement".to_owned());
+        }
+        let source_requirement = matches[0];
+        let requirement_id = source_requirement
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "source initial unit requirement ID is malformed".to_owned())?;
+        let source_pointer = source_requirement
+            .get("source_pointer")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "source initial unit pointer is malformed".to_owned())?;
+        let source_location = source_requirement
+            .get("location")
+            .and_then(Value::as_object)
+            .and_then(|location| location.get("id"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| "source initial unit location is malformed".to_owned())?;
+        let requirement = requirements
+            .iter()
+            .find(|requirement| requirement.id.as_str() == requirement_id)
+            .ok_or_else(|| "source initial unit requirement is not in policy".to_owned())?;
+        let nation = unit.state().nation().as_str();
+        let (identity_nation, identity_slug) = unit_id
+            .strip_prefix("unit:")
+            .and_then(|value| value.split_once(':'))
+            .ok_or_else(|| "source initial unit identity is malformed".to_owned())?;
+        let expected_side = match nation {
+            "cw" => "cw",
+            "de" | "it" => "axis",
+            _ => return Err("source initial unit has an unsupported nation".to_owned()),
+        };
+        if requirement.owner.as_str() != side
+            || source_pointer != unit.source_pointer()
+            || source_location != hex.as_str()
+            || identity_nation != nation
+            || identity_slug.is_empty()
+            || side != expected_side
+            || requirement.allowed_values.len() != 1
+            || requirement.allowed_values[0].as_str() != hex.as_str()
+            || unit.current_toe_points() > unit.maximum_toe_points()
+            || unit.maximum_toe_points() == 0
+            || unit.current_toe_points() == 0
+        {
+            return Err(
+                "source initial unit differs from its verified setup requirement".to_owned(),
+            );
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -969,7 +1087,7 @@ fn validate_partial_setup_contract(
     }
     if matches!(
         object.get("schema_version").and_then(Value::as_u64),
-        Some(3 | 4)
+        Some(3 | 4 | 5)
     ) {
         return validate_hotseat_setup_contract(contract, object, requirements);
     }
@@ -1419,11 +1537,18 @@ fn validate_hotseat_setup_contract(
     let is_legacy = schema_version == Some(3)
         && object.get("contract_kind").and_then(Value::as_str)
             == Some("cna.setup.two-side-fixed-selection.v3")
-        && !object.contains_key("fixed_groups");
-    let is_current = schema_version == Some(4)
+        && !object.contains_key("fixed_groups")
+        && !object.contains_key("initial_unit_state_schema_version");
+    let is_groups_legacy = schema_version == Some(4)
         && object.get("contract_kind").and_then(Value::as_str)
             == Some("cna.setup.two-side-fixed-selection-and-groups.v4")
-        && object.contains_key("fixed_groups");
+        && object.contains_key("fixed_groups")
+        && !object.contains_key("initial_unit_state_schema_version");
+    let is_current = schema_version == Some(5)
+        && object.get("contract_kind").and_then(Value::as_str)
+            == Some("cna.setup.two-side-fixed-selection-groups-and-initial-units.v5")
+        && object.contains_key("fixed_groups")
+        && object.get("initial_unit_state_schema_version").and_then(Value::as_u64) == Some(1);
     let legacy_keys = [
         "schema_version",
         "contract_kind",
@@ -1432,6 +1557,18 @@ fn validate_hotseat_setup_contract(
         "content_bundle",
         "source",
         "side_inputs",
+        "coverage",
+        "contract_sha256",
+    ];
+    let groups_legacy_keys = [
+        "schema_version",
+        "contract_kind",
+        "selection",
+        "mode_authority",
+        "content_bundle",
+        "source",
+        "side_inputs",
+        "fixed_groups",
         "coverage",
         "contract_sha256",
     ];
@@ -1444,15 +1581,19 @@ fn validate_hotseat_setup_contract(
         "source",
         "side_inputs",
         "fixed_groups",
+        "initial_unit_state_schema_version",
         "coverage",
         "contract_sha256",
     ];
     let expected_keys: &[&str] = if is_current {
         &current_keys
+    } else if is_groups_legacy {
+        &groups_legacy_keys
     } else {
         &legacy_keys
     };
-    if !(is_legacy || is_current)
+    let has_groups = is_groups_legacy || is_current;
+    if !(is_legacy || has_groups)
         || object.len() != expected_keys.len()
         || expected_keys.iter().any(|key| !object.contains_key(*key))
     {
@@ -1673,7 +1814,7 @@ fn validate_hotseat_setup_contract(
         }
     }
 
-    if is_current {
+    if has_groups {
         let groups = object
             .get("fixed_groups")
             .and_then(Value::as_object)

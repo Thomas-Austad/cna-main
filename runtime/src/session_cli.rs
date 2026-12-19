@@ -1049,7 +1049,7 @@ fn print_hotseat_status(
     save_digest: &str,
     contract: &VerifiedSetupHotseat,
 ) -> Result<(), io::Error> {
-    print_status(label, store, save_digest)?;
+    print_hotseat_progress_status(label, store, save_digest)?;
     println!(
         "map_lookup=verified typed_cells={}",
         contract.map_cells().len()
@@ -1075,27 +1075,37 @@ fn print_hotseat_status(
         contract.bundle_identity().bundle_id(),
         side_counts,
     );
-    for selection in contract.selections() {
-        for requirement in selection.requirements() {
-            println!(
-                "verified_requirement side={} id={} unit={} fixed_location={}",
-                selection.side().as_str(),
-                requirement.id(),
-                requirement.unit_id(),
-                requirement.location_id(),
-            );
-        }
-    }
-    for group in contract.groups() {
-        println!(
-            "verified_group side={} id={} units={} fixed_location={} ignored_fields={}",
-            group.side().as_str(),
-            group.id(),
-            group.unit_ids().join(","),
-            group.location_id(),
-            group.ignored_fields().join(","),
-        );
-    }
+    // In local hotseat mode a shared status line must not reveal either
+    // player's concrete unit identities or deployment locations.
+    Ok(())
+}
+
+fn print_hotseat_progress_status(
+    label: &str,
+    store: &EventStore<SessionState>,
+    save_digest: &str,
+) -> Result<(), io::Error> {
+    let state = store.state();
+    let choice = state
+        .first_order_choice()
+        .map(FirstOrderChoice::as_str)
+        .unwrap_or("none");
+    let acting_order = state
+        .acting_order()
+        .map(|order| format!("{},{}", order[0], order[1]))
+        .unwrap_or_else(|| "none".to_owned());
+    let state_hash =
+        canonical_state_hash(state).map_err(|error| invalid_input(error.to_string()))?;
+    println!(
+        "{label} version={} phase={} started={} missing_count={} choice_side={} order_choice={} acting_order={} state_sha256={state_hash} save_sha256={save_digest}",
+        store.version(),
+        state.phase().as_str(),
+        state.is_started(),
+        state.missing_requirements().len(),
+        state.policy().first_choice_side_label(),
+        choice,
+        acting_order,
+    );
     Ok(())
 }
 
