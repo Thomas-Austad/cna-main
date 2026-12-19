@@ -7,8 +7,9 @@ Schema v3 binds both side selections to one scenario and a product-scope-validat
 module mode. Schema v4 adds directly authored fixed multi-unit rows as one atomic
 setup fact. Schema v5 adds a narrowly source-derived projection for supported
 explicit understrength marks; v6 adds a separately typed, source-derived
-opening supply-stock projection. No schema establishes that the whole scenario
-setup is valid or ready to start.
+opening supply-stock projection; v7 adds conditional opening reserve candidates
+without activating stock or selecting a player branch. No schema establishes
+that the whole scenario setup is valid or ready to start.
 """
 
 from __future__ import annotations
@@ -36,12 +37,17 @@ CONTRACT_SCHEMA_VERSION = 1
 CONTRACT_KIND = "cna.setup.fixed-single-unit.v1"
 SELECTION_CONTRACT_SCHEMA_VERSION = 2
 SELECTION_CONTRACT_KIND = "cna.setup.direct-fixed-single-unit-selection.v2"
-HOTSEAT_CONTRACT_SCHEMA_VERSION = 6
+HOTSEAT_CONTRACT_SCHEMA_VERSION = 7
 HOTSEAT_CONTRACT_KIND = (
-    "cna.setup.two-side-fixed-selection-groups-initial-units-and-supply.v6"
+    "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7"
 )
 HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION = 1
 HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 1
+HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 1
+LEGACY_HOTSEAT_V6_SCHEMA_VERSION = 6
+LEGACY_HOTSEAT_V6_KIND = (
+    "cna.setup.two-side-fixed-selection-groups-initial-units-and-supply.v6"
+)
 LEGACY_HOTSEAT_V5_SCHEMA_VERSION = 5
 LEGACY_HOTSEAT_V5_KIND = (
     "cna.setup.two-side-fixed-selection-groups-and-initial-units.v5"
@@ -64,6 +70,15 @@ SCENARIO_ID = re.compile(r"^scenario:[a-z0-9][a-z0-9-]*$")
 SIDES = frozenset({"axis", "cw"})
 MAP_HEXES_PATH = "data/map/hexes.json"
 MAP_PLACES_PATH = "data/map/places.json"
+MAP_RESERVE_RULE = re.compile(
+    r"(?P<points>Two) TOE strength points of "
+    r"(?P<equipment>[A-Za-z0-9-]+(?: [A-Za-z0-9-]+)*) "
+    r"(?P<class>recce) \(ID code (?P<id_code>[A-Z]{2})\) "
+    r"may each be attached to a different unit regardless of normal "
+    r"composition limits, or both may instead start in "
+    r"(?P<place>[A-Za-z][A-Za-z -]*) as trained, fuelled replacement points "
+    r"\(60\.31\)\."
+)
 
 
 class SetupContractError(ValueError):
@@ -878,6 +893,13 @@ def _derive_hotseat_contract(
         )
         for side in sorted(SIDES)
     }
+    reserve_candidates = _derive_conditional_opening_reserve_candidates(
+        selection,
+        source_document,
+        first["source"],
+        bundle_manifest,
+        root=root,
+    )
     body: dict[str, Any] = {
         "schema_version": HOTSEAT_CONTRACT_SCHEMA_VERSION,
         "contract_kind": HOTSEAT_CONTRACT_KIND,
@@ -894,6 +916,7 @@ def _derive_hotseat_contract(
             "complete": False,
             "start_eligible": False,
         },
+        "conditional_opening_reserve_candidates": reserve_candidates,
         "coverage": {
             "kind": "paired-side-fixed-single-unit-rows",
             "by_side": counts,
@@ -938,6 +961,153 @@ def _hotseat_fixed_hex_ids(contract: dict[str, Any]) -> list[str]:
     ):
         raise SetupContractError("hotseat map lookup found an unsupported location")
     return sorted(locations)
+
+
+def _derive_conditional_opening_reserve_candidates(
+    selection: HotseatSelection,
+    scenario: dict[str, Any],
+    scenario_source: dict[str, Any],
+    bundle: dict[str, Any],
+    *,
+    root: Path,
+) -> list[dict[str, Any]]:
+    """Resolve the exact §60.31 alternatives as a pending candidate, never stock.
+
+    The supported source form is deliberately narrow: both branches must be
+    present in the same pinned special-rule row, and the named reserve place
+    must resolve uniquely through the bundle-bound place and map ledgers. Any
+    source drift blocks this projection instead of falling back to a default.
+    """
+    if (
+        selection.scenario_id != "scenario:grazianis-offensive"
+        or selection.mode != "land-only"
+    ):
+        return []
+
+    axis = scenario.get("sides", {}).get("axis")
+    special = axis.get("special") if isinstance(axis, dict) else None
+    if not isinstance(special, list):
+        raise SetupContractError("§60.31 special-rule source is absent")
+    references = [
+        (index, row)
+        for index, row in enumerate(special)
+        if isinstance(row, str) and "(60.31)" in row
+    ]
+    if len(references) != 1:
+        raise SetupContractError(
+            "§60.31 must resolve to one directly authored special-rule row"
+        )
+    index, row = references[0]
+    match = MAP_RESERVE_RULE.fullmatch(row)
+    if match is None or match.group("points") != "Two":
+        raise SetupContractError(
+            "§60.31 special-rule text is outside the verified typed form"
+        )
+
+    scenario_path = scenario_source.get("path")
+    scenario_sha256 = scenario_source.get("sha256")
+    if (
+        not isinstance(scenario_path, str)
+        or not isinstance(scenario_sha256, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", scenario_sha256)
+        or scenario_path != "data/scenarios/grazianis-offensive.json"
+    ):
+        raise SetupContractError("§60.31 scenario provenance is malformed")
+
+    scenario_bytes, scenario_ledger = _verified_bundle_bytes(
+        bundle, root, scenario_path, "§60.31 scenario source"
+    )
+    if content_bundle._sha256(scenario_bytes) != scenario_sha256:
+        raise SetupContractError("§60.31 scenario bytes differ from the verified source")
+
+    place_id = re.sub(r"[^a-z0-9]+", "-", match.group("place").lower()).strip("-")
+    named_places = _verified_single_cell_named_places(bundle, root)
+    resolved_place = named_places.get(place_id)
+    places_bytes, places_ledger = _verified_bundle_bytes(
+        bundle, root, MAP_PLACES_PATH, "§60.31 bundle-bound named-place catalog"
+    )
+    map_bytes, map_ledger = _verified_bundle_bytes(
+        bundle, root, MAP_HEXES_PATH, "§60.31 bundle-bound map catalog"
+    )
+    places = _strict_json_bytes(places_bytes, "§60.31 named-place catalog")
+    map_document = _strict_json_bytes(map_bytes, "§60.31 map catalog")
+    place_rows = places.get("places") if isinstance(places, dict) else None
+    hex_rows = map_document.get("hexes") if isinstance(map_document, dict) else None
+    if not isinstance(place_rows, list) or not isinstance(hex_rows, list):
+        raise SetupContractError("§60.31 map source catalogs are malformed")
+    place_matches = [item for item in place_rows if isinstance(item, dict) and item.get("id") == place_id]
+    if len(place_matches) != 1:
+        raise SetupContractError("§60.31 reserve place is not uniquely mapped")
+    place = place_matches[0]
+    location_id = resolved_place[1] if resolved_place is not None else None
+    cell_matches = [item for item in hex_rows if isinstance(item, dict) and item.get("id") == location_id]
+    if (
+        resolved_place is None
+        or len(cell_matches) != 1
+        or place.get("hex") != location_id
+        or place.get("hexes") is not None
+        or place.get("kind") != "major-city"
+        or not isinstance(place.get("name"), str)
+        or place["name"].casefold() != match.group("place").casefold()
+        or not isinstance(cell_matches[0].get("terrain"), str)
+        or cell_matches[0].get("sheet") != location_id[0]
+    ):
+        raise SetupContractError(
+            "§60.31 reserve place does not resolve to its unique verified opening map cell"
+        )
+
+    points = {"Two": 2}[match.group("points")]
+    source_pointer = f"/sides/axis/special/{index}"
+    return [
+        {
+            "schema_version": HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION,
+            "candidate_id": "setup.axis.rule.60.31.autoblinda-40.reserve-candidate",
+            "owner": "axis",
+            "state": "conditional",
+            "allocation_status": "unresolved",
+            "unresolved_reason": "attachment-recipient-branch-not-yet-verifiable",
+            "selected_alternative": None,
+            "rule_reference": "CNA1979:60.31",
+            "source_pointer": source_pointer,
+            "replacement_class": match.group("class"),
+            "equipment_model": match.group("equipment"),
+            "equipment_id_code": match.group("id_code"),
+            "points": points,
+            "location": {
+                "kind": "named-place",
+                "place_id": place_id,
+                "hex_id": location_id,
+                "terrain": cell_matches[0]["terrain"],
+            },
+            "trained": True,
+            "fuelled": True,
+            "active": False,
+            "alternatives": [
+                {
+                    "kind": "attach-to-distinct-units",
+                    "points": points,
+                    "points_per_recipient": 1,
+                    "recipient_count": points,
+                    "composition_limits_ignored": True,
+                },
+                {
+                    "kind": "tobruk-replacement-reserve",
+                    "points": points,
+                    "replacement_class": match.group("class"),
+                    "trained": True,
+                    "fuelled": True,
+                },
+            ],
+            "source": {
+                "scenario_path": scenario_path,
+                "scenario_sha256": scenario_ledger["sha256"],
+                "places_path": MAP_PLACES_PATH,
+                "places_sha256": places_ledger["sha256"],
+                "map_path": MAP_HEXES_PATH,
+                "map_sha256": map_ledger["sha256"],
+            },
+        }
+    ]
 
 
 def _resolve_hotseat_map_cells(
@@ -987,7 +1157,14 @@ def _resolve_hotseat_map_cells(
         by_id[cell_id] = row
 
     result: list[dict[str, Any]] = []
-    for cell_id in _hotseat_fixed_hex_ids(contract):
+    cell_ids = set(_hotseat_fixed_hex_ids(contract))
+    for candidate in contract.get("conditional_opening_reserve_candidates", []):
+        location = candidate.get("location") if isinstance(candidate, dict) else None
+        cell_id = location.get("hex_id") if isinstance(location, dict) else None
+        if not isinstance(cell_id, str) or HEX_ID.fullmatch(cell_id) is None:
+            raise SetupContractError("conditional reserve has an invalid map location")
+        cell_ids.add(cell_id)
+    for cell_id in sorted(cell_ids):
         row = by_id.get(cell_id)
         if row is None:
             raise SetupContractError(
@@ -1352,7 +1529,11 @@ def _resolve_hotseat_initial_units(
     selection = contract.get("selection")
     if (
         contract.get("schema_version")
-        not in {HOTSEAT_CONTRACT_SCHEMA_VERSION, LEGACY_HOTSEAT_V5_SCHEMA_VERSION}
+        not in {
+            HOTSEAT_CONTRACT_SCHEMA_VERSION,
+            LEGACY_HOTSEAT_V6_SCHEMA_VERSION,
+            LEGACY_HOTSEAT_V5_SCHEMA_VERSION,
+        }
         or contract.get("initial_unit_state_schema_version")
         != HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION
         or not isinstance(selection, dict)
@@ -1520,7 +1701,8 @@ def _resolve_hotseat_initial_supplies(
     selection = contract.get("selection")
     contract_sha = contract.get("contract_sha256")
     if (
-        contract.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        contract.get("schema_version")
+        not in {HOTSEAT_CONTRACT_SCHEMA_VERSION, LEGACY_HOTSEAT_V6_SCHEMA_VERSION}
         or contract.get("initial_supply_state_schema_version")
         != HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
         or not isinstance(selection, dict)
@@ -1790,13 +1972,32 @@ def _resolve_hotseat_initial_supplies(
     }
 
 
+def _legacy_hotseat_v6_contract(contract_v7: dict[str, Any]) -> dict[str, Any]:
+    """Reconstruct the exact v6 contract for read-only legacy sessions."""
+    if (
+        contract_v7.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or contract_v7.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v7")
+    body = {
+        key: value for key, value in contract_v7.items() if key != "contract_sha256"
+    }
+    body.pop("conditional_opening_reserve_candidates", None)
+    body["schema_version"] = LEGACY_HOTSEAT_V6_SCHEMA_VERSION
+    body["contract_kind"] = LEGACY_HOTSEAT_V6_KIND
+    body["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(body)
+    )
+    return body
+
+
 def _legacy_hotseat_v5_contract(contract_v6: dict[str, Any]) -> dict[str, Any]:
     """Reconstruct the exact v5 contract for read-only legacy sessions."""
     if (
-        contract_v6.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
-        or contract_v6.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+        contract_v6.get("schema_version") != LEGACY_HOTSEAT_V6_SCHEMA_VERSION
+        or contract_v6.get("contract_kind") != LEGACY_HOTSEAT_V6_KIND
     ):
-        raise SetupContractError("current hotseat contract is not schema v6")
+        raise SetupContractError("legacy hotseat contract is not schema v6")
     body = {
         key: value for key, value in contract_v6.items() if key != "contract_sha256"
     }
@@ -2191,16 +2392,24 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
-                previous_v5_named = _legacy_hotseat_v5_contract(computed)
+                previous_v6_named = _legacy_hotseat_v6_contract(computed)
                 previous_v6_without_named, _previous_bundle = (
                     _produce_hotseat_from_project(selection, include_named_places=False)
                 )
+                previous_v6_without_named = _legacy_hotseat_v6_contract(
+                    previous_v6_without_named
+                )
+                previous_v5_named = _legacy_hotseat_v5_contract(previous_v6_named)
                 previous_v5_without_named = _legacy_hotseat_v5_contract(
                     previous_v6_without_named
                 )
                 legacy_v4 = _legacy_hotseat_v4_contract(previous_v5_without_named)
                 legacy_v3 = _legacy_hotseat_v3_contract(legacy_v4)
-                if submitted == previous_v5_named:
+                if submitted == previous_v6_named:
+                    verified = previous_v6_named
+                elif submitted == previous_v6_without_named:
+                    verified = previous_v6_without_named
+                elif submitted == previous_v5_named:
                     verified = previous_v5_named
                 elif submitted == previous_v5_without_named:
                     verified = previous_v5_without_named
@@ -2216,6 +2425,7 @@ def main(argv: list[str] | None = None) -> int:
                 cells, map_record = _resolve_hotseat_map_cells(verified, bundle, ROOT)
                 if verified["schema_version"] in {
                     HOTSEAT_CONTRACT_SCHEMA_VERSION,
+                    LEGACY_HOTSEAT_V6_SCHEMA_VERSION,
                     LEGACY_HOTSEAT_V5_SCHEMA_VERSION,
                 }:
                     initial_units = _resolve_hotseat_initial_units(
@@ -2230,7 +2440,10 @@ def main(argv: list[str] | None = None) -> int:
                         "bundle_id": bundle["bundle_id"],
                         "units": [],
                     }
-                if verified["schema_version"] == HOTSEAT_CONTRACT_SCHEMA_VERSION:
+                if verified["schema_version"] in {
+                    HOTSEAT_CONTRACT_SCHEMA_VERSION,
+                    LEGACY_HOTSEAT_V6_SCHEMA_VERSION,
+                }:
                     initial_supplies = _resolve_hotseat_initial_supplies(
                         verified, bundle, ROOT
                     )

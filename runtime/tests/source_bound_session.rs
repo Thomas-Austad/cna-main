@@ -450,6 +450,36 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
             );
         }
     }
+    for candidate in contract_document["conditional_opening_reserve_candidates"]
+        .as_array()
+        .expect("conditional reserve candidates")
+    {
+        expected_locations.insert(
+            candidate["location"]["hex_id"]
+                .as_str()
+                .expect("conditional reserve map cell")
+                .to_owned(),
+        );
+    }
+    assert_eq!(selection.scenario, "scenario:grazianis-offensive");
+    assert_eq!(selection.mode, "land-only");
+    assert_eq!(selection.conditional_reserve_candidates.len(), 1);
+    let reserve = &selection.conditional_reserve_candidates[0];
+    assert_eq!(reserve["owner"], "axis");
+    assert_eq!(reserve["state"], "conditional");
+    assert_eq!(reserve["allocation_status"], "unresolved");
+    assert_eq!(reserve["selected_alternative"], Value::Null);
+    assert_eq!(reserve["active"], false);
+    assert_eq!(reserve["trained"], true);
+    assert_eq!(reserve["fuelled"], true);
+    assert_eq!(reserve["points"], 2);
+    assert_eq!(reserve["alternatives"].as_array().unwrap().len(), 2);
+    assert!(
+        selection
+            .initial_supplies
+            .iter()
+            .all(|supply| { supply["inventory_id"] != reserve["candidate_id"] })
+    );
     assert_eq!(
         verified_contract.map_cells().len(),
         expected_locations.len()
@@ -472,6 +502,16 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
             source_cell["terrain"].as_str().expect("authored terrain")
         );
     }
+    let reserve_location = reserve["location"]["hex_id"].as_str().unwrap();
+    let reserve_map_cell = verified_contract
+        .map_cells()
+        .iter()
+        .find(|cell| cell.id().as_str() == reserve_location)
+        .expect("reserve location is resolved from the verified map bundle");
+    assert_eq!(
+        reserve_map_cell.terrain(),
+        reserve["location"]["terrain"].as_str().unwrap()
+    );
     let axis_requirement = selection
         .requirements
         .iter()
@@ -553,6 +593,151 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
             .as_array()
             .expect("current state carries the same immutable opening stock")
     );
+    let persisted_reserves =
+        snapshot["initial_state"]["policy"]["conditional_opening_reserve_candidates"]
+            .as_array()
+            .expect("conditional reserve candidate is typed in immutable session state");
+    assert_eq!(
+        persisted_reserves,
+        &selection.conditional_reserve_candidates
+    );
+    assert_eq!(
+        persisted_reserves,
+        snapshot["state"]["policy"]["conditional_opening_reserve_candidates"]
+            .as_array()
+            .expect("current state carries the same conditional candidate")
+    );
+    assert!(persisted_reserves.iter().all(|candidate| {
+        candidate["active"] == false
+            && candidate["selected_alternative"].is_null()
+            && candidate["allocation_status"] == "unresolved"
+            && candidate["trained"] == true
+            && candidate["fuelled"] == true
+    }));
+    assert!(
+        initial_supplies
+            .iter()
+            .all(|supply| { supply["inventory_id"] != persisted_reserves[0]["candidate_id"] })
+    );
+    assert_eq!(
+        contract_document["selection"]["mode"], "land-only",
+        "candidate is bound to the selected source-backed module mode"
+    );
+    for (case, field, replacement) in [
+        ("owner", "owner", Value::String("cw".to_owned())),
+        ("quantity", "points", Value::from(1)),
+        ("trained", "trained", Value::Bool(false)),
+        ("fuelled", "fuelled", Value::Bool(false)),
+        ("active", "active", Value::Bool(true)),
+        (
+            "selected-branch",
+            "selected_alternative",
+            Value::String("invented-branch".to_owned()),
+        ),
+    ] {
+        let tampered_save = temporary.path().join(format!("tampered-reserve-{case}"));
+        let tampered_before = copy_with_snapshot_mutation(
+            &initial_bytes,
+            &snapshot_relative,
+            &tampered_save,
+            |forged| {
+                forged["initial_state"]["policy"]["conditional_opening_reserve_candidates"][0]
+                    [field] = replacement.clone();
+                forged["state"]["policy"]["conditional_opening_reserve_candidates"][0][field] =
+                    replacement.clone();
+            },
+        );
+        let rejected = invoke_hotseat(
+            &tampered_save,
+            &contract_path,
+            &selection,
+            "source-hotseat-open",
+            &[],
+        );
+        assert!(
+            !rejected.status.success(),
+            "tampered reserve {case} must fail closed"
+        );
+        assert_eq!(
+            capture_tree(&tampered_save).expect("capture after conditional reserve rejection"),
+            tampered_before,
+            "tampered reserve {case} must not rewrite the save"
+        );
+    }
+    let tampered_location_save = temporary.path().join("tampered-reserve-location");
+    let tampered_location_before = copy_with_snapshot_mutation(
+        &initial_bytes,
+        &snapshot_relative,
+        &tampered_location_save,
+        |forged| {
+            for policy_path in ["initial_state", "state"] {
+                forged[policy_path]["policy"]["conditional_opening_reserve_candidates"][0]["location"]
+                    ["hex_id"] = Value::String("A0001".to_owned());
+            }
+        },
+    );
+    let rejected_location = invoke_hotseat(
+        &tampered_location_save,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert!(!rejected_location.status.success());
+    assert_eq!(
+        capture_tree(&tampered_location_save).expect("capture after reserve location rejection"),
+        tampered_location_before
+    );
+    let tampered_source_save = temporary.path().join("tampered-reserve-source");
+    let tampered_source_before = copy_with_snapshot_mutation(
+        &initial_bytes,
+        &snapshot_relative,
+        &tampered_source_save,
+        |forged| {
+            for policy_path in ["initial_state", "state"] {
+                forged[policy_path]["policy"]["conditional_opening_reserve_candidates"][0]["source"]
+                    ["map_sha256"] = Value::String("0".repeat(64));
+            }
+        },
+    );
+    let rejected_source = invoke_hotseat(
+        &tampered_source_save,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert!(!rejected_source.status.success());
+    assert_eq!(
+        capture_tree(&tampered_source_save).expect("capture after reserve source rejection"),
+        tampered_source_before
+    );
+    let contract_bytes = fs::read(&contract_path).expect("capture original reserve contract");
+    let mut altered_contract: Value =
+        serde_json::from_slice(&contract_bytes).expect("parse original reserve contract");
+    altered_contract["conditional_opening_reserve_candidates"][0]["alternatives"]
+        .as_array_mut()
+        .expect("both source alternatives")
+        .pop();
+    fs::write(
+        &contract_path,
+        serde_json::to_vec_pretty(&altered_contract).expect("encode altered reserve source"),
+    )
+    .expect("write altered reserve contract");
+    let reserve_branch_changed = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert!(!reserve_branch_changed.status.success());
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after changed source branch rejection"),
+        initial_bytes,
+        "a changed reserve branch cannot rewrite the save"
+    );
+    fs::write(&contract_path, contract_bytes).expect("restore verified reserve contract");
     let tampered_supply_save = temporary.path().join("tampered-initial-supply");
     let tampered_supply_before = copy_with_snapshot_mutation(
         &initial_bytes,
@@ -1553,7 +1738,7 @@ fn assert_hotseat_side_view(
         .map(str::to_owned)
         .collect()
     );
-    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v2"));
+    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v3"));
     assert_eq!(view["viewer_side"].as_str(), Some(viewer_side));
     assert_eq!(view["phase"].as_str(), Some("session.setup"));
     assert_eq!(
@@ -1564,7 +1749,8 @@ fn assert_hotseat_side_view(
             "requirements",
             "fixed_groups",
             "initial_units",
-            "initial_supplies"
+            "initial_supplies",
+            "conditional_opening_reserve_candidates"
         ]
         .into_iter()
         .map(str::to_owned)
@@ -1800,6 +1986,47 @@ fn assert_hotseat_side_view(
             );
         }
     }
+    let reserve_candidates = contract["conditional_opening_reserve_candidates"]
+        .as_array()
+        .expect("source-bound conditional reserve candidates");
+    let expected_own_candidates = reserve_candidates
+        .iter()
+        .filter(|candidate| candidate["owner"].as_str() == Some(viewer_side))
+        .collect::<Vec<_>>();
+    let visible_own_candidates = view["own"]["conditional_opening_reserve_candidates"]
+        .as_array()
+        .expect("view contains the authorized side's conditional reserve only");
+    assert_eq!(visible_own_candidates.len(), expected_own_candidates.len());
+    for candidate in expected_own_candidates {
+        let visible = visible_own_candidates
+            .iter()
+            .find(|visible| visible["candidate_id"] == candidate["candidate_id"])
+            .expect("authorized side's candidate is visible");
+        let mut expected = candidate.clone();
+        expected
+            .as_object_mut()
+            .expect("reserve candidate object")
+            .remove("schema_version");
+        assert_eq!(*visible, expected);
+        assert_eq!(visible["active"], false);
+        assert_eq!(visible["selected_alternative"], Value::Null);
+    }
+    for candidate in reserve_candidates
+        .iter()
+        .filter(|candidate| candidate["owner"].as_str() == Some(other))
+    {
+        for protected in [
+            candidate["candidate_id"].as_str().unwrap(),
+            candidate["location"]["hex_id"].as_str().unwrap(),
+            candidate["equipment_model"].as_str().unwrap(),
+            candidate["source"]["scenario_sha256"].as_str().unwrap(),
+        ] {
+            assert!(
+                !serialized.contains(protected),
+                "side view must not disclose the other side's reserve details"
+            );
+        }
+    }
     assert!(view["opponent_readiness"]["required"].as_u64().is_some());
     assert!(view["opponent_readiness"]["recorded"].as_u64().is_some());
     assert_eq!(
@@ -1885,6 +2112,7 @@ struct HotseatSelection {
     mode: String,
     requirements: Vec<HotseatRequirement>,
     initial_supplies: Vec<Value>,
+    conditional_reserve_candidates: Vec<Value>,
 }
 
 fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection {
@@ -1952,7 +2180,11 @@ fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection 
             .as_array()
             .expect("typed initial supply array")
             .clone();
-        if initial_supplies.is_empty() {
+        let conditional_reserve_candidates = contract["conditional_opening_reserve_candidates"]
+            .as_array()
+            .expect("conditional reserve candidates")
+            .clone();
+        if initial_supplies.is_empty() || conditional_reserve_candidates.is_empty() {
             continue;
         }
         assert_eq!(initial_supplies.len(), 1);
@@ -1997,6 +2229,7 @@ fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection 
             mode: "land-only".to_owned(),
             requirements,
             initial_supplies,
+            conditional_reserve_candidates,
         };
     }
     panic!("the validated public catalog has no compatible direct two-side selection");
@@ -2136,6 +2369,7 @@ fn produce_first_public_inherited_hotseat(
                 mode: "land-only".to_owned(),
                 requirements,
                 initial_supplies: Vec::new(),
+                conditional_reserve_candidates: Vec::new(),
             },
             inherited_requirement_id,
         );

@@ -726,13 +726,14 @@ def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
     )
     contract = _derive_hotseat(fixture, tmp_path)
     assert contract == _derive_hotseat(fixture, tmp_path)
-    assert contract["schema_version"] == 6
+    assert contract["schema_version"] == 7
     assert (
         contract["contract_kind"]
-        == "cna.setup.two-side-fixed-selection-groups-initial-units-and-supply.v6"
+        == "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7"
     )
     assert contract["initial_unit_state_schema_version"] == 1
     assert contract["initial_supply_state_schema_version"] == 1
+    assert contract["conditional_opening_reserve_candidates"] == []
     assert contract["selection"] == {
         "scenario_id": "scenario:fixture-a",
         "mode": "land-only",
@@ -964,7 +965,15 @@ def test_hotseat_cli_exports_and_recomputes_two_side_contract(
     )
     assert "start_eligible=false" in capsys.readouterr().out
 
-    legacy_v5 = setup_contract._legacy_hotseat_v5_contract(expected)
+    legacy_v6 = setup_contract._legacy_hotseat_v6_contract(expected)
+    contract_path.write_text(json.dumps(legacy_v6), encoding="utf-8")
+    assert (
+        setup_contract.main(["verify-hotseat", *args, "--contract", str(contract_path)])
+        == 0
+    )
+    assert "Verified schema v6" in capsys.readouterr().out
+
+    legacy_v5 = setup_contract._legacy_hotseat_v5_contract(legacy_v6)
     contract_path.write_text(json.dumps(legacy_v5), encoding="utf-8")
     assert (
         setup_contract.main(["verify-hotseat", *args, "--contract", str(contract_path)])

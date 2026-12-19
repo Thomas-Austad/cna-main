@@ -23,8 +23,8 @@ use crate::phase_command::{
     reduce_phase_transition_event,
 };
 use crate::source_setup_contract::{
-    VerifiedInitialSupply, VerifiedInitialUnit, VerifiedSetupContract, VerifiedSetupHotseat,
-    VerifiedSetupSelection,
+    VerifiedConditionalOpeningReserveCandidate, VerifiedInitialSupply, VerifiedInitialUnit,
+    VerifiedSetupContract, VerifiedSetupHotseat, VerifiedSetupSelection,
 };
 use crate::{DurableCommandError, DurableEventStore, DurableTransactionReceipt};
 
@@ -93,6 +93,8 @@ pub struct SessionPolicy {
     initial_units: Vec<VerifiedInitialUnit>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     initial_supplies: Vec<VerifiedInitialSupply>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    conditional_opening_reserve_candidates: Vec<VerifiedConditionalOpeningReserveCandidate>,
 }
 
 impl SessionPolicy {
@@ -112,6 +114,7 @@ impl SessionPolicy {
             setup_contract: None,
             initial_units: Vec::new(),
             initial_supplies: Vec::new(),
+            conditional_opening_reserve_candidates: Vec::new(),
         };
         policy
             .validate()
@@ -205,6 +208,8 @@ impl SessionPolicy {
         policy.setup_contract = Some(contract.document().clone());
         policy.initial_units = contract.initial_units().to_vec();
         policy.initial_supplies = contract.initial_supplies().to_vec();
+        policy.conditional_opening_reserve_candidates =
+            contract.conditional_opening_reserve_candidates().to_vec();
         policy
             .validate()
             .map_err(EventLogError::InvariantRejected)?;
@@ -345,6 +350,10 @@ impl SessionPolicy {
             self.setup_contract.as_ref(),
             &self.requirements,
         )?;
+        validate_conditional_opening_reserve_candidates(
+            &self.conditional_opening_reserve_candidates,
+            self.setup_contract.as_ref(),
+        )?;
 
         let mut requirement_ids = BTreeSet::new();
         for requirement in &self.requirements {
@@ -395,7 +404,7 @@ fn validate_initial_units(
         .ok_or_else(|| "source setup contract must be an object".to_owned())?;
     if !matches!(
         object.get("schema_version").and_then(Value::as_u64),
-        Some(5 | 6)
+        Some(5..=7)
     ) || object
         .get("initial_unit_state_schema_version")
         .and_then(Value::as_u64)
@@ -485,6 +494,125 @@ fn validate_initial_units(
     Ok(())
 }
 
+fn validate_conditional_opening_reserve_candidates(
+    candidates: &[VerifiedConditionalOpeningReserveCandidate],
+    contract: Option<&Value>,
+) -> Result<(), String> {
+    let expected =
+        match contract {
+            Some(contract) => match contract.get("conditional_opening_reserve_candidates") {
+                Some(value) => serde_json::from_value::<
+                    Vec<VerifiedConditionalOpeningReserveCandidate>,
+                >(value.clone())
+                .map_err(|error| {
+                    format!("conditional reserve candidate shape is invalid: {error}")
+                })?,
+                None => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+    if candidates != expected {
+        return Err(
+            "typed conditional reserves differ from the source-bound setup contract".to_owned(),
+        );
+    }
+    if candidates.iter().any(|candidate| {
+        candidate.schema_version != 1
+            || candidate.candidate_id != "setup.axis.rule.60.31.autoblinda-40.reserve-candidate"
+            || candidate.owner != "axis"
+            || candidate.state != "conditional"
+            || candidate.allocation_status != "unresolved"
+            || candidate.unresolved_reason != "attachment-recipient-branch-not-yet-verifiable"
+            || candidate.selected_alternative.is_some()
+            || candidate.rule_reference != "CNA1979:60.31"
+            || candidate.replacement_class != "recce"
+            || candidate.equipment_model != "Autoblinda 40"
+            || candidate.equipment_id_code != "WW"
+            || candidate.points != 2
+            || candidate.location.kind != "named-place"
+            || candidate.location.place_id != "tobruk"
+            || candidate.location.hex_id != "C4807"
+            || candidate.location.terrain != "major-city"
+            || candidate.active
+            || !candidate.trained
+            || !candidate.fuelled
+            || candidate.alternatives.len() != 2
+            || candidate.source.scenario_path != "data/scenarios/grazianis-offensive.json"
+            || candidate.source.places_path != "data/map/places.json"
+            || !candidate
+                .source
+                .places_sha256
+                .chars()
+                .all(|value| value.is_ascii_hexdigit())
+            || candidate.source.places_sha256.len() != 64
+            || candidate.source.map_path != "data/map/hexes.json"
+            || !candidate
+                .source
+                .map_sha256
+                .chars()
+                .all(|value| value.is_ascii_hexdigit())
+            || candidate.source.map_sha256.len() != 64
+    }) {
+        return Err("conditional reserve is active or has an invalid state".to_owned());
+    }
+    if let Some(candidate) = candidates.first() {
+        let contract_object = contract
+            .and_then(Value::as_object)
+            .ok_or_else(|| "conditional reserve requires its source contract".to_owned())?;
+        let selection = contract_object
+            .get("selection")
+            .ok_or_else(|| "conditional reserve selection is absent".to_owned())?;
+        let source = contract_object
+            .get("source")
+            .ok_or_else(|| "conditional reserve source binding is absent".to_owned())?;
+        let [attach, reserve] = candidate.alternatives.as_slice() else {
+            return Err("conditional reserve alternatives are incomplete".to_owned());
+        };
+        let pointer_valid = candidate
+            .source_pointer
+            .strip_prefix("/sides/axis/special/")
+            .is_some_and(|index| {
+                !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
+            });
+        if selection.get("scenario_id").and_then(Value::as_str)
+            != Some("scenario:grazianis-offensive")
+            || selection.get("mode").and_then(Value::as_str) != Some("land-only")
+            || source.get("path").and_then(Value::as_str)
+                != Some(candidate.source.scenario_path.as_str())
+            || source.get("sha256").and_then(Value::as_str)
+                != Some(candidate.source.scenario_sha256.as_str())
+            || candidate.source.scenario_sha256.len() != 64
+            || !candidate
+                .source
+                .scenario_sha256
+                .chars()
+                .all(|value| value.is_ascii_hexdigit())
+            || !pointer_valid
+            || attach.kind != "attach-to-distinct-units"
+            || attach.points != 2
+            || attach.points_per_recipient != Some(1)
+            || attach.recipient_count != Some(2)
+            || attach.composition_limits_ignored != Some(true)
+            || attach.replacement_class.is_some()
+            || attach.trained.is_some()
+            || attach.fuelled.is_some()
+            || reserve.kind != "tobruk-replacement-reserve"
+            || reserve.points != 2
+            || reserve.points_per_recipient.is_some()
+            || reserve.recipient_count.is_some()
+            || reserve.composition_limits_ignored.is_some()
+            || reserve.replacement_class.as_deref() != Some("recce")
+            || reserve.trained != Some(true)
+            || reserve.fuelled != Some(true)
+        {
+            return Err(
+                "conditional reserve differs from its source-bound alternatives".to_owned(),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn validate_initial_supplies(
     supplies: &[VerifiedInitialSupply],
     contract: Option<&Value>,
@@ -496,11 +624,13 @@ fn validate_initial_supplies(
     let contract = contract
         .and_then(Value::as_object)
         .ok_or_else(|| "initial supply requires a source-verified setup contract".to_owned())?;
-    if contract.get("schema_version").and_then(Value::as_u64) != Some(6)
-        || contract
-            .get("initial_supply_state_schema_version")
-            .and_then(Value::as_u64)
-            != Some(1)
+    if !matches!(
+        contract.get("schema_version").and_then(Value::as_u64),
+        Some(6 | 7)
+    ) || contract
+        .get("initial_supply_state_schema_version")
+        .and_then(Value::as_u64)
+        != Some(1)
     {
         return Err("initial supply requires the verified starting-stock schema".to_owned());
     }
@@ -641,6 +771,7 @@ pub struct LocalHotseatOwnState {
     pub fixed_groups: Vec<LocalHotseatFixedGroup>,
     pub initial_units: Vec<LocalHotseatInitialUnit>,
     pub initial_supplies: Vec<LocalHotseatInitialSupply>,
+    pub conditional_opening_reserve_candidates: Vec<LocalHotseatConditionalReserveCandidate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -675,6 +806,64 @@ pub struct LocalHotseatInitialSupply {
     pub location: String,
     pub ammo_points: u32,
     pub fuel_points: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatConditionalReserveCandidate {
+    pub candidate_id: String,
+    pub owner: String,
+    pub state: String,
+    pub allocation_status: String,
+    pub unresolved_reason: String,
+    pub selected_alternative: Option<String>,
+    pub rule_reference: String,
+    pub source_pointer: String,
+    pub replacement_class: String,
+    pub equipment_model: String,
+    pub equipment_id_code: String,
+    pub points: u32,
+    pub location: LocalHotseatReserveLocation,
+    pub trained: bool,
+    pub fuelled: bool,
+    pub active: bool,
+    pub alternatives: Vec<LocalHotseatReserveAlternative>,
+    pub source: LocalHotseatReserveSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatReserveLocation {
+    pub kind: String,
+    pub place_id: String,
+    pub hex_id: String,
+    pub terrain: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatReserveAlternative {
+    pub kind: String,
+    pub points: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub points_per_recipient: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recipient_count: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub composition_limits_ignored: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replacement_class: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trained: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fuelled: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatReserveSource {
+    pub scenario_path: String,
+    pub scenario_sha256: String,
+    pub places_path: String,
+    pub places_sha256: String,
+    pub map_path: String,
+    pub map_sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -801,6 +990,57 @@ impl SessionState {
                 fuel_points: supply.fuel_points(),
             })
             .collect();
+        let conditional_opening_reserve_candidates = self
+            .policy
+            .conditional_opening_reserve_candidates
+            .iter()
+            .filter(|candidate| candidate.owner == viewer_side.as_str())
+            .map(|candidate| LocalHotseatConditionalReserveCandidate {
+                candidate_id: candidate.candidate_id.clone(),
+                owner: candidate.owner.clone(),
+                state: candidate.state.clone(),
+                allocation_status: candidate.allocation_status.clone(),
+                unresolved_reason: candidate.unresolved_reason.clone(),
+                selected_alternative: candidate.selected_alternative.clone(),
+                rule_reference: candidate.rule_reference.clone(),
+                source_pointer: candidate.source_pointer.clone(),
+                replacement_class: candidate.replacement_class.clone(),
+                equipment_model: candidate.equipment_model.clone(),
+                equipment_id_code: candidate.equipment_id_code.clone(),
+                points: candidate.points,
+                location: LocalHotseatReserveLocation {
+                    kind: candidate.location.kind.clone(),
+                    place_id: candidate.location.place_id.clone(),
+                    hex_id: candidate.location.hex_id.clone(),
+                    terrain: candidate.location.terrain.clone(),
+                },
+                trained: candidate.trained,
+                fuelled: candidate.fuelled,
+                active: candidate.active,
+                alternatives: candidate
+                    .alternatives
+                    .iter()
+                    .map(|alternative| LocalHotseatReserveAlternative {
+                        kind: alternative.kind.clone(),
+                        points: alternative.points,
+                        points_per_recipient: alternative.points_per_recipient,
+                        recipient_count: alternative.recipient_count,
+                        composition_limits_ignored: alternative.composition_limits_ignored,
+                        replacement_class: alternative.replacement_class.clone(),
+                        trained: alternative.trained,
+                        fuelled: alternative.fuelled,
+                    })
+                    .collect(),
+                source: LocalHotseatReserveSource {
+                    scenario_path: candidate.source.scenario_path.clone(),
+                    scenario_sha256: candidate.source.scenario_sha256.clone(),
+                    places_path: candidate.source.places_path.clone(),
+                    places_sha256: candidate.source.places_sha256.clone(),
+                    map_path: candidate.source.map_path.clone(),
+                    map_sha256: candidate.source.map_sha256.clone(),
+                },
+            })
+            .collect();
         let own = LocalHotseatOwnState {
             required: own_requirements.len(),
             recorded: recorded_count(&own_requirements),
@@ -831,10 +1071,11 @@ impl SessionState {
                 .collect(),
             initial_units,
             initial_supplies,
+            conditional_opening_reserve_candidates,
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
-            schema: "cna-local-hotseat-view/v2",
+            schema: "cna-local-hotseat-view/v3",
             viewer_side: viewer_side.as_str().to_owned(),
             phase: self.phase.current().as_str().to_owned(),
             started: self.started,
@@ -1337,7 +1578,7 @@ fn validate_partial_setup_contract(
     }
     if matches!(
         object.get("schema_version").and_then(Value::as_u64),
-        Some(3..=6)
+        Some(3..=7)
     ) {
         return validate_hotseat_setup_contract(contract, object, requirements);
     }
@@ -1836,7 +2077,7 @@ fn validate_hotseat_setup_contract(
             .and_then(Value::as_u64)
             == Some(1)
         && !object.contains_key("initial_supply_state_schema_version");
-    let is_current = schema_version == Some(6)
+    let is_v6_legacy = schema_version == Some(6)
         && object.get("contract_kind").and_then(Value::as_str)
             == Some("cna.setup.two-side-fixed-selection-groups-initial-units-and-supply.v6")
         && object.contains_key("fixed_groups")
@@ -1847,7 +2088,26 @@ fn validate_hotseat_setup_contract(
         && object
             .get("initial_supply_state_schema_version")
             .and_then(Value::as_u64)
-            == Some(1);
+            == Some(1)
+        && !object.contains_key("conditional_opening_reserve_candidates");
+    let is_current = schema_version == Some(7)
+        && object.get("contract_kind").and_then(Value::as_str)
+            == Some(
+                "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7",
+            )
+        && object.contains_key("fixed_groups")
+        && object
+            .get("initial_unit_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(1)
+        && object
+            .get("initial_supply_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(1)
+        && object
+            .get("conditional_opening_reserve_candidates")
+            .and_then(Value::as_array)
+            .is_some();
     let legacy_keys = [
         "schema_version",
         "contract_kind",
@@ -1884,7 +2144,7 @@ fn validate_hotseat_setup_contract(
         "coverage",
         "contract_sha256",
     ];
-    let current_keys = [
+    let v6_keys = [
         "schema_version",
         "contract_kind",
         "selection",
@@ -1898,8 +2158,25 @@ fn validate_hotseat_setup_contract(
         "coverage",
         "contract_sha256",
     ];
+    let v7_keys = [
+        "schema_version",
+        "contract_kind",
+        "selection",
+        "mode_authority",
+        "content_bundle",
+        "source",
+        "side_inputs",
+        "fixed_groups",
+        "initial_unit_state_schema_version",
+        "initial_supply_state_schema_version",
+        "conditional_opening_reserve_candidates",
+        "coverage",
+        "contract_sha256",
+    ];
     let expected_keys: &[&str] = if is_current {
-        &current_keys
+        &v7_keys
+    } else if is_v6_legacy {
+        &v6_keys
     } else if is_v5_legacy {
         &v5_keys
     } else if is_groups_legacy {
@@ -1907,7 +2184,7 @@ fn validate_hotseat_setup_contract(
     } else {
         &legacy_keys
     };
-    let has_groups = is_groups_legacy || is_v5_legacy || is_current;
+    let has_groups = is_groups_legacy || is_v5_legacy || is_v6_legacy || is_current;
     if !(is_legacy || has_groups)
         || object.len() != expected_keys.len()
         || expected_keys.iter().any(|key| !object.contains_key(*key))

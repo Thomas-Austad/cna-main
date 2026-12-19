@@ -47,6 +47,66 @@ test("accepts typed opening supply stock only in the v2 local snapshot", () => {
   }, "axis"), /repeat an identifier/);
 });
 
+test("shows an own conditional reserve without activating either branch", () => {
+  const v3 = {
+    ...fixture,
+    schema: "cna-local-hotseat-view/v3",
+    own: {
+      ...fixture.own,
+      initial_supplies: [],
+      conditional_opening_reserve_candidates: [{
+        candidate_id: "synthetic-reserve-candidate",
+        owner: "axis",
+        state: "conditional",
+        allocation_status: "unresolved",
+        unresolved_reason: "recipient branch requires verified recipients",
+        selected_alternative: null,
+        rule_reference: "synthetic-rule:1",
+        source_pointer: "/sides/axis/special/0",
+        replacement_class: "synthetic-class",
+        equipment_model: "Synthetic equipment",
+        equipment_id_code: "SY",
+        points: 2,
+        location: { kind: "named-place", place_id: "synthetic-place", hex_id: "C0001", terrain: "city" },
+        trained: true,
+        fuelled: true,
+        active: false,
+        alternatives: [
+          { kind: "synthetic-recipient-branch", points: 2, points_per_recipient: 1, recipient_count: 2, composition_limits_ignored: true },
+          { kind: "synthetic-reserve-branch", points: 2, replacement_class: "synthetic-class", trained: true, fuelled: true },
+        ],
+        source: {
+          scenario_path: "data/scenarios/synthetic.json",
+          scenario_sha256: "a".repeat(64),
+          places_path: "data/map/synthetic-places.json",
+          places_sha256: "b".repeat(64),
+          map_path: "data/map/synthetic-map.json",
+          map_sha256: "c".repeat(64),
+        },
+      }],
+    },
+  };
+  const parsed = parseHotseatSideView(v3, "axis");
+  assert.deepEqual(parsed, v3);
+  assert.equal(parsed.own.conditional_opening_reserve_candidates[0].active, false);
+  assert.equal(parsed.own.conditional_opening_reserve_candidates[0].selected_alternative, null);
+  assert.throws(() => parseHotseatSideView({
+    ...v3,
+    own: {
+      ...v3.own,
+      conditional_opening_reserve_candidates: [{ ...v3.own.conditional_opening_reserve_candidates[0], active: true }],
+    },
+  }, "axis"), /active, resolved/);
+  assert.throws(() => parseHotseatSideView({
+    ...v3,
+    own: {
+      ...v3.own,
+      conditional_opening_reserve_candidates: [{ ...v3.own.conditional_opening_reserve_candidates[0], owner: "cw" }],
+    },
+  }, "axis"), /owned by another side/);
+  assert.throws(() => parseHotseatSideView(v3, "cw"), /does not match/);
+});
+
 test("requires an explicit matching side and rejects unknown schema fields", () => {
   assert.throws(() => parseHotseatSideView(fixture, "cw"), /does not match/);
   assert.throws(() => parseHotseatSideView({ ...fixture, hidden_opponent: ["secret"] }, "axis"), /not a supported hotseat-side snapshot/);

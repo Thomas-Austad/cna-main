@@ -150,6 +150,43 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
+              {snapshot.schema === "cna-local-hotseat-view/v3" && snapshot.own.initial_supplies.length > 0 && (
+                <>
+                  <h4>Opening supply stock</h4>
+                  <ul className="hotseat-view-list">
+                    {snapshot.own.initial_supplies.map((supply) => (
+                      <li key={supply.inventory_id}>
+                        <strong>{supply.inventory_id} · {supply.location}</strong>
+                        <span>{supply.kind} · Ammo {supply.ammo_points} · Fuel {supply.fuel_points}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {snapshot.schema === "cna-local-hotseat-view/v3" && snapshot.own.conditional_opening_reserve_candidates.length > 0 && (
+                <>
+                  <h4>Conditional opening reserve · unresolved</h4>
+                  <ul className="hotseat-view-list">
+                    {snapshot.own.conditional_opening_reserve_candidates.map((candidate) => (
+                      <li key={candidate.candidate_id}>
+                        <strong>{candidate.equipment_model} · {candidate.points} points · {candidate.location.place_id}</strong>
+                        <span>
+                          {candidate.replacement_class} · trained {String(candidate.trained)} · fuelled {String(candidate.fuelled)} · inactive
+                        </span>
+                        <span>Not allocated: {candidate.unresolved_reason}</span>
+                        <span>
+                          Source {candidate.rule_reference} · {candidate.source_pointer} · map {candidate.location.hex_id}
+                        </span>
+                        <ul>
+                          {candidate.alternatives.map((alternative) => (
+                            <li key={alternative.kind}>{alternative.kind} · {alternative.points} points</li>
+                          ))}
+                        </ul>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </section>
             <section aria-labelledby="opponent-summary-title">
               <h3 id="opponent-summary-title">Other side · coarse readiness</h3>

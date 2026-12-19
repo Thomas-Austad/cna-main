@@ -24,11 +24,15 @@ const CONTRACT_VERSION: u64 = 1;
 const CONTRACT_KIND: &str = "cna.setup.fixed-single-unit.v1";
 const SELECTION_CONTRACT_VERSION: u64 = 2;
 const SELECTION_CONTRACT_KIND: &str = "cna.setup.direct-fixed-single-unit-selection.v2";
-const HOTSEAT_CONTRACT_VERSION: u64 = 6;
+const HOTSEAT_CONTRACT_VERSION: u64 = 7;
 const HOTSEAT_CONTRACT_KIND: &str =
-    "cna.setup.two-side-fixed-selection-groups-initial-units-and-supply.v6";
+    "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7";
 const HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION: u64 = 1;
 const HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 1;
+const HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION: u64 = 1;
+const LEGACY_HOTSEAT_V6_VERSION: u64 = 6;
+const LEGACY_HOTSEAT_V6_KIND: &str =
+    "cna.setup.two-side-fixed-selection-groups-initial-units-and-supply.v6";
 const LEGACY_HOTSEAT_V5_VERSION: u64 = 5;
 const LEGACY_HOTSEAT_V5_KIND: &str =
     "cna.setup.two-side-fixed-selection-groups-and-initial-units.v5";
@@ -120,6 +124,72 @@ pub struct VerifiedSetupHotseat {
     initial_supply_state_schema_version: Option<u64>,
     initial_units: Vec<VerifiedInitialUnit>,
     initial_supplies: Vec<VerifiedInitialSupply>,
+    conditional_opening_reserve_candidates: Vec<VerifiedConditionalOpeningReserveCandidate>,
+}
+
+/// Source-verified but unselected opening reserve state. It remains conditional
+/// until both legal branches can be checked against their actual recipients.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VerifiedConditionalOpeningReserveCandidate {
+    pub(crate) schema_version: u64,
+    pub(crate) candidate_id: String,
+    pub(crate) owner: String,
+    pub(crate) state: String,
+    pub(crate) allocation_status: String,
+    pub(crate) unresolved_reason: String,
+    pub(crate) selected_alternative: Option<String>,
+    pub(crate) rule_reference: String,
+    pub(crate) source_pointer: String,
+    pub(crate) replacement_class: String,
+    pub(crate) equipment_model: String,
+    pub(crate) equipment_id_code: String,
+    pub(crate) points: u32,
+    pub(crate) location: VerifiedConditionalReserveLocation,
+    pub(crate) trained: bool,
+    pub(crate) fuelled: bool,
+    pub(crate) active: bool,
+    pub(crate) alternatives: Vec<VerifiedConditionalReserveAlternative>,
+    pub(crate) source: VerifiedConditionalReserveSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VerifiedConditionalReserveLocation {
+    pub(crate) kind: String,
+    pub(crate) place_id: String,
+    pub(crate) hex_id: String,
+    pub(crate) terrain: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VerifiedConditionalReserveAlternative {
+    pub(crate) kind: String,
+    pub(crate) points: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) points_per_recipient: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recipient_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) composition_limits_ignored: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) replacement_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) trained: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) fuelled: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VerifiedConditionalReserveSource {
+    pub(crate) scenario_path: String,
+    pub(crate) scenario_sha256: String,
+    pub(crate) places_path: String,
+    pub(crate) places_sha256: String,
+    pub(crate) map_path: String,
+    pub(crate) map_sha256: String,
 }
 
 /// A typed map cell resolved from the same verified content bundle as a
@@ -367,6 +437,12 @@ impl VerifiedSetupHotseat {
 
     pub(crate) fn initial_supplies(&self) -> &[VerifiedInitialSupply] {
         &self.initial_supplies
+    }
+
+    pub(crate) fn conditional_opening_reserve_candidates(
+        &self,
+    ) -> &[VerifiedConditionalOpeningReserveCandidate] {
+        &self.conditional_opening_reserve_candidates
     }
 
     pub(crate) fn document(&self) -> &Value {
@@ -624,6 +700,8 @@ struct HotseatContractDocument {
     initial_unit_state_schema_version: Option<u64>,
     #[serde(default)]
     initial_supply_state_schema_version: Option<u64>,
+    #[serde(default)]
+    conditional_opening_reserve_candidates: Option<Vec<VerifiedConditionalOpeningReserveCandidate>>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -949,10 +1027,31 @@ pub fn verify_setup_hotseat_contract(
     let envelope: HotseatVerificationEnvelope = serde_json::from_slice(&output.stdout)
         .map_err(|error| format!("verified hotseat map output was not JSON: {error}"))?;
     let document = envelope.contract;
+    let resolved_map_sha256 = envelope.map.sha256.clone();
     let parsed: HotseatContractDocument = serde_json::from_value(document.clone())
         .map_err(|error| format!("verified hotseat output has an invalid shape: {error}"))?;
     let mut verified = validate_hotseat_contract_document(parsed, document, scenario_id, mode)?;
     verified.map_cells = validate_hotseat_map_resolution(envelope.map, &verified)?;
+    for candidate in &verified.conditional_opening_reserve_candidates {
+        let cell = verified
+            .map_cells
+            .iter()
+            .find(|cell| cell.id.as_str() == candidate.location.hex_id)
+            .ok_or_else(|| {
+                "conditional opening reserve is absent from the verified map".to_owned()
+            })?;
+        if cell.terrain != candidate.location.terrain {
+            return Err(
+                "conditional opening reserve terrain differs from the verified map".to_owned(),
+            );
+        }
+        if candidate.source.map_sha256 != resolved_map_sha256 {
+            return Err(
+                "conditional opening reserve map provenance differs from the verified map"
+                    .to_owned(),
+            );
+        }
+    }
     verified.initial_units =
         validate_hotseat_initial_units(envelope.initial_units, &verified, &verified.map_cells)?;
     verified.initial_supplies = validate_hotseat_initial_supplies(
@@ -1282,6 +1381,9 @@ fn validate_hotseat_map_resolution(
     }
     for group in &contract.groups {
         expected_ids.insert(group.location_id.clone());
+    }
+    for candidate in &contract.conditional_opening_reserve_candidates {
+        expected_ids.insert(candidate.location.hex_id.clone());
     }
     let mut cells = Vec::with_capacity(map.cells.len());
     let mut cell_ids = BTreeSet::new();
@@ -1652,18 +1754,41 @@ fn validate_hotseat_contract_document(
         && parsed.initial_unit_state_schema_version
             == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION)
         && parsed.initial_supply_state_schema_version.is_none();
+    let is_legacy_v6 = parsed.schema_version == LEGACY_HOTSEAT_V6_VERSION
+        && parsed.contract_kind == LEGACY_HOTSEAT_V6_KIND
+        && parsed.fixed_groups.is_some()
+        && parsed.initial_unit_state_schema_version
+            == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION)
+        && parsed.initial_supply_state_schema_version
+            == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
+        && parsed.conditional_opening_reserve_candidates.is_none();
     let is_current = parsed.schema_version == HOTSEAT_CONTRACT_VERSION
         && parsed.contract_kind == HOTSEAT_CONTRACT_KIND
         && parsed.fixed_groups.is_some()
         && parsed.initial_unit_state_schema_version
             == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION)
         && parsed.initial_supply_state_schema_version
-            == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION);
-    if !(is_legacy_v3 || is_legacy_v4 || is_legacy_v5 || is_current)
+            == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
+        && parsed.conditional_opening_reserve_candidates.is_some();
+    if !(is_legacy_v3 || is_legacy_v4 || is_legacy_v5 || is_legacy_v6 || is_current)
         || parsed.selection.scenario_id != scenario_id
         || parsed.selection.mode != mode
     {
         return Err("verified hotseat selection does not match the command".to_owned());
+    }
+    let reserve_candidates = parsed
+        .conditional_opening_reserve_candidates
+        .clone()
+        .unwrap_or_default();
+    if is_current {
+        validate_conditional_opening_reserve_candidates(
+            &reserve_candidates,
+            scenario_id,
+            mode,
+            &parsed.source,
+        )?;
+    } else if !reserve_candidates.is_empty() {
+        return Err("legacy setup contract cannot carry new conditional reserves".to_owned());
     }
     if !matches!(
         mode,
@@ -1880,7 +2005,86 @@ fn validate_hotseat_contract_document(
         initial_supply_state_schema_version: parsed.initial_supply_state_schema_version,
         initial_units: Vec::new(),
         initial_supplies: Vec::new(),
+        conditional_opening_reserve_candidates: reserve_candidates,
     })
+}
+
+fn validate_conditional_opening_reserve_candidates(
+    candidates: &[VerifiedConditionalOpeningReserveCandidate],
+    scenario_id: &str,
+    mode: &str,
+    scenario_source: &SelectionContractSource,
+) -> Result<(), String> {
+    let is_target = scenario_id == "scenario:grazianis-offensive" && mode == "land-only";
+    if !is_target && candidates.is_empty() {
+        return Ok(());
+    }
+    if !is_target || candidates.len() != 1 {
+        return Err(
+            "conditional reserve candidates do not match the verified selection".to_owned(),
+        );
+    }
+    let candidate = &candidates[0];
+    let [attach, reserve] = candidate.alternatives.as_slice() else {
+        return Err("conditional reserve alternatives are incomplete".to_owned());
+    };
+    let source_pointer_valid = candidate
+        .source_pointer
+        .strip_prefix("/sides/axis/special/")
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()));
+    let expected_source_sha = &scenario_source.sha256;
+    let location = HexId::new(candidate.location.hex_id.clone())
+        .map_err(|error| format!("conditional reserve map location is invalid: {error}"))?;
+    let _ = location;
+    if candidate.schema_version != HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION
+        || candidate.candidate_id != "setup.axis.rule.60.31.autoblinda-40.reserve-candidate"
+        || candidate.owner != "axis"
+        || candidate.state != "conditional"
+        || candidate.allocation_status != "unresolved"
+        || candidate.unresolved_reason != "attachment-recipient-branch-not-yet-verifiable"
+        || candidate.selected_alternative.is_some()
+        || candidate.rule_reference != "CNA1979:60.31"
+        || !source_pointer_valid
+        || candidate.replacement_class != "recce"
+        || candidate.equipment_model != "Autoblinda 40"
+        || candidate.equipment_id_code != "WW"
+        || candidate.points != 2
+        || candidate.location.kind != "named-place"
+        || candidate.location.place_id != "tobruk"
+        || candidate.location.hex_id != "C4807"
+        || candidate.location.terrain != "major-city"
+        || !candidate.trained
+        || !candidate.fuelled
+        || candidate.active
+        || candidate.alternatives.len() != 2
+        || attach.kind != "attach-to-distinct-units"
+        || attach.points != 2
+        || attach.points_per_recipient != Some(1)
+        || attach.recipient_count != Some(2)
+        || attach.composition_limits_ignored != Some(true)
+        || attach.replacement_class.is_some()
+        || attach.trained.is_some()
+        || attach.fuelled.is_some()
+        || reserve.kind != "tobruk-replacement-reserve"
+        || reserve.points != 2
+        || reserve.points_per_recipient.is_some()
+        || reserve.recipient_count.is_some()
+        || reserve.composition_limits_ignored.is_some()
+        || reserve.replacement_class.as_deref() != Some("recce")
+        || reserve.trained != Some(true)
+        || reserve.fuelled != Some(true)
+        || candidate.source.scenario_path != scenario_source.path
+        || candidate.source.scenario_sha256 != *expected_source_sha
+        || candidate.source.places_path != "data/map/places.json"
+        || !is_lower_hex(&candidate.source.places_sha256, 64)
+        || candidate.source.map_path != "data/map/hexes.json"
+        || !is_lower_hex(&candidate.source.map_sha256, 64)
+    {
+        return Err(
+            "conditional reserve candidate is not a valid inactive §60.31 projection".to_owned(),
+        );
+    }
+    Ok(())
 }
 
 fn validate_scenario_id(scenario_id: &str) -> Result<(), String> {

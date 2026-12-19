@@ -23,6 +23,49 @@ type HotseatSideViewBase = {
       current_toe_points: number;
       maximum_toe_points: number;
     }>;
+  initial_supplies?: Array<{
+    inventory_id: string;
+    kind: "regular-supply-unit";
+    location: string;
+    ammo_points: number;
+    fuel_points: number;
+  }>;
+  conditional_opening_reserve_candidates?: Array<{
+    candidate_id: string;
+    owner: HotseatSide;
+    state: "conditional";
+    allocation_status: "unresolved";
+    unresolved_reason: string;
+    selected_alternative: null;
+    rule_reference: string;
+    source_pointer: string;
+    replacement_class: string;
+    equipment_model: string;
+    equipment_id_code: string;
+    points: number;
+    location: { kind: "named-place"; place_id: string; hex_id: string; terrain: string };
+    trained: true;
+    fuelled: true;
+    active: false;
+    alternatives: Array<{
+      kind: string;
+      points: number;
+      points_per_recipient?: number;
+      recipient_count?: number;
+      composition_limits_ignored?: boolean;
+      replacement_class?: string;
+      trained?: boolean;
+      fuelled?: boolean;
+    }>;
+    source: {
+      scenario_path: string;
+      scenario_sha256: string;
+      places_path: string;
+      places_sha256: string;
+      map_path: string;
+      map_sha256: string;
+    };
+  }>;
   };
   opponent_readiness: { required: number; recorded: number; complete: boolean };
 };
@@ -42,6 +85,13 @@ export type HotseatSideView =
           ammo_points: number;
           fuel_points: number;
         }>;
+      };
+    })
+  | (HotseatSideViewBase & {
+      schema: "cna-local-hotseat-view/v3";
+      own: HotseatSideViewBase["own"] & {
+        initial_supplies: NonNullable<HotseatSideViewBase["own"]["initial_supplies"]>;
+        conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
       };
     });
 

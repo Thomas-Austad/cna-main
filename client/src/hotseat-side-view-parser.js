@@ -1,6 +1,7 @@
 const HOTSEAT_VIEW_SCHEMAS = new Set([
   "cna-local-hotseat-view/v1",
   "cna-local-hotseat-view/v2",
+  "cna-local-hotseat-view/v3",
 ]);
 const SIDES = new Set(["axis", "cw"]);
 const MAX_ITEMS = 10000;
@@ -47,14 +48,17 @@ function uniqueStrings(values, field, maximum) {
 
 function validateOwnState(own, viewerSide, schema) {
   const ownKeys = ["required", "recorded", "requirements", "fixed_groups", "initial_units"];
-  if (schema === "cna-local-hotseat-view/v2") ownKeys.push("initial_supplies");
+  if (schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3") {
+    ownKeys.push("initial_supplies");
+  }
+  if (schema === "cna-local-hotseat-view/v3") ownKeys.push("conditional_opening_reserve_candidates");
   if (!hasExactKeys(own, ownKeys)) {
     throw new Error("The selected side's setup details have an unsupported shape.");
   }
   if (!Array.isArray(own.requirements) || own.requirements.length > MAX_ITEMS ||
       !Array.isArray(own.fixed_groups) || own.fixed_groups.length > MAX_GROUPS ||
       !Array.isArray(own.initial_units) || own.initial_units.length > MAX_ITEMS ||
-      (schema === "cna-local-hotseat-view/v2" &&
+      ((schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3") &&
         (!Array.isArray(own.initial_supplies) || own.initial_supplies.length > MAX_ITEMS))) {
     throw new Error("The selected side's setup lists are invalid or too large.");
   }
@@ -119,7 +123,7 @@ function validateOwnState(own, viewerSide, schema) {
     throw new Error("The selected side's initial units repeat an identifier.");
   }
 
-  const initialSupplies = schema === "cna-local-hotseat-view/v2"
+  const initialSupplies = schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3"
     ? own.initial_supplies.map((supply) => {
       if (!hasExactKeys(supply, ["inventory_id", "kind", "location", "ammo_points", "fuel_points"])) {
         throw new Error("An initial supply record has an unsupported shape.");
@@ -145,6 +149,104 @@ function validateOwnState(own, viewerSide, schema) {
     throw new Error("The selected side's initial supply records repeat an identifier.");
   }
 
+  const conditionalReserves = schema === "cna-local-hotseat-view/v3"
+    ? own.conditional_opening_reserve_candidates.map((candidate) => {
+      if (!hasExactKeys(candidate, [
+        "candidate_id", "owner", "state", "allocation_status", "unresolved_reason", "selected_alternative",
+        "rule_reference", "source_pointer", "replacement_class", "equipment_model", "equipment_id_code", "points",
+        "location", "trained", "fuelled", "active", "alternatives", "source",
+      ])) throw new Error("A conditional reserve candidate has an unsupported shape.");
+      if (boundedText(candidate.owner, "reserve owner", 16) !== viewerSide ||
+          candidate.state !== "conditional" || candidate.allocation_status !== "unresolved" ||
+          boundedText(candidate.unresolved_reason, "reserve blocker") === "" ||
+          candidate.selected_alternative !== null || candidate.active !== false ||
+          candidate.trained !== true || candidate.fuelled !== true ||
+          !Number.isSafeInteger(candidate.points) || candidate.points <= 0 || candidate.points > 1000000) {
+        throw new Error("A conditional reserve is active, resolved, or owned by another side.");
+      }
+      const location = candidate.location;
+      if (!hasExactKeys(location, ["kind", "place_id", "hex_id", "terrain"]) || location.kind !== "named-place") {
+        throw new Error("A conditional reserve location is invalid.");
+      }
+      const normalizedLocation = {
+        kind: location.kind,
+        place_id: boundedId(location.place_id, "reserve place ID"),
+        hex_id: boundedId(location.hex_id, "reserve map cell"),
+        terrain: boundedText(location.terrain, "reserve terrain"),
+      };
+      if (!Array.isArray(candidate.alternatives) || candidate.alternatives.length !== 2) {
+        throw new Error("A conditional reserve must preserve both source alternatives.");
+      }
+      const alternatives = candidate.alternatives.map((alternative) => {
+        if (!isRecord(alternative) || !Number.isSafeInteger(alternative.points) ||
+            alternative.points !== candidate.points ||
+            Object.keys(alternative).some((key) => ![
+              "kind", "points", "points_per_recipient", "recipient_count", "composition_limits_ignored",
+              "replacement_class", "trained", "fuelled",
+            ].includes(key))) {
+          throw new Error("A conditional reserve alternative is invalid.");
+        }
+        const copied = { kind: boundedText(alternative.kind, "reserve alternative"), points: alternative.points };
+        for (const field of ["points_per_recipient", "recipient_count"]) {
+          if (Object.hasOwn(alternative, field)) {
+            if (!Number.isSafeInteger(alternative[field]) || alternative[field] <= 0) {
+              throw new Error("A reserve recipient count is invalid.");
+            }
+            copied[field] = alternative[field];
+          }
+        }
+        if (Object.hasOwn(alternative, "composition_limits_ignored")) {
+          if (typeof alternative.composition_limits_ignored !== "boolean") throw new Error("A reserve composition flag is invalid.");
+          copied.composition_limits_ignored = alternative.composition_limits_ignored;
+        }
+        if (Object.hasOwn(alternative, "replacement_class")) copied.replacement_class = boundedText(alternative.replacement_class, "replacement class");
+        for (const field of ["trained", "fuelled"]) {
+          if (Object.hasOwn(alternative, field)) {
+            if (typeof alternative[field] !== "boolean") throw new Error("A reserve readiness flag is invalid.");
+            copied[field] = alternative[field];
+          }
+        }
+        return copied;
+      });
+      if (alternatives[0].kind === alternatives[1].kind) throw new Error("A conditional reserve repeats an alternative.");
+      const source = candidate.source;
+      if (!hasExactKeys(source, ["scenario_path", "scenario_sha256", "places_path", "places_sha256", "map_path", "map_sha256"])) {
+        throw new Error("A conditional reserve source binding is invalid.");
+      }
+      const normalizedSource = {};
+      for (const key of ["scenario_path", "places_path", "map_path"]) normalizedSource[key] = boundedText(source[key], "reserve source path");
+      for (const key of ["scenario_sha256", "places_sha256", "map_sha256"]) {
+        if (typeof source[key] !== "string" || !/^[0-9a-f]{64}$/.test(source[key])) throw new Error("A reserve source digest is invalid.");
+        normalizedSource[key] = source[key];
+      }
+      const sourcePointer = boundedText(candidate.source_pointer, "reserve source pointer");
+      if (!/^\/sides\/[a-z]+\/special\/\d+$/.test(sourcePointer)) throw new Error("A reserve source pointer is invalid.");
+      return {
+        candidate_id: boundedId(candidate.candidate_id, "reserve candidate ID"),
+        owner: viewerSide,
+        state: candidate.state,
+        allocation_status: candidate.allocation_status,
+        unresolved_reason: boundedText(candidate.unresolved_reason, "reserve blocker"),
+        selected_alternative: null,
+        rule_reference: boundedText(candidate.rule_reference, "reserve rule reference"),
+        source_pointer: sourcePointer,
+        replacement_class: boundedText(candidate.replacement_class, "replacement class"),
+        equipment_model: boundedText(candidate.equipment_model, "reserve equipment"),
+        equipment_id_code: boundedText(candidate.equipment_id_code, "reserve equipment code"),
+        points: candidate.points,
+        location: normalizedLocation,
+        trained: true,
+        fuelled: true,
+        active: false,
+        alternatives,
+        source: normalizedSource,
+      };
+    })
+    : [];
+  if (new Set(conditionalReserves.map(({ candidate_id }) => candidate_id)).size !== conditionalReserves.length) {
+    throw new Error("The selected side's conditional reserve candidates repeat an identifier.");
+  }
+
   const recorded = requirements.filter(({ recorded_value }) => recorded_value !== null).length;
   if (!boundedCount(own.required) || own.required !== requirements.length ||
       !boundedCount(own.recorded) || own.recorded !== recorded) {
@@ -157,7 +259,8 @@ function validateOwnState(own, viewerSide, schema) {
     fixed_groups: fixedGroups,
     initial_units: initialUnits,
   };
-  if (schema === "cna-local-hotseat-view/v2") normalized.initial_supplies = initialSupplies;
+  if (schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3") normalized.initial_supplies = initialSupplies;
+  if (schema === "cna-local-hotseat-view/v3") normalized.conditional_opening_reserve_candidates = conditionalReserves;
   return normalized;
 }
 
