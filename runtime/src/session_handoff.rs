@@ -1773,7 +1773,6 @@ fn validate_hotseat_setup_contract(
                     || ignored_fields
                         .iter()
                         .any(|field| field.as_str() != Some("trucks"))
-                    || ignored_fields.windows(2).any(|pair| pair[0] >= pair[1])
                 {
                     return Err("hotseat contains an invalid fixed-group requirement".to_owned());
                 }
