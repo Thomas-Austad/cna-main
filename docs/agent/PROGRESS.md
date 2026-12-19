@@ -1,5 +1,13 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-19 (P07-03 local hotseat command handoff)
+
+- Baseline public `main`: `6070d8fe47607b222c9f8e9b8539540c5fc81bc2`, with exact-SHA Windows/Ubuntu CI run `50494059209` green. The hotseat setup screen now lets the explicitly selected side choose one runtime-offered first-line truck split and download a small command file labelled unapplied. Side changes or loading another file clear the displayed snapshot, choices, and prepared-state indicator; the browser does not write saves or invoke commands.
+- Compiled `source-hotseat-view` emits v5 with a binding to the freshly verified scenario/mode/contract, content bundle identity, policy fingerprint, current save digest, and version. The new compiled `source-hotseat-apply-command` reads one strict bounded file, rejects unknown fields and mismatched/stale bindings, then re-verifies the contract and delegates to the existing durable setup-record validator. Actor ownership and offered split remain enforced by the saved policy; imported snapshot fields are not authorization.
+- End-to-end compiled regression exercises the production snapshot, the client parser and command builder, local command file, compiled apply, and separate-process reopen. It checks byte-identical rejection for wrong side, stale generation, mixed mode, unknown command fields, repeated request ID, and legacy duplicate/stale commands. This remains a single setup choice: Start stays blocked and the UI does not claim active play.
+- Local checks: client parser tests **13 passed**; the compiled `compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split` integration **1 passed**; Rust format and `git diff --check` passed. Local TypeScript build was not run because client dependencies are not installed and the available filesystem headroom was too small for `npm ci`; exact-SHA Windows/Ubuntu CI is required. No scenario values, pinned source data, private worktrees, or save files were added.
+- Detailed evidence: `docs/evidence/P07-03-local-hotseat-command-file-2026-12-19.md`. #86 and #88 remain open; this is a command-file handoff, not full setup acceptance, Start, an active turn, authentication, or a playable release.
+
 ## Current checkpoint — 2026-12-19 (P07-01 first-line truck allocation choice)
 
 - Baseline public `main`: `61965510119716dbce7ca3474edef38d7568d760`; exact-SHA Windows/Ubuntu run `50485045069` was green. This bounded #86 slice adds one source-derived first-line truck allocation decision for a directly authored fixed group in Graziani’s Offensive Land-only. Source-derived candidates are recomputed from the pinned scenario, order-of-appearance, characteristics and rule bytes; no scenario roster values are copied into code or fixtures.

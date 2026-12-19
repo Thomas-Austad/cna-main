@@ -3,6 +3,7 @@ import {
   MAX_HOTSEAT_VIEW_BYTES,
   createHotseatReadGate,
   parseHotseatSideView,
+  prepareFirstLineTruckCommand,
   type HotseatSide,
   type HotseatSideView as HotseatSideViewSnapshot,
 } from "./hotseat-side-view-parser.js";
@@ -11,6 +12,8 @@ export function HotseatSideView() {
   const [requestedSide, setRequestedSide] = useState<HotseatSide | "">("");
   const [snapshot, setSnapshot] = useState<HotseatSideViewSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [selectedSplits, setSelectedSplits] = useState<Record<string, string>>({});
+  const [preparedCommand, setPreparedCommand] = useState<string | null>(null);
   const readGate = useRef(createHotseatReadGate());
 
   function selectSide(event: ChangeEvent<HTMLSelectElement>) {
@@ -18,6 +21,8 @@ export function HotseatSideView() {
     readGate.current.selectSide(nextSide);
     setSnapshot(null);
     setError(null);
+    setSelectedSplits({});
+    setPreparedCommand(null);
     setRequestedSide(nextSide);
   }
 
@@ -28,6 +33,8 @@ export function HotseatSideView() {
     const file = input.files?.[0];
     setSnapshot(null);
     setError(null);
+    setSelectedSplits({});
+    setPreparedCommand(null);
     input.value = "";
     if (!file) return;
     if (!side) {
@@ -47,6 +54,36 @@ export function HotseatSideView() {
       if (ticket && readGate.current.isCurrent(ticket)) {
         setError(cause instanceof Error ? cause.message : "This local hotseat snapshot could not be read.");
       }
+    }
+  }
+
+  function selectSplit(requirementId: string, value: string) {
+    setSelectedSplits({ [requirementId]: value });
+    setPreparedCommand(null);
+  }
+
+  function prepareCommand(requirementId: string, value: string) {
+    if (!snapshot || !requestedSide) return;
+    try {
+      const command = prepareFirstLineTruckCommand(
+        snapshot,
+        requestedSide,
+        requirementId,
+        value,
+        crypto.randomUUID(),
+      );
+      const blob = new Blob([`${JSON.stringify(command, null, 2)}\n`], { type: "application/json" });
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = "cna-hotseat-command.json";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      setPreparedCommand(requirementId);
+      setError(null);
+    } catch (cause) {
+      setPreparedCommand(null);
+      setError(cause instanceof Error ? cause.message : "The local command could not be prepared.");
     }
   }
 
@@ -150,7 +187,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4") && snapshot.own.initial_supplies.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5") && snapshot.own.initial_supplies.length > 0 && (
                 <>
                   <h4>Opening supply stock</h4>
                   <ul className="hotseat-view-list">
@@ -163,7 +200,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4") && snapshot.own.conditional_opening_reserve_candidates.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5") && snapshot.own.conditional_opening_reserve_candidates.length > 0 && (
                 <>
                   <h4>Conditional opening reserve · unresolved</h4>
                   <ul className="hotseat-view-list">
@@ -201,7 +238,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {snapshot.schema === "cna-local-hotseat-view/v4" && snapshot.own.first_line_truck_splits.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5") && snapshot.own.first_line_truck_splits.length > 0 && (
                 <>
                   <h4>First-line truck allocation · player choice</h4>
                   <ul className="hotseat-view-list">
@@ -221,10 +258,35 @@ export function HotseatSideView() {
                         <ul>
                           {split.choices.map((choice) => (
                             <li key={choice.value}>
-                              {choice.value}: {choice.allocations.map((allocation) => `${allocation.unit_id} ${allocation.motorisation_points}`).join("; ")}
+                              {snapshot.schema === "cna-local-hotseat-view/v5" && split.recorded_value === null ? (
+                                <label>
+                                  <input
+                                    type="radio"
+                                    name={`split-${split.requirement_id}`}
+                                    value={choice.value}
+                                    checked={selectedSplits[split.requirement_id] === choice.value}
+                                    onChange={() => selectSplit(split.requirement_id, choice.value)}
+                                  />
+                                  {choice.value}: {choice.allocations.map((allocation) => `${allocation.unit_id} ${allocation.motorisation_points}`).join("; ")}
+                                </label>
+                              ) : (
+                                <>{choice.value}: {choice.allocations.map((allocation) => `${allocation.unit_id} ${allocation.motorisation_points}`).join("; ")}</>
+                              )}
                             </li>
                           ))}
                         </ul>
+                        {snapshot.schema === "cna-local-hotseat-view/v5" && split.recorded_value === null && (
+                          <button
+                            type="button"
+                            disabled={!selectedSplits[split.requirement_id]}
+                            onClick={() => prepareCommand(split.requirement_id, selectedSplits[split.requirement_id])}
+                          >
+                            Prepare command file · not applied
+                          </button>
+                        )}
+                        {preparedCommand === split.requirement_id && (
+                          <p role="status">Command file prepared for local review. It has not been applied or saved.</p>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -247,7 +309,7 @@ export function HotseatSideView() {
       )}
       <p className="hotseat-view-note">
         This is a read-only local snapshot. It does not enable Start or represent an active game turn.
-        Changing sides clears the previous view; load a separate snapshot for the new handoff.
+        Changing sides or loading another file clears the previous view and any unprepared choice. A prepared command must be passed to the compiled local runtime, which revalidates it against the current save; this screen never applies it.
       </p>
     </section>
   );

@@ -1514,24 +1514,154 @@ fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split(
         assert_eq!(capture_tree(&save_dir).unwrap(), group_bytes);
     }
 
-    let accepted = invoke_hotseat_with_identity(
+    let side_view = invoke_hotseat(
         &save_dir,
         &contract_path,
-        "source-hotseat-record",
-        &selection.scenario,
-        &selection.mode,
-        &hotseat_record_arguments(
-            &split_requirement,
-            "truck-split-accepted",
-            1,
-            side,
-            &split_requirement.value,
-        ),
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments(side),
     );
-    assert_success(&accepted, "record a legal explicit truck split");
+    assert_success(&side_view, "emit current compiled side snapshot");
+    let view_text = String::from_utf8_lossy(&side_view.stdout);
+    let command = prepare_client_hotseat_command(
+        root,
+        &view_text,
+        side,
+        requirement_id,
+        &split_requirement.value,
+        "truck-split-accepted",
+    );
+    assert_eq!(command["schema"], "cna-local-hotseat-command/v1");
+    assert_eq!(command["operation"], "first-line-truck-split");
+    assert_eq!(command["session"]["store_version"], 1);
+
+    let command_path = temporary.path().join("prepared-command.json");
+    let mut wrong_side_command = command.clone();
+    wrong_side_command["actor"] = Value::String(other_side(side).to_owned());
+    fs::write(
+        &command_path,
+        serde_json::to_vec(&wrong_side_command).unwrap(),
+    )
+    .unwrap();
+    let wrong_side = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(&wrong_side, "does not own setup requirement");
+    assert_eq!(capture_tree(&save_dir).unwrap(), group_bytes);
+
+    let mut stale_command = command.clone();
+    stale_command["session"]["snapshot_digest"] = Value::String("sha256:stale".to_owned());
+    fs::write(&command_path, serde_json::to_vec(&stale_command).unwrap()).unwrap();
+    let stale_file = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(
+        &stale_file,
+        "different or stale verified session generation",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), group_bytes);
+
+    let mut mixed_session_command = command.clone();
+    mixed_session_command["session"]["mode"] = Value::String("land-air".to_owned());
+    fs::write(
+        &command_path,
+        serde_json::to_vec(&mixed_session_command).unwrap(),
+    )
+    .unwrap();
+    let mixed_session = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(
+        &mixed_session,
+        "different or stale verified session generation",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), group_bytes);
+
+    let mut mixed_command = command.clone();
+    mixed_command["unexpected"] = Value::Bool(true);
+    fs::write(&command_path, serde_json::to_vec(&mixed_command).unwrap()).unwrap();
+    let mixed_file = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(&mixed_file, "prepared hotseat command is invalid");
+    assert_eq!(capture_tree(&save_dir).unwrap(), group_bytes);
+
+    fs::write(&command_path, serde_json::to_vec(&command).unwrap()).unwrap();
+    let accepted = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_success(&accepted, "apply the explicit client-prepared command");
     let accepted_output = String::from_utf8_lossy(&accepted.stdout);
     assert!(accepted_output.contains("accepted version=2 phase=session.setup started=false"));
     let accepted_bytes = capture_tree(&save_dir).expect("capture accepted split");
+    let reopened_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments(side),
+    );
+    assert_success(
+        &reopened_view,
+        "read current snapshot after applying command",
+    );
+    let current_view =
+        validate_client_hotseat_view(root, &String::from_utf8_lossy(&reopened_view.stdout), side);
+    let mut duplicate_command = command.clone();
+    duplicate_command["session"] = current_view["session_binding"].clone();
+    fs::write(
+        &command_path,
+        serde_json::to_vec(&duplicate_command).unwrap(),
+    )
+    .unwrap();
+    let duplicate = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(&duplicate, "request id has already been used");
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+
     let snapshot_relative = accepted_bytes
         .keys()
         .rfind(|path| path.file_name().is_some_and(|name| name == "snapshot.json"))
@@ -2151,6 +2281,7 @@ fn assert_hotseat_side_view(
         object_keys(&view),
         [
             "schema",
+            "session_binding",
             "viewer_side",
             "phase",
             "started",
@@ -2162,7 +2293,7 @@ fn assert_hotseat_side_view(
         .map(str::to_owned)
         .collect()
     );
-    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v4"));
+    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v5"));
     assert_eq!(view["viewer_side"].as_str(), Some(viewer_side));
     assert_eq!(view["phase"].as_str(), Some("session.setup"));
     assert_eq!(
@@ -2549,6 +2680,55 @@ fn validate_client_hotseat_view(root: &Path, output: &str, viewer_side: &str) ->
         String::from_utf8_lossy(&parsed.stderr)
     );
     serde_json::from_slice(&parsed.stdout).expect("client parser returns normalized JSON")
+}
+
+fn prepare_client_hotseat_command(
+    root: &Path,
+    output: &str,
+    viewer_side: &str,
+    requirement_id: &str,
+    value: &str,
+    request_id: &str,
+) -> Value {
+    let module_path = serde_json::to_string(
+        &root
+            .join("client/src/hotseat-side-view-parser.js")
+            .to_string_lossy()
+            .to_string(),
+    )
+    .expect("encode client parser path for Node");
+    let script = format!(
+        "import {{ pathToFileURL }} from 'node:url';\
+         const {{ parseHotseatSideView, prepareFirstLineTruckCommand }} = await import(pathToFileURL({module_path}).href);\
+         let input = ''; for await (const chunk of process.stdin) input += chunk;\
+         const parsed = parseHotseatSideView(JSON.parse(input), {viewer_side:?});\
+         const command = prepareFirstLineTruckCommand(parsed, {viewer_side:?}, {requirement_id:?}, {value:?}, {request_id:?});\
+         process.stdout.write(JSON.stringify(command));"
+    );
+    let mut child = Command::new("node")
+        .arg("--input-type=module")
+        .arg("-e")
+        .arg(script)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("Node is available in the locked client CI job");
+    child
+        .stdin
+        .take()
+        .expect("client command builder has stdin")
+        .write_all(output.as_bytes())
+        .expect("send compiled side view to client command builder");
+    let result = child
+        .wait_with_output()
+        .expect("wait for client command builder");
+    assert!(
+        result.status.success(),
+        "client command builder rejected compiled view: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    serde_json::from_slice(&result.stdout).expect("client command builder emits JSON")
 }
 
 struct MultiSelection {

@@ -105,6 +105,19 @@ type HotseatSideViewBase = {
   opponent_readiness: { required: number; recorded: number; complete: boolean };
 };
 
+type HotseatSessionBinding = {
+  scenario_id: string;
+  mode: string;
+  contract_sha256: string;
+  bundle_id: string;
+  content_sha256: string;
+  source_commit: string;
+  source_tree: string;
+  policy_fingerprint: string;
+  snapshot_digest: string;
+  store_version: number;
+};
+
 export type HotseatSideView =
   | (HotseatSideViewBase & {
       schema: "cna-local-hotseat-view/v1";
@@ -136,9 +149,33 @@ export type HotseatSideView =
         conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
         first_line_truck_splits: NonNullable<HotseatSideViewBase["own"]["first_line_truck_splits"]>;
       };
+    })
+  | (HotseatSideViewBase & {
+      schema: "cna-local-hotseat-view/v5";
+      session_binding: HotseatSessionBinding;
+      own: HotseatSideViewBase["own"] & {
+        initial_supplies: NonNullable<HotseatSideViewBase["own"]["initial_supplies"]>;
+        conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
+        first_line_truck_splits: NonNullable<HotseatSideViewBase["own"]["first_line_truck_splits"]>;
+      };
     });
 
 export function parseHotseatSideView(value: unknown, requestedSide: HotseatSide): HotseatSideView;
+export function prepareFirstLineTruckCommand(
+  snapshot: HotseatSideView,
+  selectedSide: HotseatSide,
+  requirementId: string,
+  value: string,
+  requestId: string,
+): {
+  schema: "cna-local-hotseat-command/v1";
+  operation: "first-line-truck-split";
+  session: HotseatSessionBinding;
+  actor: HotseatSide;
+  requirement_id: string;
+  request_id: string;
+  value: string;
+};
 export function createHotseatReadGate(): {
   selectSide(side: HotseatSide | ""): void;
   beginRead(side: HotseatSide): { generation: number; side: HotseatSide };

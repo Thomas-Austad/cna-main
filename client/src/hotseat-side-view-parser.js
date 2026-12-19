@@ -3,6 +3,7 @@ const HOTSEAT_VIEW_SCHEMAS = new Set([
   "cna-local-hotseat-view/v2",
   "cna-local-hotseat-view/v3",
   "cna-local-hotseat-view/v4",
+  "cna-local-hotseat-view/v5",
 ]);
 const SIDES = new Set(["axis", "cw"]);
 const MAX_ITEMS = 10000;
@@ -48,7 +49,7 @@ function uniqueStrings(values, field, maximum) {
 }
 
 function validateOwnState(own, viewerSide, schema) {
-  const v4 = schema === "cna-local-hotseat-view/v4";
+  const v4 = schema === "cna-local-hotseat-view/v4" || schema === "cna-local-hotseat-view/v5";
   const ownKeys = ["required", "recorded", "requirements", "fixed_groups", "initial_units"];
   if (schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4) {
     ownKeys.push("initial_supplies");
@@ -425,9 +426,12 @@ function validateFirstLineTruckSplits(value, viewerSide, requirements, fixedGrou
 /** Validate and copy a deliberately small local hotseat handoff snapshot. */
 export function parseHotseatSideView(value, requestedSide) {
   if (!SIDES.has(requestedSide)) throw new Error("Choose a side before loading a local snapshot.");
-  if (!hasExactKeys(value, [
+  const v5 = isRecord(value) && value.schema === "cna-local-hotseat-view/v5";
+  const rootKeys = [
     "schema", "viewer_side", "phase", "started", "start_eligible", "own", "opponent_readiness",
-  ])) {
+  ];
+  if (v5) rootKeys.push("session_binding");
+  if (!hasExactKeys(value, rootKeys)) {
     throw new Error("The selected file is not a supported hotseat-side snapshot.");
   }
   if (!HOTSEAT_VIEW_SCHEMAS.has(value.schema)) throw new Error("This hotseat snapshot uses an unsupported version.");
@@ -447,7 +451,47 @@ export function parseHotseatSideView(value, requestedSide) {
     throw new Error("The coarse opponent-readiness summary is inconsistent.");
   }
 
-  return {
+  let sessionBinding = null;
+  if (v5) {
+    const binding = value.session_binding;
+    if (!hasExactKeys(binding, [
+      "scenario_id", "mode", "contract_sha256", "bundle_id", "content_sha256", "source_commit",
+      "source_tree", "policy_fingerprint", "snapshot_digest", "store_version",
+    ])) throw new Error("The command session binding has an unsupported shape.");
+    for (const field of ["scenario_id", "mode", "bundle_id"]) boundedId(binding[field], field);
+    for (const field of ["contract_sha256", "content_sha256"]) {
+      if (typeof binding[field] !== "string" || !/^[0-9a-f]{64}$/.test(binding[field])) {
+        throw new Error(`The ${field} session pin is invalid.`);
+      }
+    }
+    for (const field of ["policy_fingerprint", "snapshot_digest", "bundle_id"]) {
+      if (typeof binding[field] !== "string" || !/^sha256:[0-9a-f]{64}$/.test(binding[field])) {
+        throw new Error(`The ${field} session pin is invalid.`);
+      }
+    }
+    for (const field of ["source_commit", "source_tree"]) {
+      if (typeof binding[field] !== "string" || !/^[0-9a-f]{40}$/.test(binding[field])) {
+        throw new Error(`The ${field} session pin is invalid.`);
+      }
+    }
+    if (!Number.isSafeInteger(binding.store_version) || binding.store_version < 0) {
+      throw new Error("The saved session generation is invalid.");
+    }
+    sessionBinding = {
+      scenario_id: binding.scenario_id,
+      mode: binding.mode,
+      contract_sha256: binding.contract_sha256,
+      bundle_id: binding.bundle_id,
+      content_sha256: binding.content_sha256,
+      source_commit: binding.source_commit,
+      source_tree: binding.source_tree,
+      policy_fingerprint: binding.policy_fingerprint,
+      snapshot_digest: binding.snapshot_digest,
+      store_version: binding.store_version,
+    };
+  }
+
+  const parsed = {
     schema: value.schema,
     viewer_side: requestedSide,
     phase: "session.setup",
@@ -459,6 +503,31 @@ export function parseHotseatSideView(value, requestedSide) {
       recorded: opponent.recorded,
       complete: opponent.complete,
     },
+  };
+  if (sessionBinding) parsed.session_binding = sessionBinding;
+  return parsed;
+}
+
+/** Build an unapplied local command from an explicitly chosen offered split. */
+export function prepareFirstLineTruckCommand(snapshot, selectedSide, requirementId, value, requestId) {
+  if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
+  const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
+  if (verifiedShape.schema !== "cna-local-hotseat-view/v5" || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v5 snapshot for the selected side first.");
+  }
+  const split = verifiedShape.own.first_line_truck_splits.find((candidate) => candidate.requirement_id === requirementId);
+  if (!split || split.recorded_value !== null || !split.choices.some((choice) => choice.value === value)) {
+    throw new Error("Choose an unrecorded split offered by the current snapshot.");
+  }
+  const id = boundedText(requestId, "request ID", 128);
+  return {
+    schema: "cna-local-hotseat-command/v1",
+    operation: "first-line-truck-split",
+    session: { ...verifiedShape.session_binding },
+    actor: selectedSide,
+    requirement_id: requirementId,
+    request_id: id,
+    value,
   };
 }
 

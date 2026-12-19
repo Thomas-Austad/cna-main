@@ -1,5 +1,5 @@
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::PathBuf;
 
 use cna_clock::event_log::{EventStore, canonical_state_hash};
@@ -13,6 +13,7 @@ use cna_runtime::source_setup_contract::{
     verify_setup_contract, verify_setup_hotseat_contract, verify_setup_selection_contract,
 };
 use cna_runtime::{CommandPublication, DurableEventStore, FileSaveRepository};
+use serde::Deserialize;
 
 pub fn run(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if matches!(
@@ -505,6 +506,34 @@ struct HotseatSessionArguments {
     expected_version: Option<u64>,
     actor: Option<SessionToken>,
     value: Option<SessionToken>,
+    command_file: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatSessionBinding {
+    scenario_id: String,
+    mode: String,
+    contract_sha256: String,
+    bundle_id: String,
+    content_sha256: String,
+    source_commit: String,
+    source_tree: String,
+    policy_fingerprint: String,
+    snapshot_digest: String,
+    store_version: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatPreparedCommand {
+    schema: String,
+    operation: String,
+    session: HotseatSessionBinding,
+    actor: String,
+    requirement_id: String,
+    request_id: String,
+    value: String,
 }
 
 fn run_source_bound(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
@@ -544,6 +573,7 @@ fn run_source_hotseat_bound(arguments: &[String]) -> Result<(), Box<dyn std::err
         "source-hotseat-open" => hotseat_open(&options, &policy, &contract),
         "source-hotseat-view" => hotseat_view(&options, &policy, &contract),
         "source-hotseat-record" => hotseat_record(&options, &policy, &contract),
+        "source-hotseat-apply-command" => hotseat_apply_command(&options, &policy, &contract),
         "source-hotseat-start" => hotseat_start(&options, &policy),
         _ => unreachable!("source-hotseat action was validated"),
     }
@@ -564,6 +594,7 @@ fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArgumen
     let mut expected_version = None;
     let mut actor = None;
     let mut value = None;
+    let mut command_file = None;
     let mut index = 1;
     while index < arguments.len() {
         let flag = arguments[index].as_str();
@@ -620,6 +651,11 @@ fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArgumen
                 parse_token(next_value(arguments, &mut index, flag)?)?,
                 flag,
             )?,
+            "--command-file" => set_once(
+                &mut command_file,
+                PathBuf::from(next_value(arguments, &mut index, flag)?),
+                flag,
+            )?,
             _ => {
                 return Err(invalid_input(format!(
                     "unknown source-hotseat option {flag:?}"
@@ -639,6 +675,7 @@ fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArgumen
         expected_version,
         actor,
         value,
+        command_file,
     })
 }
 
@@ -647,7 +684,8 @@ fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::
         || options.request_id.is_some()
         || options.expected_version.is_some()
         || options.actor.is_some()
-        || options.value.is_some();
+        || options.value.is_some()
+        || options.command_file.is_some();
     match options.action.as_str() {
         "source-hotseat-init" | "source-hotseat-open"
             if has_command_args || options.viewer_side.is_some() =>
@@ -664,8 +702,23 @@ fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::
             "source-hotseat-view requires explicit --viewer-side axis|cw; no side is assumed",
         )),
         "source-hotseat-view" => Ok(()),
+        "source-hotseat-apply-command"
+            if options.command_file.is_none()
+                || options.viewer_side.is_some()
+                || options.requirement_id.is_some()
+                || options.request_id.is_some()
+                || options.expected_version.is_some()
+                || options.actor.is_some()
+                || options.value.is_some() =>
+        {
+            Err(invalid_input(
+                "source-hotseat-apply-command requires only --command-file",
+            ))
+        }
+        "source-hotseat-apply-command" => Ok(()),
         "source-hotseat-record" => {
             if options.viewer_side.is_some()
+                || options.command_file.is_some()
                 || options.requirement_id.is_none()
                 || options.request_id.is_none()
                 || options.expected_version.is_none()
@@ -680,6 +733,7 @@ fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::
         }
         "source-hotseat-start" => {
             if options.viewer_side.is_some()
+                || options.command_file.is_some()
                 || options.requirement_id.is_some()
                 || options.request_id.is_none()
                 || options.expected_version.is_none()
@@ -693,7 +747,7 @@ fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::
             Ok(())
         }
         _ => Err(invalid_input(
-            "unsupported source-hotseat action; expected source-hotseat-init/open/view/record/start",
+            "unsupported source-hotseat action; expected source-hotseat-init/open/view/record/apply-command/start",
         )),
     }
 }
@@ -1008,7 +1062,122 @@ fn hotseat_view(
         .state()
         .local_hotseat_side_view(&viewer, contract)
         .map_err(invalid_input)?;
-    println!("{}", serde_json::to_string(&view)?);
+    let binding = hotseat_session_binding(policy, contract, snapshot.digest(), snapshot.version())?;
+    let mut output = serde_json::to_value(view)?;
+    let object = output
+        .as_object_mut()
+        .ok_or_else(|| invalid_input("hotseat view serializer returned a non-object"))?;
+    object.insert(
+        "schema".to_owned(),
+        serde_json::Value::String("cna-local-hotseat-view/v5".to_owned()),
+    );
+    object.insert("session_binding".to_owned(), serde_json::to_value(binding)?);
+    println!("{}", serde_json::to_string(&output)?);
+    Ok(())
+}
+
+fn hotseat_session_binding(
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupHotseat,
+    snapshot_digest: &str,
+    store_version: u64,
+) -> Result<HotseatSessionBinding, io::Error> {
+    let identity = contract.bundle_identity();
+    if policy
+        .bundle_identity()
+        .map_err(|error| invalid_input(error.to_string()))?
+        != *identity
+    {
+        return Err(invalid_input(
+            "verified hotseat contract and runtime policy use different content bundles",
+        ));
+    }
+    Ok(HotseatSessionBinding {
+        scenario_id: contract.scenario_id().to_owned(),
+        mode: contract.mode().to_owned(),
+        contract_sha256: contract.contract_sha256().to_owned(),
+        bundle_id: identity.bundle_id().to_owned(),
+        content_sha256: identity.content_sha256().to_owned(),
+        source_commit: identity.source_commit().to_owned(),
+        source_tree: identity.source_tree().to_owned(),
+        policy_fingerprint: policy
+            .fingerprint()
+            .map_err(|error| invalid_input(error.to_string()))?,
+        snapshot_digest: snapshot_digest.to_owned(),
+        store_version,
+    })
+}
+
+fn hotseat_apply_command(
+    options: &HotseatSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupHotseat,
+) -> Result<(), Box<dyn std::error::Error>> {
+    const MAX_COMMAND_BYTES: u64 = 8 * 1024;
+    let command_path = required(&options.command_file, "--command-file")?;
+    let mut command_file = fs::File::open(command_path)?;
+    let mut bytes = Vec::new();
+    command_file
+        .by_ref()
+        .take(MAX_COMMAND_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_COMMAND_BYTES {
+        return Err(invalid_input("prepared hotseat command exceeds the size limit").into());
+    }
+    let command: HotseatPreparedCommand = serde_json::from_slice(&bytes)
+        .map_err(|error| invalid_input(format!("prepared hotseat command is invalid: {error}")))?;
+    if command.schema != "cna-local-hotseat-command/v1"
+        || command.operation != "first-line-truck-split"
+    {
+        return Err(invalid_input("prepared command schema or operation is unsupported").into());
+    }
+
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let (mut store, snapshot) = load_session_store(&repository, policy)?;
+    ensure_snapshot_matches(&store, snapshot.json())?;
+    let expected_binding =
+        hotseat_session_binding(policy, contract, snapshot.digest(), snapshot.version())?;
+    if command.session != expected_binding {
+        return Err(invalid_input(
+            "prepared command belongs to a different or stale verified session generation",
+        )
+        .into());
+    }
+    if !contract
+        .first_line_truck_splits()
+        .iter()
+        .any(|split| split.requirement_id == command.requirement_id)
+    {
+        return Err(invalid_input(
+            "prepared command requirement is not a verified first-line truck split",
+        )
+        .into());
+    }
+    if command.actor != "axis" && command.actor != "cw" {
+        return Err(invalid_input("prepared command actor must be axis or cw").into());
+    }
+    let request_id = SessionToken::new(command.request_id)?;
+    let receipt = apply_setup_record(
+        &mut store,
+        policy,
+        request_id.as_str(),
+        expected_binding.store_version,
+        SessionToken::new(command.actor)?,
+        SessionToken::new(command.requirement_id)?,
+        SessionToken::new(command.value)?,
+    )
+    .map_err(command_error)?;
+    match receipt.publication {
+        CommandPublication::Published(commit) => print_hotseat_status(
+            "accepted",
+            store.store(),
+            commit.snapshot().digest(),
+            contract,
+        )?,
+        CommandPublication::Duplicate => {
+            return Err(invalid_input("duplicate command request ID is rejected").into());
+        }
+    }
     Ok(())
 }
 
@@ -1334,6 +1503,6 @@ pub(super) fn print_usage() {
         "source-bound selection: session source-selection-init|source-selection-open --save-dir DIR --contract FILE --scenario ID --side axis|cw; source-selection-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX; source-selection-start adds --request-id ID --expected-version N and is refused for partial contract v2."
     );
     eprintln!(
-        "source-bound hotseat: session source-hotseat-init|source-hotseat-open --save-dir DIR --contract FILE --scenario ID --mode land-only|land-air|land-logistics|land-air-logistics; source-hotseat-view requires --viewer-side axis|cw; source-hotseat-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX_OR_VERIFIED_SPLIT; source-hotseat-start adds --request-id ID --expected-version N and is refused for partial contracts."
+        "source-bound hotseat: session source-hotseat-init|source-hotseat-open --save-dir DIR --contract FILE --scenario ID --mode land-only|land-air|land-logistics|land-air-logistics; source-hotseat-view requires --viewer-side axis|cw; source-hotseat-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX_OR_VERIFIED_SPLIT; source-hotseat-apply-command adds --command-file FILE for one strict current-session-bound local command; source-hotseat-start adds --request-id ID --expected-version N and is refused for partial contracts."
     );
 }

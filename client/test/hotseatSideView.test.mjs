@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { createHotseatReadGate, parseHotseatSideView } from "../src/hotseat-side-view-parser.js";
+import {
+  createHotseatReadGate,
+  parseHotseatSideView,
+  prepareFirstLineTruckCommand,
+} from "../src/hotseat-side-view-parser.js";
 
 const fixturePath = new URL("./fixtures/hotseat-side-view-synthetic.json", import.meta.url);
 const fixture = JSON.parse(await readFile(fixturePath, "utf8"));
@@ -187,6 +191,69 @@ test("shows only source-verified first-line truck splits for the selected side",
   hiddenField.own.first_line_truck_splits[0].unverified = true;
   assert.throws(() => parseHotseatSideView(hiddenField, "axis"), /unsupported shape/);
   assert.throws(() => parseHotseatSideView(v4, "cw"), /does not match/);
+});
+
+test("prepares an unapplied truck command bound to the parsed session and explicit offer", () => {
+  const sourceView = {
+    ...fixture,
+    schema: "cna-local-hotseat-view/v5",
+    session_binding: {
+      scenario_id: "scenario:synthetic",
+      mode: "land-only",
+      contract_sha256: "a".repeat(64),
+      bundle_id: `sha256:${"b".repeat(64)}`,
+      content_sha256: "c".repeat(64),
+      source_commit: "d".repeat(40),
+      source_tree: "e".repeat(40),
+      policy_fingerprint: `sha256:${"f".repeat(64)}`,
+      snapshot_digest: `sha256:${"1".repeat(64)}`,
+      store_version: 1,
+    },
+    own: {
+      ...fixture.own,
+      initial_supplies: [],
+      conditional_opening_reserve_candidates: [],
+      fixed_groups: [{ id: "synthetic-group", location: "A0001", unit_ids: ["unit-one", "unit-two"] }],
+      required: 1,
+      recorded: 0,
+      requirements: [{ id: "synthetic-split", allowed_values: ["split-1-1", "split-2-0"], recorded_value: null }],
+      first_line_truck_splits: [{
+        requirement_id: "synthetic-split",
+        group_id: "synthetic-group",
+        location: "A0001",
+        truck_counts: { medium: 2 },
+        motorisation_points: 2,
+        recipients: [
+          { unit_id: "unit-one", current_toe_points: 2, current_toe_basis: "oa-n-mark-equals-maximum", transport_basis: "foot-infantry-not-meharisti" },
+          { unit_id: "unit-two", current_toe_points: 1, current_toe_basis: "oa-explicit-toe-lines", transport_basis: "gun-with-cpa-0-plus" },
+        ],
+        choices: [{
+          value: "split-1-1",
+          allocations: [{ unit_id: "unit-one", motorisation_points: 1 }, { unit_id: "unit-two", motorisation_points: 1 }],
+        }, {
+          value: "split-2-0",
+          allocations: [{ unit_id: "unit-one", motorisation_points: 2 }, { unit_id: "unit-two", motorisation_points: 0 }],
+        }],
+        recorded_value: null,
+      }],
+    },
+  };
+  const parsed = parseHotseatSideView(sourceView, "axis");
+  const command = prepareFirstLineTruckCommand(parsed, "axis", "synthetic-split", "split-1-1", "request-one");
+  assert.deepEqual(command, {
+    schema: "cna-local-hotseat-command/v1",
+    operation: "first-line-truck-split",
+    session: parsed.session_binding,
+    actor: "axis",
+    requirement_id: "synthetic-split",
+    request_id: "request-one",
+    value: "split-1-1",
+  });
+  assert.throws(() => prepareFirstLineTruckCommand(parsed, "cw", "synthetic-split", "split-1-1", "request-two"), /does not match/);
+  assert.throws(() => prepareFirstLineTruckCommand(parsed, "axis", "synthetic-split", "unoffered", "request-two"), /unrecorded split offered/);
+  const badBinding = structuredClone(sourceView);
+  badBinding.session_binding.snapshot_digest = "forged";
+  assert.throws(() => parseHotseatSideView(badBinding, "axis"), /snapshot_digest session pin/);
 });
 
 test("requires an explicit matching side and rejects unknown schema fields", () => {
