@@ -1,4 +1,5 @@
 import { HexMap } from "./HexMap";
+import { HotseatSideView } from "./HotseatSideView";
 import { SetupProgress } from "./SetupProgress";
 import { TableViewer } from "./TableViewer";
 
@@ -67,6 +68,7 @@ export function GameShell() {
 
         <TableViewer />
         <SetupProgress />
+        <HotseatSideView />
       </section>
 
       <footer className="footer-bar">

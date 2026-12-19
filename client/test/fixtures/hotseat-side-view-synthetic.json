@@ -1,0 +1,29 @@
+{
+  "schema": "cna-local-hotseat-view/v1",
+  "viewer_side": "axis",
+  "phase": "session.setup",
+  "started": false,
+  "start_eligible": false,
+  "own": {
+    "required": 1,
+    "recorded": 1,
+    "requirements": [
+      { "id": "synthetic-placement-one", "allowed_values": ["synthetic-hex-one"], "recorded_value": "synthetic-hex-one" }
+    ],
+    "fixed_groups": [
+      { "id": "synthetic-group-one", "location": "synthetic-hex-one", "unit_ids": ["synthetic-unit-one"] }
+    ],
+    "initial_units": [
+      {
+        "unit_id": "synthetic-unit-one",
+        "side": "axis",
+        "nation": "toy-nation",
+        "location": "synthetic-hex-one",
+        "unit_type": "Synthetic infantry",
+        "current_toe_points": 2,
+        "maximum_toe_points": 4
+      }
+    ]
+  },
+  "opponent_readiness": { "required": 2, "recorded": 1, "complete": false }
+}

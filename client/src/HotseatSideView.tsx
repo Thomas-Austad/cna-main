@@ -1,0 +1,161 @@
+import { useRef, useState, type ChangeEvent } from "react";
+import {
+  MAX_HOTSEAT_VIEW_BYTES,
+  createHotseatReadGate,
+  parseHotseatSideView,
+  type HotseatSide,
+  type HotseatSideView as HotseatSideViewSnapshot,
+} from "./hotseatSideView.js";
+
+export function HotseatSideView() {
+  const [requestedSide, setRequestedSide] = useState<HotseatSide | "">("");
+  const [snapshot, setSnapshot] = useState<HotseatSideViewSnapshot | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const readGate = useRef(createHotseatReadGate());
+
+  function selectSide(event: ChangeEvent<HTMLSelectElement>) {
+    const nextSide = event.currentTarget.value as HotseatSide | "";
+    readGate.current.selectSide(nextSide);
+    setSnapshot(null);
+    setError(null);
+    setRequestedSide(nextSide);
+  }
+
+  async function loadFile(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const side = requestedSide;
+    const ticket = side ? readGate.current.beginRead(side) : null;
+    const file = input.files?.[0];
+    setSnapshot(null);
+    setError(null);
+    input.value = "";
+    if (!file) return;
+    if (!side) {
+      setError("Choose which side is taking the local handoff before loading a snapshot.");
+      return;
+    }
+    if (file.size > MAX_HOTSEAT_VIEW_BYTES) {
+      setError("This file is too large to be a local hotseat snapshot.");
+      return;
+    }
+    try {
+      const parsed = parseHotseatSideView(JSON.parse(await file.text()) as unknown, side);
+      if (ticket && readGate.current.isCurrent(ticket)) {
+        setSnapshot(parsed);
+      }
+    } catch (cause) {
+      if (ticket && readGate.current.isCurrent(ticket)) {
+        setError(cause instanceof Error ? cause.message : "This local hotseat snapshot could not be read.");
+      }
+    }
+  }
+
+  const sideLabel = requestedSide === "axis" ? "Axis" : requestedSide === "cw" ? "Commonwealth" : null;
+
+  return (
+    <section className="hotseat-view" aria-labelledby="hotseat-view-title" aria-live="polite">
+      <div className="hotseat-view-heading">
+        <div>
+          <p className="eyebrow">Local file · read only</p>
+          <h2 id="hotseat-view-title">Hotseat setup handoff</h2>
+        </div>
+        <span className="hotseat-view-status">Start unavailable</span>
+      </div>
+      <p className="hotseat-view-help">
+        Load a versioned snapshot emitted by the compiled, source-verified session after it is reopened.
+        No save is changed here.
+      </p>
+      <div className="hotseat-view-controls">
+        <label className="hotseat-view-label" htmlFor="hotseat-view-side">Side taking the handoff</label>
+        <select id="hotseat-view-side" className="hotseat-view-select" value={requestedSide} onChange={selectSide}>
+          <option value="">Choose a side explicitly</option>
+          <option value="axis">Axis</option>
+          <option value="cw">Commonwealth</option>
+        </select>
+        <label className="hotseat-view-label" htmlFor="hotseat-view-file">
+          Load {sideLabel ?? "selected-side"} snapshot JSON
+        </label>
+        <input
+          id="hotseat-view-file"
+          className="hotseat-view-file"
+          type="file"
+          accept="application/json,.json"
+          disabled={!requestedSide}
+          onChange={loadFile}
+        />
+      </div>
+      {error && <p className="progress-error" role="alert">{error} No setup details are shown.</p>}
+      {snapshot && (
+        <div className="hotseat-view-result">
+          <p className="hotseat-view-loaded">Loaded {sideLabel} view · setup is pending.</p>
+          <dl className="progress-metrics">
+            <div><dt>Own setup records</dt><dd>{snapshot.own.recorded} / {snapshot.own.required}</dd></div>
+            <div><dt>Start</dt><dd>Unavailable</dd></div>
+          </dl>
+          <div className="hotseat-view-columns">
+            <section aria-labelledby="own-setup-title">
+              <h3 id="own-setup-title">Selected side · {sideLabel}</h3>
+              {snapshot.own.requirements.length > 0 ? (
+                <ul className="hotseat-view-list">
+                  {snapshot.own.requirements.map((requirement) => (
+                    <li key={requirement.id}>
+                      <strong>{requirement.id}</strong>
+                      <span>
+                        {requirement.recorded_value
+                          ? `Recorded at ${requirement.recorded_value}`
+                          : `Waiting for a choice · allowed: ${requirement.allowed_values.join(", ")}`}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p>No own setup records are listed.</p>}
+              {snapshot.own.fixed_groups.length > 0 && (
+                <>
+                  <h4>Fixed groups</h4>
+                  <ul className="hotseat-view-list">
+                    {snapshot.own.fixed_groups.map((group) => (
+                      <li key={group.id}>
+                        <strong>{group.id} · {group.location}</strong>
+                        <span>{group.unit_ids.join(", ")}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {snapshot.own.initial_units.length > 0 && (
+                <>
+                  <h4>Opening unit details in snapshot</h4>
+                  <ul className="hotseat-view-list">
+                    {snapshot.own.initial_units.map((unit) => (
+                      <li key={unit.unit_id}>
+                        <strong>{unit.unit_id} · {unit.location}</strong>
+                        <span>
+                          {unit.nation} · {unit.unit_type} · TOE {unit.current_toe_points}/{unit.maximum_toe_points}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </section>
+            <section aria-labelledby="opponent-summary-title">
+              <h3 id="opponent-summary-title">Other side · coarse readiness</h3>
+              <p>
+                File-reported, unauthenticated summary: {snapshot.opponent_readiness.recorded} / {snapshot.opponent_readiness.required} records;
+                marked {snapshot.opponent_readiness.complete ? "complete" : "incomplete"}.
+              </p>
+              <p className="hotseat-view-warning">
+                This local file is not authentication. Selecting a side is only a display handoff filter;
+                it does not prove who supplied the file or its opponent summary.
+              </p>
+            </section>
+          </div>
+        </div>
+      )}
+      <p className="hotseat-view-note">
+        This is a read-only local snapshot. It does not enable Start or represent an active game turn.
+        Changing sides clears the previous view; load a separate snapshot for the new handoff.
+      </p>
+    </section>
+  );
+}

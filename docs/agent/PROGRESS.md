@@ -1,5 +1,13 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-19 (P07-03 local hotseat setup handoff UI)
+
+- Baseline public `main`: `b6e1646eff88c4d9ef469248b79f94b592b84f4b`; exact-SHA Windows/Ubuntu CI `50449115829` passed. This slice connects the already compiled `source-hotseat-view` output to the existing React shell's local-file interaction.
+- Added a versioned `cna-local-hotseat-view/v1` output and a strict client validator. The UI requires an explicit Axis/Commonwealth handoff, clears prior state on a side or file change, ignores stale async reads, rejects unknown/mismatched fields and inconsistent counts, and displays only the selected side's validated setup details plus a coarse, explicitly unauthenticated opponent summary. It keeps the shared setup-progress panel separate, stores no snapshot, and has no network or save-write path.
+- The compiled source-bound integration now pipes fresh-process CLI view output through the same client parser for both sides. Synthetic client tests cover accepted copy, side mismatch, unknown root/nested fields, cross-side unit, forged/inconsistent readiness and stale-read invalidation. The build does not add scenario values or a real player save.
+- Verification: client validators **9 passed**; `npm run build` passed after locked `npm ci` (local Node 24.22.3/npm 11.19.1 did not match pinned Node 26.14.0/npm 11.21.3, so CI remains the exact-toolchain check); Rust focused cross-entrypoint test **1 passed**; full locked/offline runtime suite **27 passed**; Rust formatting, Clippy, `cna-headless --self-test`, and `git diff --check` passed. See `docs/evidence/P07-03-local-hotseat-setup-handoff-2026-12-19.md` for commands and boundaries.
+- #88 remains open; #86's side-filtered view remains a local handoff aid, not authentication. Exact-SHA Windows/Ubuntu CI for this change and issue evidence are pending. No live board, Start, game turn, terrain legality, complete setup, or playability is claimed.
+
 ## Current checkpoint — 2026-12-19 (P07-01 side-scoped local hotseat view)
 
 - Baseline public `main`: `ce800c03847432f157d22cc61c3207d2125082b9`, exact-SHA Windows and Ubuntu CI run `50445317585` passed before this change. This work used a fresh public worktree; no private game worktree or save was accessed.

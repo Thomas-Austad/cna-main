@@ -555,6 +555,7 @@ pub struct SessionState {
 /// this filters the returned data but is not player authentication.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LocalHotseatSideView {
+    pub schema: &'static str,
     pub viewer_side: String,
     pub phase: String,
     pub started: bool,
@@ -740,6 +741,7 @@ impl SessionState {
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
+            schema: "cna-local-hotseat-view/v1",
             viewer_side: viewer_side.as_str().to_owned(),
             phase: self.phase.current().as_str().to_owned(),
             started: self.started,

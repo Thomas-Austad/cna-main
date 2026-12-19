@@ -245,6 +245,10 @@ jobs:
         working-directory: client
         run: npm ci --ignore-scripts --no-audit --no-fund
 
+      - name: Test local setup snapshot validators
+        working-directory: client
+        run: npm run test:views
+
       - name: Build local game UI
         working-directory: client
         run: npm run build

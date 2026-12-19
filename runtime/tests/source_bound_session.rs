@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cna_clock::event_log::canonical_state_hash;
@@ -797,6 +797,11 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         let view_output = String::from_utf8_lossy(&output.stdout);
         let view =
             assert_hotseat_side_view(&view_output, &contract_document, initial_units, viewer_side);
+        let client_view = validate_client_hotseat_view(root, &view_output, viewer_side);
+        assert_eq!(
+            client_view, view,
+            "client accepts the compiled reopened view unchanged"
+        );
         assert_eq!(view["own"]["recorded"].as_u64(), Some(1));
         assert_eq!(view["opponent_readiness"]["recorded"].as_u64(), Some(1));
         assert_eq!(view["started"].as_bool(), Some(false));
@@ -1200,6 +1205,7 @@ fn assert_hotseat_side_view(
     assert_eq!(
         object_keys(&view),
         [
+            "schema",
             "viewer_side",
             "phase",
             "started",
@@ -1211,6 +1217,7 @@ fn assert_hotseat_side_view(
         .map(str::to_owned)
         .collect()
     );
+    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v1"));
     assert_eq!(view["viewer_side"].as_str(), Some(viewer_side));
     assert_eq!(view["phase"].as_str(), Some("session.setup"));
     assert_eq!(
@@ -1413,6 +1420,47 @@ fn assert_hotseat_side_view(
         Some(false)
     );
     view
+}
+
+fn validate_client_hotseat_view(root: &Path, output: &str, viewer_side: &str) -> Value {
+    let module_path = serde_json::to_string(
+        &root
+            .join("client/src/hotseatSideView.js")
+            .to_string_lossy()
+            .to_string(),
+    )
+    .expect("encode client parser path for Node");
+    let script = format!(
+        "import {{ pathToFileURL }} from 'node:url';\
+         const {{ parseHotseatSideView }} = await import(pathToFileURL({module_path}).href);\
+         let input = ''; for await (const chunk of process.stdin) input += chunk;\
+         const parsed = parseHotseatSideView(JSON.parse(input), {viewer_side:?});\
+         process.stdout.write(JSON.stringify(parsed));"
+    );
+    let mut child = Command::new("node")
+        .arg("--input-type=module")
+        .arg("-e")
+        .arg(script)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("Node is available in the locked client CI job");
+    child
+        .stdin
+        .take()
+        .expect("Node parser has stdin")
+        .write_all(output.as_bytes())
+        .expect("send compiled view to client parser");
+    let parsed = child
+        .wait_with_output()
+        .expect("wait for client parser process");
+    assert!(
+        parsed.status.success(),
+        "client parser rejected compiled view: {}",
+        String::from_utf8_lossy(&parsed.stderr)
+    );
+    serde_json::from_slice(&parsed.stdout).expect("client parser returns normalized JSON")
 }
 
 struct MultiSelection {
