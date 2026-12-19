@@ -99,6 +99,7 @@ pub struct VerifiedSetupSelection {
     deployment_row_count: usize,
     uninterpreted_row_count: usize,
     ignored_fields: Vec<String>,
+    coverage_kind: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -331,6 +332,10 @@ impl VerifiedSetupSelection {
         &self.ignored_fields
     }
 
+    pub fn coverage_kind(&self) -> &str {
+        &self.coverage_kind
+    }
+
     pub(crate) fn document(&self) -> &Value {
         &self.document
     }
@@ -482,8 +487,19 @@ struct SelectionContractCoverage {
     supported_requirement_count: usize,
     uninterpreted_row_indexes: Vec<usize>,
     ignored_fields: Vec<String>,
+    #[serde(default)]
+    inherited_block: Option<InheritedBlockProvenance>,
     complete: bool,
     start_eligible: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InheritedBlockProvenance {
+    scenario_id: String,
+    path: String,
+    sha256: String,
+    size_bytes: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1215,7 +1231,18 @@ fn validate_selection_contract_document(
     }
 
     let coverage = &parsed.coverage;
-    if coverage.kind != "direct-fixed-single-unit-rows"
+    let provenance_valid = match (coverage.kind.as_str(), coverage.inherited_block.as_ref()) {
+        ("direct-fixed-single-unit-rows", None) => true,
+        ("inherited-fixed-single-unit-rows", Some(inherited)) => {
+            validate_scenario_id(&inherited.scenario_id).is_ok()
+                && inherited.scenario_id != scenario_id
+                && scenario_source_path(&inherited.scenario_id)? == inherited.path
+                && inherited.size_bytes > 0
+                && is_lower_hex(&inherited.sha256, 64)
+        }
+        _ => false,
+    };
+    if !provenance_valid
         || coverage.complete
         || coverage.start_eligible
         || coverage.deployment_row_count
@@ -1231,7 +1258,10 @@ fn validate_selection_contract_document(
             .windows(2)
             .any(|pair| pair[0] >= pair[1])
     {
-        return Err("selection contract must remain partial and not Start-eligible".to_owned());
+        return Err(
+            "selection contract must remain source-bound, partial, and not Start-eligible"
+                .to_owned(),
+        );
     }
 
     let mut uninterpreted = BTreeSet::new();
@@ -1326,6 +1356,7 @@ fn validate_selection_contract_document(
         deployment_row_count: parsed.coverage.deployment_row_count,
         uninterpreted_row_count: parsed.coverage.uninterpreted_row_indexes.len(),
         ignored_fields: parsed.coverage.ignored_fields,
+        coverage_kind: parsed.coverage.kind,
     })
 }
 

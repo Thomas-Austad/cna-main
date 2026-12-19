@@ -137,6 +137,132 @@ def _fixture(
     )
 
 
+def _inherited_fixture(
+    root: Path,
+) -> tuple[
+    setup_contract.SelectionScope,
+    scenario_manifest.ScenarioRecord,
+    scenario_manifest.ScenarioCatalog,
+    dict[str, Any],
+    bytes,
+    dict[str, Any],
+    dict[str, dict[str, Any]],
+    Path,
+]:
+    parent_id = "scenario:fixture-parent"
+    child_id = "scenario:fixture-child"
+    start = {"game_turn": 1, "opstage": 1}
+    end = {"game_turn": 1, "opstage": 1}
+
+    def row(hex_id: str, unit_id: str) -> dict[str, Any]:
+        return {"placement": {"hexes": [hex_id]}, "units": [{"unit": unit_id}]}
+
+    deployments = {
+        "axis": [
+            row("A0001", "unit:it:fixture-one"),
+            row("A0002", "unit:de:fixture-two"),
+            row("A0003", "unit:it:fixture-future"),
+            row("A0004", "unit:cw:fixture-wrong-side"),
+        ],
+        "cw": [
+            row("B0001", "unit:cw:fixture-three"),
+            row("B0002", "unit:cw:fixture-four"),
+        ],
+    }
+    parent_document = {
+        "id": parent_id,
+        "name": "Synthetic parent",
+        "start": start,
+        "end": end,
+        "sides": {side: {"deployments": rows} for side, rows in deployments.items()},
+    }
+    child_document = {
+        "id": child_id,
+        "name": "Synthetic child",
+        "extends": parent_id,
+        "start": start,
+        "end": end,
+    }
+    parent_bytes = (
+        json.dumps(parent_document, sort_keys=True, separators=(",", ":")) + "\n"
+    ).encode()
+    child_bytes = (
+        json.dumps(child_document, sort_keys=True, separators=(",", ":")) + "\n"
+    ).encode()
+    parent_path = "data/scenarios/fixture-parent.json"
+    child_path = "data/scenarios/fixture-child.json"
+    parent_file = root / "vendor/cna" / parent_path
+    child_file = root / "vendor/cna" / child_path
+    parent_file.parent.mkdir(parents=True, exist_ok=True)
+    parent_file.write_bytes(parent_bytes)
+    child_file.write_bytes(child_bytes)
+
+    parent_record = scenario_manifest.ScenarioRecord(
+        scenario_id=parent_id,
+        source_file=parent_path,
+        source_sha256=content_bundle._sha256(parent_bytes),
+        parent_id=None,
+        inheritance_chain=(parent_id,),
+        provided_blocks=("sides.axis.deployments", "sides.cw.deployments"),
+        effective=copy.deepcopy(parent_document),
+        block_provenance={
+            "sides": {side: {"deployments": parent_id} for side in deployments}
+        },
+        counts={},
+    )
+    child_effective = {
+        "id": child_id,
+        "name": child_document["name"],
+        "start": start,
+        "end": end,
+        "sides": copy.deepcopy(parent_document["sides"]),
+    }
+    child_provenance = {
+        "sides": {side: {"deployments": parent_id} for side in deployments}
+    }
+    child_record = scenario_manifest.ScenarioRecord(
+        scenario_id=child_id,
+        source_file=child_path,
+        source_sha256=content_bundle._sha256(child_bytes),
+        parent_id=parent_id,
+        inheritance_chain=(parent_id, child_id),
+        provided_blocks=(),
+        effective=child_effective,
+        block_provenance=child_provenance,
+        counts={},
+    )
+    catalog = scenario_manifest.ScenarioCatalog(
+        source_pin=SOURCE_PIN,
+        source_files=(),
+        validation_inputs=(),
+        records=(parent_record, child_record),
+        counts={},
+    )
+    files = [_file_record(name, data) for name, data in SYNTHETIC_NOTICES.items()]
+    files.extend(
+        [_file_record(parent_path, parent_bytes), _file_record(child_path, child_bytes)]
+    )
+    manifest = _manifest(files)
+    oa_records = {
+        "unit:it:fixture-one": {"nation": "it", "arrives": "deployed"},
+        "unit:de:fixture-two": {"nation": "de", "arrives": "deployed"},
+        "unit:it:fixture-future": {"nation": "it", "arrives": {"game_turn": 2}},
+        "unit:cw:fixture-wrong-side": {"nation": "cw", "arrives": "deployed"},
+        "unit:cw:fixture-three": {"nation": "cw", "arrives": "deployed"},
+        "unit:cw:fixture-four": {"nation": "cw", "arrives": "deployed"},
+    }
+    return (
+        setup_contract.SelectionScope(child_id, "axis"),
+        child_record,
+        catalog,
+        child_document,
+        child_bytes,
+        manifest,
+        oa_records,
+        root,
+    )
+
+
 def _derive(
     fixture: tuple[
         setup_contract.Selection,
@@ -366,7 +492,7 @@ def test_selection_contract_rejects_changed_source_or_inherited_scope() -> None:
             "sides": {"axis": {"deployments": "scenario:fixture-parent"}}
         },
     )
-    with pytest.raises(setup_contract.SetupContractError, match="directly authored"):
+    with pytest.raises(setup_contract.SetupContractError, match="requires a validated"):
         setup_contract._derive_selection_contract(
             scope,
             scenario_record=inherited,
@@ -375,6 +501,108 @@ def test_selection_contract_rejects_changed_source_or_inherited_scope() -> None:
             source_bytes=source_bytes,
             bundle_manifest=manifest,
         )
+
+
+def test_inherited_selection_requires_exact_ledger_bound_direct_parent(
+    tmp_path: Path,
+) -> None:
+    (
+        scope,
+        child_record,
+        catalog,
+        document,
+        source_bytes,
+        manifest,
+        oa_records,
+        root,
+    ) = _inherited_fixture(tmp_path)
+    inputs = {
+        "scenario_record": child_record,
+        "scenario_catalog": catalog,
+        "scenario_source_pin": SOURCE_PIN,
+        "source_document": document,
+        "source_bytes": source_bytes,
+        "bundle_manifest": manifest,
+        "oa_records": oa_records,
+        "root": root,
+    }
+    contract = setup_contract._derive_selection_contract(scope, **inputs)
+    assert contract["coverage"]["kind"] == "inherited-fixed-single-unit-rows"
+    assert contract["coverage"]["deployment_row_count"] == 4
+    assert contract["coverage"]["supported_requirement_count"] == 2
+    assert contract["coverage"]["uninterpreted_row_indexes"] == [2, 3]
+    assert contract["coverage"]["complete"] is False
+    assert contract["coverage"]["start_eligible"] is False
+    parent = contract["coverage"]["inherited_block"]
+    assert parent == {
+        "scenario_id": "scenario:fixture-parent",
+        "path": "data/scenarios/fixture-parent.json",
+        "sha256": content_bundle._sha256(
+            (root / "vendor/cna/data/scenarios/fixture-parent.json").read_bytes()
+        ),
+        "size_bytes": len(
+            (root / "vendor/cna/data/scenarios/fixture-parent.json").read_bytes()
+        ),
+    }
+    assert (
+        setup_contract.verify_selection_contract(contract, scope, **inputs)
+        == contract["contract_sha256"]
+    )
+
+    wrong_ancestor = {
+        **inputs,
+        "scenario_record": replace(child_record, parent_id="scenario:other-parent"),
+    }
+    with pytest.raises(setup_contract.SetupContractError, match="direct-parent"):
+        setup_contract._derive_selection_contract(scope, **wrong_ancestor)
+
+    overlay_document = copy.deepcopy(document)
+    overlay_document["sides"] = {"axis": {"deployments": []}}
+    overlay_bytes = (
+        json.dumps(overlay_document, sort_keys=True, separators=(",", ":")) + "\n"
+    ).encode()
+    child_path = root / "vendor/cna/data/scenarios/fixture-child.json"
+    child_path.write_bytes(overlay_bytes)
+    overlay_record = replace(
+        child_record, source_sha256=content_bundle._sha256(overlay_bytes)
+    )
+    overlay_catalog = replace(
+        catalog,
+        records=(catalog.records[0], overlay_record),
+    )
+    overlay_manifest = _manifest(
+        [_file_record(name, data) for name, data in SYNTHETIC_NOTICES.items()]
+        + [
+            _file_record(
+                "data/scenarios/fixture-parent.json",
+                (root / "vendor/cna/data/scenarios/fixture-parent.json").read_bytes(),
+            ),
+            _file_record("data/scenarios/fixture-child.json", overlay_bytes),
+        ]
+    )
+    with pytest.raises(
+        setup_contract.SetupContractError, match="unmodified direct-parent"
+    ):
+        setup_contract._derive_selection_contract(
+            scope,
+            **{
+                **inputs,
+                "scenario_record": overlay_record,
+                "scenario_catalog": overlay_catalog,
+                "source_document": overlay_document,
+                "source_bytes": overlay_bytes,
+                "bundle_manifest": overlay_manifest,
+            },
+        )
+
+    parent_path = root / "vendor/cna/data/scenarios/fixture-parent.json"
+    original_parent = parent_path.read_bytes()
+    try:
+        parent_path.write_bytes(original_parent + b" ")
+        with pytest.raises(setup_contract.SetupContractError, match="bundle ledger"):
+            setup_contract._derive_selection_contract(scope, **inputs)
+    finally:
+        parent_path.write_bytes(original_parent)
 
 
 def test_named_place_rows_require_exact_single_cell_catalog_identity() -> None:

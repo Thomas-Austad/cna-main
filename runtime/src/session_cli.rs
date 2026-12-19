@@ -1121,6 +1121,19 @@ fn print_hotseat_status(
         contract.bundle_identity().bundle_id(),
         side_counts,
     );
+    let side_coverage = contract
+        .selections()
+        .iter()
+        .map(|selection| {
+            format!(
+                "{}={}",
+                selection.side().as_str(),
+                selection.coverage_kind()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    println!("side_coverage={side_coverage}");
     // In local hotseat mode a shared status line must not reveal either
     // player's concrete unit identities or deployment locations.
     Ok(())
@@ -1164,12 +1177,13 @@ fn print_source_selection_status(
     print_status(label, store, save_digest)?;
     let ignored_fields = contract.ignored_fields().join(",");
     println!(
-        "source_binding scenario={} side={} requirements={} contract_sha256=sha256:{} bundle_id={} coverage=direct-fixed-single-unit-rows deployment_rows={} supported_rows={} uninterpreted_rows={} ignored_fields={} complete=false start_eligible=false",
+        "source_binding scenario={} side={} requirements={} contract_sha256=sha256:{} bundle_id={} coverage={} deployment_rows={} supported_rows={} uninterpreted_rows={} ignored_fields={} complete=false start_eligible=false",
         contract.scenario_id(),
         contract.side().as_str(),
         contract.requirements().len(),
         contract.contract_sha256(),
         contract.bundle_identity().bundle_id(),
+        contract.coverage_kind(),
         contract.deployment_row_count(),
         contract.requirements().len(),
         contract.uninterpreted_row_count(),

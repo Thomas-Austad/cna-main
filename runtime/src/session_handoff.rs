@@ -1510,8 +1510,41 @@ fn validate_selection_setup_contract(
         .and_then(Value::as_u64)
         .and_then(|value| usize::try_from(value).ok())
         .ok_or_else(|| "source setup selection row count is malformed".to_owned())?;
-    if coverage.len() != 7
-        || coverage.get("kind").and_then(Value::as_str) != Some("direct-fixed-single-unit-rows")
+    let inherited_block_valid = match (
+        coverage.get("kind").and_then(Value::as_str),
+        coverage.get("inherited_block"),
+    ) {
+        (Some("direct-fixed-single-unit-rows"), None) => coverage.len() == 7,
+        (Some("inherited-fixed-single-unit-rows"), Some(block)) => {
+            let Some(block) = block.as_object() else {
+                return Err("inherited setup source is malformed".to_owned());
+            };
+            let ancestor_id = block.get("scenario_id").and_then(Value::as_str);
+            let ancestor_path = block.get("path").and_then(Value::as_str);
+            let ancestor_slug = ancestor_id.and_then(|id| id.strip_prefix("scenario:"));
+            let expected_path = ancestor_slug.map(|slug| format!("data/scenarios/{slug}.json"));
+            coverage.len() == 8
+                && block.len() == 4
+                && ancestor_id.is_some_and(|id| id != scenario_id)
+                && ancestor_slug.is_some_and(|slug| {
+                    !slug.is_empty()
+                        && slug.bytes().all(|byte| {
+                            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                        })
+                })
+                && expected_path.as_deref() == ancestor_path
+                && block
+                    .get("size_bytes")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|size| size > 0)
+                && block
+                    .get("sha256")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| is_lower_hex(value, 64))
+        }
+        _ => false,
+    };
+    if !inherited_block_valid
         || coverage.get("complete").and_then(Value::as_bool) != Some(false)
         || coverage.get("start_eligible").and_then(Value::as_bool) != Some(false)
         || coverage

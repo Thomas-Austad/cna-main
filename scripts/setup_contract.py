@@ -1,7 +1,8 @@
 """Produce and verify deliberately partial, source-bound setup contracts.
 
 Schema v1 selects one directly authored deployment row. Schema v2 deterministically
-collects the narrow fixed single-unit rows from one directly authored side block.
+collects the narrow fixed single-unit rows from a direct side block or an exact,
+one-level inherited block whose parent bytes are bound into the partial coverage.
 Schema v3 binds both side selections to one scenario and a product-scope-validated
 module mode. Schema v4 adds directly authored fixed multi-unit rows as one atomic
 setup fact. Schema v5 adds a narrowly source-derived projection for supported
@@ -414,13 +415,16 @@ def _derive_selection_contract(
     scope: SelectionScope,
     *,
     scenario_record: scenario_manifest.ScenarioRecord,
+    scenario_catalog: scenario_manifest.ScenarioCatalog | None = None,
     scenario_source_pin: dict[str, str],
     source_document: dict[str, Any],
     source_bytes: bytes,
     bundle_manifest: dict[str, Any],
     named_place_locations: dict[str, tuple[str, str]] | None = None,
+    oa_records: dict[str, dict[str, Any]] | None = None,
+    root: Path = ROOT,
 ) -> dict[str, Any]:
-    """Derive all directly-authored fixed one-unit rows without interpreting extras."""
+    """Derive fixed one-unit rows without interpreting unrelated row fields."""
     selected = _selection_scope_dict(scope)
     source = _strict_json_bytes(source_bytes, "selected scenario source")
     if not isinstance(source, dict) or source != source_document:
@@ -430,19 +434,34 @@ def _derive_selection_contract(
     authored_side = source.get("sides", {}).get(scope.side)
     resolved_side = scenario_record.effective.get("sides", {}).get(scope.side)
     provenance = scenario_record.block_provenance.get("sides", {}).get(scope.side, {})
+    inherited_block: dict[str, Any] | None = None
+    direct_rows = (
+        authored_side.get("deployments") if isinstance(authored_side, dict) else None
+    )
     if (
-        scenario_record.scenario_id != scope.scenario_id
-        or provenance.get("deployments") != scope.scenario_id
-        or not isinstance(authored_side, dict)
-        or not isinstance(resolved_side, dict)
-        or authored_side.get("deployments") != resolved_side.get("deployments")
-        or not isinstance(authored_side.get("deployments"), list)
+        scenario_record.scenario_id == scope.scenario_id
+        and provenance.get("deployments") == scope.scenario_id
+        and isinstance(resolved_side, dict)
+        and isinstance(direct_rows, list)
+        and direct_rows == resolved_side.get("deployments")
     ):
-        raise SetupContractError(
-            "selection requires a directly authored deployment block"
+        rows = direct_rows
+    else:
+        if scenario_catalog is None or oa_records is None:
+            raise SetupContractError(
+                "inherited deployment block requires a validated scenario catalog and organization records"
+            )
+        rows, inherited_block = _verified_direct_parent_deployments(
+            scope,
+            scenario_record=scenario_record,
+            scenario_catalog=scenario_catalog,
+            scenario_source_pin=scenario_source_pin,
+            source_document=source,
+            source_bytes=source_bytes,
+            bundle_manifest=bundle_manifest,
+            root=root,
         )
 
-    rows = authored_side["deployments"]
     projected: list[tuple[int, str, str]] = []
     used_fields: set[str] = set()
     for index, row in enumerate(rows):
@@ -452,6 +471,17 @@ def _derive_selection_contract(
         if values is None:
             continue
         unit_id, location_id = values
+        if inherited_block is not None:
+            oa_record = oa_records.get(unit_id) if oa_records is not None else None
+            nation = unit_id.removeprefix("unit:").split(":", 1)[0]
+            expected_side = "cw" if nation == "cw" else "axis"
+            if (
+                not isinstance(oa_record, dict)
+                or oa_record.get("nation") != nation
+                or expected_side != scope.side
+                or oa_record.get("arrives") != "deployed"
+            ):
+                continue
         projected.append((index, unit_id, location_id))
         used_fields.update(set(row) - {"placement", "units"})
 
@@ -477,7 +507,7 @@ def _derive_selection_contract(
         included_indexes.add(index)
     if len(requirements) < 2:
         raise SetupContractError(
-            "selection has fewer than two unambiguous directly-authored fixed single-unit rows"
+            "selection has fewer than two unambiguous supported fixed single-unit rows"
         )
 
     # Reuse the v1 source/catalog/ledger verifier for the first included row;
@@ -485,16 +515,47 @@ def _derive_selection_contract(
     first_index = next(
         index for index, _unit, _location in projected if index in included_indexes
     )
-    verified_source = _derive_contract(
-        Selection(scope.scenario_id, scope.side, first_index),
-        scenario_record=scenario_record,
-        scenario_source_pin=scenario_source_pin,
-        source_document=source,
-        source_bytes=source_bytes,
-        bundle_manifest=bundle_manifest,
-        allow_notes_and_trucks=True,
-    )
+    if inherited_block is None:
+        verified_source = _derive_contract(
+            Selection(scope.scenario_id, scope.side, first_index),
+            scenario_record=scenario_record,
+            scenario_source_pin=scenario_source_pin,
+            source_document=source,
+            source_bytes=source_bytes,
+            bundle_manifest=bundle_manifest,
+            allow_notes_and_trucks=True,
+        )
+    else:
+        source_path = str(_safe_source_path(scenario_record.source_file))
+        verified_source = {
+            "content_bundle": {
+                "bundle_id": bundle_manifest["bundle_id"],
+                "content_sha256": bundle_manifest["content_sha256"],
+                "source_pin": bundle_manifest["source_pin"],
+            },
+            "source": {
+                "path": source_path,
+                "sha256": content_bundle._sha256(source_bytes),
+                "size_bytes": len(source_bytes),
+                "block_provenance": scope.scenario_id,
+            },
+        }
     omitted_indexes = sorted(set(range(len(rows))) - included_indexes)
+    coverage: dict[str, Any] = {
+        "kind": (
+            "inherited-fixed-single-unit-rows"
+            if inherited_block is not None
+            else "direct-fixed-single-unit-rows"
+        ),
+        "deployment_row_count": len(rows),
+        "supported_requirement_count": len(requirements),
+        "uninterpreted_row_indexes": omitted_indexes,
+        "ignored_fields": sorted(used_fields),
+        "complete": False,
+        "start_eligible": False,
+    }
+    if inherited_block is not None:
+        coverage["inherited_block"] = inherited_block
     body: dict[str, Any] = {
         "schema_version": SELECTION_CONTRACT_SCHEMA_VERSION,
         "contract_kind": SELECTION_CONTRACT_KIND,
@@ -505,15 +566,7 @@ def _derive_selection_contract(
             for key in ("path", "sha256", "size_bytes", "block_provenance")
         },
         "requirements": requirements,
-        "coverage": {
-            "kind": "direct-fixed-single-unit-rows",
-            "deployment_row_count": len(rows),
-            "supported_requirement_count": len(requirements),
-            "uninterpreted_row_indexes": omitted_indexes,
-            "ignored_fields": sorted(used_fields),
-            "complete": False,
-            "start_eligible": False,
-        },
+        "coverage": coverage,
     }
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
@@ -714,6 +767,7 @@ def _derive_hotseat_contract(
     selection: HotseatSelection,
     *,
     scenario_record: scenario_manifest.ScenarioRecord,
+    scenario_catalog: scenario_manifest.ScenarioCatalog | None = None,
     scenario_source_pin: dict[str, str],
     source_document: dict[str, Any],
     source_bytes: bytes,
@@ -740,11 +794,14 @@ def _derive_hotseat_contract(
         side_inputs[side] = _derive_selection_contract(
             SelectionScope(selection.scenario_id, side),
             scenario_record=scenario_record,
+            scenario_catalog=scenario_catalog,
             scenario_source_pin=scenario_source_pin,
             source_document=source_document,
             source_bytes=source_bytes,
             bundle_manifest=bundle_manifest,
             named_place_locations=named_place_locations,
+            oa_records=oa_records,
+            root=root,
         )
     first = side_inputs[min(SIDES)]
     if any(
@@ -769,8 +826,16 @@ def _derive_hotseat_contract(
         for side in sorted(SIDES)
     }
     source_unit_counts: dict[str, int] = {}
+    unit_source_document = (
+        scenario_record.effective
+        if any(
+            "inherited_block" in side_input["coverage"]
+            for side_input in side_inputs.values()
+        )
+        else source_document
+    )
     for side in sorted(SIDES):
-        side_document = source_document.get("sides", {}).get(side)
+        side_document = unit_source_document.get("sides", {}).get(side)
         rows = (
             side_document.get("deployments")
             if isinstance(side_document, dict)
@@ -950,6 +1015,123 @@ def _verified_bundle_bytes(
             f"{label}: bytes differ from the verified bundle ledger"
         )
     return source_bytes, ledger_record
+
+
+def _verified_direct_parent_deployments(
+    scope: SelectionScope,
+    *,
+    scenario_record: scenario_manifest.ScenarioRecord,
+    scenario_catalog: scenario_manifest.ScenarioCatalog,
+    scenario_source_pin: dict[str, str],
+    source_document: dict[str, Any],
+    source_bytes: bytes,
+    bundle_manifest: dict[str, Any],
+    root: Path,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Resolve one unchanged deployment block from its exact direct parent."""
+    try:
+        content_bundle.validate_manifest(bundle_manifest)
+    except content_bundle.ContentBundleError as exc:
+        raise SetupContractError(f"invalid content bundle manifest: {exc}") from exc
+    if (
+        scenario_record.scenario_id != scope.scenario_id
+        or scenario_catalog.source_pin != scenario_source_pin
+        or bundle_manifest["source_pin"] != scenario_source_pin
+        or source_document.get("id") != scope.scenario_id
+    ):
+        raise SetupContractError("inherited selection does not match its source pins")
+
+    child_path = str(_safe_source_path(scenario_record.source_file))
+    expected_child_path = (
+        f"data/scenarios/{scope.scenario_id.removeprefix('scenario:')}.json"
+    )
+    child_digest = content_bundle._sha256(source_bytes)
+    child_ledger = _ledger_record(bundle_manifest, child_path)
+    if (
+        child_path != expected_child_path
+        or child_digest != scenario_record.source_sha256
+        or child_ledger.get("sha256") != child_digest
+        or child_ledger.get("size_bytes") != len(source_bytes)
+    ):
+        raise SetupContractError(
+            "inherited recipient bytes do not match the scenario catalog and bundle ledger"
+        )
+
+    parent_id = source_document.get("extends")
+    if (
+        not isinstance(parent_id, str)
+        or scenario_record.parent_id != parent_id
+        or scenario_record.inheritance_chain != (parent_id, scope.scenario_id)
+        or "sides" in source_document
+    ):
+        raise SetupContractError(
+            "inherited deployment block is not an unmodified direct-parent selection"
+        )
+    parent_matches = [
+        record for record in scenario_catalog.records if record.scenario_id == parent_id
+    ]
+    if len(parent_matches) != 1:
+        raise SetupContractError("inherited deployment parent is not unique")
+    parent_record = parent_matches[0]
+    parent_path = str(_safe_source_path(parent_record.source_file))
+    expected_parent_path = f"data/scenarios/{parent_id.removeprefix('scenario:')}.json"
+    if (
+        parent_record.parent_id is not None
+        or parent_record.inheritance_chain != (parent_id,)
+        or parent_path != expected_parent_path
+        or scenario_record.effective.get("start")
+        != parent_record.effective.get("start")
+        or source_document.get("start") != parent_record.effective.get("start")
+    ):
+        raise SetupContractError(
+            "inherited deployment parent is not the exact direct opening source"
+        )
+    parent_bytes, parent_ledger = _verified_bundle_bytes(
+        bundle_manifest, root, parent_path, "inherited deployment parent source"
+    )
+    parent_document = _strict_json_bytes(
+        parent_bytes, "inherited deployment parent source"
+    )
+    if (
+        parent_document.get("id") != parent_id
+        or "extends" in parent_document
+        or content_bundle._sha256(parent_bytes) != parent_record.source_sha256
+    ):
+        raise SetupContractError(
+            "inherited deployment parent bytes do not match their direct source record"
+        )
+
+    parent_side = parent_document.get("sides", {}).get(scope.side)
+    resolved_parent_side = parent_record.effective.get("sides", {}).get(scope.side)
+    resolved_child_side = scenario_record.effective.get("sides", {}).get(scope.side)
+    parent_rows = (
+        parent_side.get("deployments") if isinstance(parent_side, dict) else None
+    )
+    parent_provenance = parent_record.block_provenance.get("sides", {}).get(
+        scope.side, {}
+    )
+    child_provenance = scenario_record.block_provenance.get("sides", {}).get(
+        scope.side, {}
+    )
+    if (
+        not isinstance(parent_rows, list)
+        or not isinstance(resolved_parent_side, dict)
+        or not isinstance(resolved_child_side, dict)
+        or parent_provenance.get("deployments") != parent_id
+        or child_provenance.get("deployments") != parent_id
+        or resolved_parent_side.get("deployments") != parent_rows
+        or resolved_child_side.get("deployments") != parent_rows
+    ):
+        raise SetupContractError(
+            "inherited deployment rows do not match the exact parent block"
+        )
+
+    return parent_rows, {
+        "scenario_id": parent_id,
+        "path": parent_path,
+        "sha256": parent_ledger["sha256"],
+        "size_bytes": parent_ledger["size_bytes"],
+    }
 
 
 def _verified_single_cell_named_places(
@@ -1225,7 +1407,38 @@ def _resolve_hotseat_initial_units(
     scenario_bytes, _scenario_ledger = _verified_bundle_bytes(
         bundle, root, scenario_path, "selected scenario source"
     )
-    scenario = _strict_json_bytes(scenario_bytes, "selected scenario source")
+    scenario_source = _strict_json_bytes(scenario_bytes, "selected scenario source")
+    try:
+        scenario_catalog = scenario_manifest.load_catalog(
+            root.resolve() / "vendor/cna/data"
+        )
+    except scenario_manifest.ScenarioManifestError as exc:
+        raise SetupContractError(
+            f"validated scenario catalog is unavailable: {exc}"
+        ) from exc
+    if scenario_catalog.source_pin != bundle.get("source_pin"):
+        raise SetupContractError(
+            "scenario catalog and content bundle source pins differ"
+        )
+    scenario_record = next(
+        (
+            item
+            for item in scenario_catalog.records
+            if item.scenario_id == contract["selection"]["scenario_id"]
+        ),
+        None,
+    )
+    if scenario_record is None:
+        raise SetupContractError(
+            "selected scenario is absent from the validated catalog"
+        )
+    has_inherited_deployments = any(
+        "inherited_block" in contract["side_inputs"][side]["coverage"]
+        for side in sorted(SIDES)
+    )
+    scenario = (
+        scenario_record.effective if has_inherited_deployments else scenario_source
+    )
     unit_counts: dict[str, int] = {}
     for side in SIDES:
         side_document = scenario.get("sides", {}).get(side, {})
@@ -1372,6 +1585,7 @@ def _produce_hotseat_from_project(
         record.unit_id: {
             "nation": record.nation,
             "parent": record.payload.get("parent"),
+            "arrives": record.payload.get("arrives"),
         }
         for record in oa_catalog.records
     }
@@ -1383,6 +1597,7 @@ def _produce_hotseat_from_project(
     contract = _derive_hotseat_contract(
         selection,
         scenario_record=record,
+        scenario_catalog=catalog,
         scenario_source_pin=catalog.source_pin,
         source_document=source_document,
         source_bytes=source_bytes,

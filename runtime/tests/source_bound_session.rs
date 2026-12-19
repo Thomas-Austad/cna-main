@@ -886,6 +886,167 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
 }
 
 #[test]
+fn compiled_hotseat_accepts_one_inherited_fixed_opening_row_and_reopens() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary.path().join("inherited-hotseat.json");
+    let (selection, inherited_requirement_id) =
+        produce_first_public_inherited_hotseat(root, &contract_path);
+    let target = selection
+        .requirements
+        .iter()
+        .find(|requirement| requirement.id == inherited_requirement_id)
+        .expect("source-derived inherited requirement is in the contract");
+    let mut contract: Value = serde_json::from_slice(
+        &fs::read(&contract_path).expect("read inherited source-bound contract"),
+    )
+    .expect("parse inherited hotseat contract");
+    let target_coverage = &contract["side_inputs"][&target.side]["coverage"];
+    assert_eq!(target_coverage["kind"], "inherited-fixed-single-unit-rows");
+    assert!(
+        target_coverage["inherited_block"]["scenario_id"]
+            .as_str()
+            .is_some_and(|ancestor| ancestor != selection.scenario)
+    );
+    assert_eq!(contract["coverage"]["complete"], false);
+    assert_eq!(contract["coverage"]["start_eligible"], false);
+
+    let save_dir = temporary.path().join("inherited-hotseat-save");
+    let initialized = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(
+        &initialized,
+        "initialize inherited source-bound hotseat save",
+    );
+    assert!(
+        String::from_utf8_lossy(&initialized.stdout)
+            .contains("side_coverage=axis=inherited-fixed-single-unit-rows,cw=inherited-fixed-single-unit-rows"),
+        "the compiled status must identify inherited coverage accurately"
+    );
+    let initial_state = capture_tree(&save_dir).expect("capture initialized inherited save");
+
+    let wrong_owner = other_side(&target.side);
+    let invalid_owner = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            target,
+            "inherited-wrong-owner",
+            0,
+            wrong_owner,
+            &target.value,
+        ),
+    );
+    assert_failure_contains(&invalid_owner, "does not own setup requirement");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after inherited wrong owner"),
+        initial_state,
+        "wrong-side inherited placement must not publish a generation"
+    );
+
+    let valid_contract_bytes = fs::read(&contract_path).expect("read original contract bytes");
+    contract["side_inputs"][&target.side]["coverage"]["inherited_block"]["sha256"] =
+        Value::String("0".repeat(64));
+    let mut unsigned = contract.clone();
+    unsigned
+        .as_object_mut()
+        .expect("hotseat contract object")
+        .remove("contract_sha256");
+    let altered_digest = canonical_state_hash(&unsigned).expect("rehash altered parent binding");
+    contract["contract_sha256"] = Value::String(
+        altered_digest
+            .strip_prefix("sha256:")
+            .expect("canonical state hash prefix")
+            .to_owned(),
+    );
+    fs::write(
+        &contract_path,
+        serde_json::to_vec(&contract).expect("serialize altered source binding"),
+    )
+    .expect("write altered source binding");
+    let changed_source = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_failure_contains(&changed_source, "source-bound hotseat verification failed");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after altered ancestor digest"),
+        initial_state,
+        "changed inherited source hash must not alter the save"
+    );
+    fs::write(&contract_path, valid_contract_bytes).expect("restore verified contract");
+
+    let accepted = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            target,
+            "record-inherited-fixed-placement",
+            0,
+            &target.side,
+            &target.value,
+        ),
+    );
+    assert_success(&accepted, "record one inherited fixed placement");
+    let accepted_output = String::from_utf8_lossy(&accepted.stdout);
+    assert!(accepted_output.contains("started=false"));
+    assert!(accepted_output.contains("start_eligible=false"));
+    let accepted_state = capture_tree(&save_dir).expect("capture inherited accepted save");
+
+    let reopened = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(&reopened, "reopen inherited save in a separate process");
+    let reopened_output = String::from_utf8_lossy(&reopened.stdout);
+    assert_eq!(
+        state_hash(&accepted_output),
+        state_hash(&reopened_output),
+        "reopen must reproduce the inherited placement state"
+    );
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after inherited reopen"),
+        accepted_state,
+        "read-only inherited reopen must not alter saved bytes"
+    );
+
+    let before_start = capture_tree(&save_dir).expect("capture before partial Start attempt");
+    let start = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-start",
+        &start_arguments("inherited-premature-start", 1),
+    );
+    assert_failure_contains(
+        &start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after blocked Start"),
+        before_start,
+        "partial inherited setup must remain unchanged after Start rejection"
+    );
+}
+
+#[test]
 fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -1582,6 +1743,146 @@ fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection 
         };
     }
     panic!("the validated public catalog has no compatible direct two-side selection");
+}
+
+fn produce_first_public_inherited_hotseat(
+    root: &Path,
+    output: &Path,
+) -> (HotseatSelection, String) {
+    let catalog: Value = serde_json::from_slice(
+        &fs::read(root.join("docs/data/scenario-manifest.json")).expect("read scenario catalog"),
+    )
+    .expect("parse scenario catalog");
+    let interpreter = venv_python(root);
+    let verifier = root.join("scripts/setup_contract.py");
+    let scenarios = catalog["scenarios"]
+        .as_array()
+        .expect("scenario catalog array");
+
+    for scenario in scenarios {
+        let (Some(scenario_id), Some(parent_id)) =
+            (scenario["id"].as_str(), scenario["parent_id"].as_str())
+        else {
+            continue;
+        };
+        let Some(parent) = scenarios
+            .iter()
+            .find(|candidate| candidate["id"].as_str() == Some(parent_id))
+        else {
+            continue;
+        };
+        let direct_chain = scenario["inheritance_chain"]
+            .as_array()
+            .is_some_and(|chain| {
+                chain.len() == 2
+                    && chain[0].as_str() == Some(parent_id)
+                    && chain[1].as_str() == Some(scenario_id)
+            });
+        let parent_is_root = parent["parent_id"].is_null()
+            && parent["inheritance_chain"]
+                .as_array()
+                .is_some_and(|chain| chain.len() == 1 && chain[0].as_str() == Some(parent_id));
+        if !direct_chain
+            || !parent_is_root
+            || ["axis", "cw"].iter().any(|side| {
+                scenario["block_provenance"]["sides"][side]["deployments"].as_str()
+                    != Some(parent_id)
+            })
+        {
+            continue;
+        }
+        let child_source: Value = serde_json::from_slice(
+            &fs::read(
+                root.join("vendor/cna")
+                    .join(scenario["source_file"].as_str().expect("child source path")),
+            )
+            .expect("read child source"),
+        )
+        .expect("parse child source");
+        let setup_note = child_source["notes"].as_array().is_some_and(|notes| {
+            notes.iter().filter_map(Value::as_str).any(|note| {
+                let note = note.to_ascii_lowercase();
+                ["set up", "setup", "deployment", "forces"]
+                    .iter()
+                    .any(|term| note.contains(term))
+            })
+        });
+        if child_source["extends"].as_str() != Some(parent_id)
+            || child_source.get("sides").is_some()
+            || child_source["start"] != parent["scenario"]["start"]
+            || setup_note
+        {
+            continue;
+        }
+
+        let command = Command::new(&interpreter)
+            .current_dir(root.join("vendor/cna"))
+            .env_remove("PYTHONPATH")
+            .env_remove("PYTHONHOME")
+            .arg(&verifier)
+            .arg("produce-hotseat")
+            .arg("--scenario")
+            .arg(scenario_id)
+            .arg("--mode")
+            .arg("land-only")
+            .arg("--out")
+            .arg(output)
+            .output()
+            .expect("run inherited hotseat-contract producer");
+        if !command.status.success() {
+            continue;
+        }
+        let contract: Value =
+            serde_json::from_slice(&fs::read(output).expect("read inherited contract"))
+                .expect("parse inherited hotseat contract");
+        let mut requirements = Vec::new();
+        let mut inherited_requirement_id = None;
+        for side in ["axis", "cw"] {
+            let side_contract = &contract["side_inputs"][side];
+            if side_contract["coverage"]["kind"] != "inherited-fixed-single-unit-rows"
+                || side_contract["coverage"]["inherited_block"]["scenario_id"] != parent_id
+            {
+                continue;
+            }
+            for requirement in side_contract["requirements"]
+                .as_array()
+                .expect("inherited side requirements")
+            {
+                let id = requirement["id"].as_str().expect("requirement ID");
+                let requirement_side = requirement["side"].as_str().expect("requirement side");
+                if requirement_side == "cw" && inherited_requirement_id.is_none() {
+                    inherited_requirement_id = Some(id.to_owned());
+                }
+                requirements.push(HotseatRequirement {
+                    id: id.to_owned(),
+                    side: requirement_side.to_owned(),
+                    value: requirement["location"]["id"]
+                        .as_str()
+                        .expect("fixed requirement location")
+                        .to_owned(),
+                });
+            }
+        }
+        let Some(inherited_requirement_id) = inherited_requirement_id else {
+            continue;
+        };
+        let other_scenario = scenarios
+            .iter()
+            .filter_map(|item| item["id"].as_str())
+            .find(|candidate| *candidate != scenario_id)
+            .expect("catalog has another scenario")
+            .to_owned();
+        return (
+            HotseatSelection {
+                scenario: scenario_id.to_owned(),
+                other_scenario,
+                mode: "land-only".to_owned(),
+                requirements,
+            },
+            inherited_requirement_id,
+        );
+    }
+    panic!("validated catalog has no supported direct-parent fixed opening row");
 }
 
 fn produce_first_public_hotseat_group(root: &Path, output_dir: &Path) -> HotseatGroupSelection {
