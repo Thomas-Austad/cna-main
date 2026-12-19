@@ -987,7 +987,7 @@ def test_hotseat_projects_one_direct_attachment_without_expanding_oa_children(
         },
         third_row={
             "placement": {"hexes": ["C0003"]},
-            "units": [{"unit": "unit:it:fixture-independent"}],
+            "units": [{"unit": assigned_parent, "detached": [attached]}],
         },
     )
     oa_records = {
@@ -1023,7 +1023,7 @@ def test_hotseat_projects_one_direct_attachment_without_expanding_oa_children(
         oa_records=oa_records,
         duplicate_source_units=set(),
         already_supported_units=set(),
-        attached_source_pointer="/sides/axis/deployments/0",
+        attached_source_pointers={"/sides/axis/deployments/0"},
     )[0]
     assert group["unit_ids"] == [parent, attached]
     assert group["location"] == {"kind": "fixed-hex", "id": "C0001"}
@@ -1040,6 +1040,9 @@ def test_hotseat_projects_one_direct_attachment_without_expanding_oa_children(
             },
         }
     ]
+    assert setup_contract._scenario_detachment_source_matches(
+        source_document, "axis", assigned_parent, attached
+    ) == ["/sides/axis/deployments/2/units/0/detached/0"]
     rejected_rows = [
         {
             "placement": {"hexes": ["C0001"]},
@@ -1067,8 +1070,48 @@ def test_hotseat_projects_one_direct_attachment_without_expanding_oa_children(
             oa_records=oa_records,
             duplicate_source_units=set(),
             already_supported_units=set(),
-            attached_source_pointer="/sides/axis/deployments/0",
+            attached_source_pointers={"/sides/axis/deployments/0"},
         )
+
+    no_detachment = _fixture(
+        row={
+            "placement": {"hexes": ["C0001"]},
+            "units": [{"unit": parent, "attached": [attached]}],
+        },
+        third_row={
+            "placement": {"hexes": ["C0003"]},
+            "units": [{"unit": assigned_parent}],
+        },
+    )
+    _, _, no_detachment_document, _, _ = no_detachment
+    assert not setup_contract._derive_atomic_fixed_groups(
+        no_detachment_document,
+        "axis",
+        oa_records=oa_records,
+        duplicate_source_units=set(),
+        already_supported_units=set(),
+        attached_source_pointers={"/sides/axis/deployments/0"},
+    )
+
+    ambiguous_detachment = _fixture(
+        row={
+            "placement": {"hexes": ["C0001"]},
+            "units": [{"unit": parent, "attached": [attached]}],
+        },
+        third_row={
+            "placement": {"hexes": ["C0003"]},
+            "units": [{"unit": assigned_parent, "detached": [attached, attached]}],
+        },
+    )
+    _, _, ambiguous_document, _, _ = ambiguous_detachment
+    assert not setup_contract._derive_atomic_fixed_groups(
+        ambiguous_document,
+        "axis",
+        oa_records=oa_records,
+        duplicate_source_units=set(),
+        already_supported_units=set(),
+        attached_source_pointers={"/sides/axis/deployments/0"},
+    )
 
 
 def test_hotseat_cli_exports_and_recomputes_two_side_contract(

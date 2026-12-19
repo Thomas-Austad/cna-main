@@ -50,6 +50,10 @@ HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 1
 HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION = 1
 HOTSEAT_FIRST_LINE_TRUCK_SPLIT_SCHEMA_VERSION = 1
 HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 2
+# Keep the partial contract bounded while adding one additional opening
+# attachment row to the previously supported first row. This is a coverage
+# limit, not a game rule or a claim that later source rows are absent.
+MAX_DIRECT_OPENING_ATTACHMENT_ROWS = 2
 LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 1
 LEGACY_HOTSEAT_V6_SCHEMA_VERSION = 6
 LEGACY_HOTSEAT_V6_KIND = (
@@ -693,11 +697,51 @@ def _fixed_attached_unit_values(
     )
 
 
+def _scenario_detachment_source_matches(
+    source_document: dict[str, Any],
+    side: str,
+    assigned_parent: str,
+    child_id: str,
+) -> list[str]:
+    """Find direct opening rows that explicitly detach a child from its OA parent."""
+    side_document = source_document.get("sides", {}).get(side)
+    deployments = (
+        side_document.get("deployments") if isinstance(side_document, dict) else None
+    )
+    if not isinstance(deployments, list):
+        return []
+    pointers: list[str] = []
+    for deployment_index, deployment in enumerate(deployments):
+        units = deployment.get("units") if isinstance(deployment, dict) else None
+        if not isinstance(units, list):
+            continue
+        for unit_index, unit in enumerate(units):
+            if not isinstance(unit, dict) or unit.get("unit") != assigned_parent:
+                continue
+            detached = unit.get("detached")
+            if not isinstance(detached, list):
+                continue
+            matches = [
+                detached_index
+                for detached_index, detached_id in enumerate(detached)
+                if detached_id == child_id
+            ]
+            if len(matches) == 1:
+                pointers.append(
+                    f"/sides/{side}/deployments/{deployment_index}/units/"
+                    f"{unit_index}/detached/{matches[0]}"
+                )
+            elif matches:
+                return []
+    return pointers
+
+
 def _project_direct_opening_attachment(
     row: Any,
     side: str,
     index: int,
     oa_records: dict[str, dict[str, Any]],
+    source_document: dict[str, Any],
 ) -> tuple[list[str], str, list[str], list[dict[str, Any]]] | None:
     """Resolve one row only when its active OA relation is source-pinned."""
     values = _fixed_attached_unit_values(row)
@@ -746,6 +790,11 @@ def _project_direct_opening_attachment(
         )
     ):
         return None
+    nominal_detachments = _scenario_detachment_source_matches(
+        source_document, side, assigned_parent, child_id
+    )
+    if len(nominal_detachments) != 1:
+        return None
     pointer = f"/sides/{side}/deployments/{index}"
     attachment = {
         "unit_id": child_id,
@@ -768,7 +817,7 @@ def _derive_atomic_fixed_groups(
     oa_records: dict[str, dict[str, Any]],
     duplicate_source_units: set[str],
     already_supported_units: set[str],
-    attached_source_pointer: str | None = None,
+    attached_source_pointers: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Project exact direct rows without expanding listed members' OA children."""
     side_document = source_document.get("sides", {}).get(side)
@@ -788,10 +837,10 @@ def _derive_atomic_fixed_groups(
         attachments: list[dict[str, Any]] = []
         if values is None:
             pointer = f"/sides/{side}/deployments/{index}"
-            if pointer != attached_source_pointer:
+            if pointer not in (attached_source_pointers or set()):
                 continue
             projection = _project_direct_opening_attachment(
-                row, side, index, oa_records
+                row, side, index, oa_records, source_document
             )
             if projection is None:
                 continue
@@ -1315,7 +1364,7 @@ def _derive_hotseat_contract(
     duplicate_source_units = {
         unit_id for unit_id, count in source_unit_counts.items() if count > 1
     }
-    attached_source_pointer = None
+    attached_source_pointers: set[str] = set()
     if (
         selection.scenario_id == "scenario:grazianis-offensive"
         and selection.mode == "land-only"
@@ -1331,7 +1380,7 @@ def _derive_hotseat_contract(
                 continue
             for index, row in enumerate(rows):
                 projection = _project_direct_opening_attachment(
-                    row, side, index, oa_records or {}
+                    row, side, index, oa_records or {}, source_document
                 )
                 if projection is None:
                     continue
@@ -1342,9 +1391,10 @@ def _derive_hotseat_contract(
                     for unit_id in unit_ids
                 ):
                     continue
-                attached_source_pointer = f"/sides/{side}/deployments/{index}"
-                break
-            if attached_source_pointer is not None:
+                attached_source_pointers.add(f"/sides/{side}/deployments/{index}")
+                if len(attached_source_pointers) >= MAX_DIRECT_OPENING_ATTACHMENT_ROWS:
+                    break
+            if len(attached_source_pointers) >= MAX_DIRECT_OPENING_ATTACHMENT_ROWS:
                 break
     groups_by_side = {
         side: _derive_atomic_fixed_groups(
@@ -1353,7 +1403,7 @@ def _derive_hotseat_contract(
             oa_records=oa_records or {},
             duplicate_source_units=duplicate_source_units,
             already_supported_units=already_supported_units,
-            attached_source_pointer=attached_source_pointer,
+            attached_source_pointers=attached_source_pointers,
         )
         for side in sorted(SIDES)
     }

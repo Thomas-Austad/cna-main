@@ -2699,7 +2699,7 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
 }
 
 #[test]
-fn compiled_hotseat_reopens_one_pinned_direct_attachment_without_exposing_it_to_opponent() {
+fn compiled_hotseat_reopens_detached_counter_with_roles_and_redaction() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("runtime has project root");
@@ -2729,10 +2729,10 @@ fn compiled_hotseat_reopens_one_pinned_direct_attachment_without_exposing_it_to_
         .collect::<Vec<_>>();
     assert_eq!(
         attachments.len(),
-        1,
-        "only one directly authored opening relation is supported"
+        2,
+        "the partial contract keeps its original attachment and adds one source-detached row"
     );
-    let (side, group) = attachments[0];
+    let (side, group) = attachments[1];
     assert_eq!(side, "axis");
     let group_source_pointer = group["source_pointer"]
         .as_str()
@@ -2772,6 +2772,82 @@ fn compiled_hotseat_reopens_one_pinned_direct_attachment_without_exposing_it_to_
         Some(child),
         "scenario source pointer names the actual directly attached child"
     );
+    let deployments = scenario
+        .pointer("/sides/axis/deployments")
+        .and_then(Value::as_array)
+        .expect("pinned Axis opening deployment rows");
+    let mut nominal_detachment_rows = Vec::new();
+    for (deployment_index, deployment) in deployments.iter().enumerate() {
+        let Some(units) = deployment.get("units").and_then(Value::as_array) else {
+            continue;
+        };
+        for (unit_index, unit) in units.iter().enumerate() {
+            if unit.get("unit").and_then(Value::as_str) != Some(assigned_parent) {
+                continue;
+            }
+            let Some(detached) = unit.get("detached").and_then(Value::as_array) else {
+                continue;
+            };
+            for (detached_index, detached_id) in detached.iter().enumerate() {
+                if detached_id.as_str() == Some(child) {
+                    let nominal_location = deployment
+                        .pointer("/placement/hexes/0")
+                        .and_then(Value::as_str)
+                        .expect("nominal formation's fixed opening hex");
+                    nominal_detachment_rows.push((
+                        deployment_index,
+                        unit_index,
+                        detached_index,
+                        nominal_location,
+                    ));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        nominal_detachment_rows.len(),
+        1,
+        "the assigned OA parent explicitly detaches this counter exactly once"
+    );
+    let (detachment_deployment_index, detachment_unit_index, detached_index, nominal_location) =
+        nominal_detachment_rows[0];
+    assert_ne!(
+        nominal_location, location,
+        "the source-declared live attachment is at a different opening hex"
+    );
+    let nominal_source_pointer = format!(
+        "/sides/axis/deployments/{detachment_deployment_index}/units/{detachment_unit_index}/detached/{detached_index}"
+    );
+    assert_eq!(
+        scenario
+            .pointer(&nominal_source_pointer)
+            .and_then(Value::as_str),
+        Some(child),
+        "the nominal detachment is an exact pinned scenario fact"
+    );
+    let axis_groups = contract["fixed_groups"]["by_side"]["axis"]
+        .as_array()
+        .expect("Axis groups");
+    let child_group_occurrences = axis_groups
+        .iter()
+        .filter(|candidate| {
+            candidate["unit_ids"]
+                .as_array()
+                .is_some_and(|units| units.iter().any(|unit| unit.as_str() == Some(child)))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        child_group_occurrences.len(),
+        1,
+        "the counter is represented only in the source-authored active group"
+    );
+    let nominal_group_pointer = format!("/sides/axis/deployments/{detachment_deployment_index}");
+    assert!(!axis_groups.iter().any(|candidate| {
+        candidate["source_pointer"] == nominal_group_pointer
+            && candidate["unit_ids"]
+                .as_array()
+                .is_some_and(|units| units.iter().any(|unit| unit.as_str() == Some(child)))
+    }));
     let oa_path = relation["oa_source"]["path"]
         .as_str()
         .expect("OA source path");
@@ -2820,12 +2896,32 @@ fn compiled_hotseat_reopens_one_pinned_direct_attachment_without_exposing_it_to_
         &initialized,
         "initialize source-bound attached opening session",
     );
-    let initial_bytes = capture_tree(&save_dir).expect("capture initialized session");
     let group_requirement = HotseatRequirement {
         id: group["id"].as_str().unwrap().to_owned(),
         side: side.to_owned(),
         value: group["location"]["id"].as_str().unwrap().to_owned(),
     };
+    let initial_bytes = capture_tree(&save_dir).expect("capture initialized session");
+    let wrong_owner = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &group_requirement,
+            "detached-group-wrong-owner",
+            0,
+            other_side(side),
+            &group_requirement.value,
+        ),
+    );
+    assert_failure_contains(&wrong_owner, "does not own setup requirement");
+    assert_eq!(
+        capture_tree(&save_dir).unwrap(),
+        initial_bytes,
+        "a different side cannot record the detached counter's placement"
+    );
+
     let accepted = invoke_hotseat(
         &save_dir,
         &contract_path,
@@ -2843,6 +2939,26 @@ fn compiled_hotseat_reopens_one_pinned_direct_attachment_without_exposing_it_to_
     assert!(String::from_utf8_lossy(&accepted.stdout).contains("started=false"));
     assert_ne!(capture_tree(&save_dir).unwrap(), initial_bytes);
     let accepted_bytes = capture_tree(&save_dir).expect("capture recorded group location");
+
+    let duplicate_record = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &group_requirement,
+            "detached-group-second-placement",
+            1,
+            side,
+            &group_requirement.value,
+        ),
+    );
+    assert_failure_contains(&duplicate_record, "already has a record");
+    assert_eq!(
+        capture_tree(&save_dir).unwrap(),
+        accepted_bytes,
+        "a second placement must not duplicate the counter or publish a generation"
+    );
 
     let opened = invoke_hotseat(
         &save_dir,
@@ -2910,29 +3026,40 @@ fn compiled_hotseat_reopens_one_pinned_direct_attachment_without_exposing_it_to_
         "scenario_source_pointer",
         "oa_sha256",
         "cycle",
+        "wrong_owner",
+        "wrong_location",
     ] {
         let mut edited: Value = serde_json::from_slice(&contract_bytes).unwrap();
-        let edited_relation = &mut edited["fixed_groups"]["by_side"][side]
+        let edited_group = edited["fixed_groups"]["by_side"][side]
             .as_array_mut()
             .unwrap()
             .iter_mut()
             .find(|candidate| candidate["id"] == group["id"])
-            .unwrap()["attachments"][0];
+            .unwrap();
         match tamper {
-            "attached_to" => {
-                edited_relation["attached_to"] = Value::String(assigned_parent.to_owned())
+            "wrong_owner" => edited_group["side"] = Value::String("cw".to_owned()),
+            "wrong_location" => edited_group["location"]["id"] = Value::String("Z9999".to_owned()),
+            _ => {
+                let edited_relation = &mut edited_group["attachments"][0];
+                match tamper {
+                    "attached_to" => {
+                        edited_relation["attached_to"] = Value::String(assigned_parent.to_owned())
+                    }
+                    "assigned_parent" => {
+                        edited_relation["assigned_parent"] =
+                            Value::String("unit:it:forged-parent".to_owned())
+                    }
+                    "scenario_source_pointer" => {
+                        edited_relation["scenario_source_pointer"] =
+                            Value::String("/sides/axis/deployments/4/units/0/attached/0".to_owned())
+                    }
+                    "oa_sha256" => {
+                        edited_relation["oa_source"]["sha256"] = Value::String("0".repeat(64))
+                    }
+                    "cycle" => edited_relation["assigned_parent"] = Value::String(child.to_owned()),
+                    _ => unreachable!(),
+                }
             }
-            "assigned_parent" => {
-                edited_relation["assigned_parent"] =
-                    Value::String("unit:it:forged-parent".to_owned())
-            }
-            "scenario_source_pointer" => {
-                edited_relation["scenario_source_pointer"] =
-                    Value::String("/sides/axis/deployments/4/units/0/attached/0".to_owned())
-            }
-            "oa_sha256" => edited_relation["oa_source"]["sha256"] = Value::String("0".repeat(64)),
-            "cycle" => edited_relation["assigned_parent"] = Value::String(child.to_owned()),
-            _ => unreachable!(),
         }
         refresh_hotseat_contract_digest(&mut edited);
         fs::write(&contract_path, serde_json::to_vec(&edited).unwrap()).unwrap();
