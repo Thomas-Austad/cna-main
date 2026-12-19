@@ -1020,13 +1020,12 @@ def test_hotseat_conditional_recipient_identity_projection_is_source_bound(
     recipients = candidate["recipient_identities"]
     assert candidate["schema_version"] == 2
     scenario = json.loads(
-        (setup_contract.ROOT / "vendor/cna/data/scenarios/grazianis-offensive.json")
-        .read_text(encoding="utf-8")
+        (
+            setup_contract.ROOT / "vendor/cna/data/scenarios/grazianis-offensive.json"
+        ).read_text(encoding="utf-8")
     )
     reserve_source = next(
-        line
-        for line in scenario["sides"]["axis"]["special"]
-        if "60.31" in line
+        line for line in scenario["sides"]["axis"]["special"] if "60.31" in line
     )
     reserve_match = setup_contract.MAP_RESERVE_RULE.fullmatch(reserve_source)
     assert reserve_match is not None
@@ -1044,8 +1043,7 @@ def test_hotseat_conditional_recipient_identity_projection_is_source_bound(
     assert all(
         item["side"] == "axis"
         and item["owner"] == "it"
-        and item["identity_status"]
-        == "verified-opening-recipient-identity-only"
+        and item["identity_status"] == "verified-opening-recipient-identity-only"
         and item["opening_status"] == "deployed"
         and item["assigned_parent"] is None
         and item["current_strength_status"] == "not-derived"
@@ -1059,16 +1057,17 @@ def test_hotseat_conditional_recipient_identity_projection_is_source_bound(
         deployment = scenario["sides"]["axis"]["deployments"][deployment_index]
         assert deployment["units"] == [{"unit": recipient["unit_id"]}]
         if "hexes" in deployment["placement"]:
-            assert deployment["placement"] == {
-                "hexes": [recipient["location_id"]]
-            }
+            assert deployment["placement"] == {"hexes": [recipient["location_id"]]}
         else:
             place_id = re.sub(
                 r"[^a-z0-9]+", "-", deployment["placement"]["place"].lower()
             ).strip("-")
-            assert setup_contract._verified_single_cell_named_places(
-                _bundle, setup_contract.ROOT
-            )[place_id][1] == recipient["location_id"]
+            assert (
+                setup_contract._verified_single_cell_named_places(
+                    _bundle, setup_contract.ROOT
+                )[place_id][1]
+                == recipient["location_id"]
+            )
         assert recipient["oa_formation_id"]
     assert candidate["source"]["rule_path"] == "rules/scenarios/10-the-italians.md"
     assert candidate["source"]["oa_path"] == "data/oa/it.json"
@@ -1077,48 +1076,53 @@ def test_hotseat_conditional_recipient_identity_projection_is_source_bound(
         for field in ("rule_sha256", "oa_sha256")
     )
 
-    legacy_v1 = setup_contract._legacy_hotseat_v7_reserve_candidate_contract(
-        contract
-    )
+    legacy_v1 = setup_contract._legacy_hotseat_v7_reserve_candidate_contract(contract)
     assert legacy_v1 is not None
     assert legacy_v1["conditional_opening_reserve_candidates"][0]["schema_version"] == 1
-    assert "recipient_identities" not in legacy_v1[
-        "conditional_opening_reserve_candidates"
-    ][0]
+    assert (
+        "recipient_identities"
+        not in legacy_v1["conditional_opening_reserve_candidates"][0]
+    )
     legacy_path = tmp_path / "legacy-v7-reserve.json"
     legacy_path.write_text(json.dumps(legacy_v1), encoding="utf-8")
-    assert setup_contract.main(
-        [
-            "verify-hotseat",
-            "--scenario",
-            selection.scenario_id,
-            "--mode",
-            selection.mode,
-            "--contract",
-            str(legacy_path),
-        ]
-    ) == 0
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(legacy_path),
+            ]
+        )
+        == 0
+    )
 
     tampered = copy.deepcopy(contract)
     tampered["conditional_opening_reserve_candidates"][0]["recipient_identities"][1][
         "unit_id"
-    ] = tampered["conditional_opening_reserve_candidates"][0]["recipient_identities"][0][
-        "unit_id"
-    ]
+    ] = tampered["conditional_opening_reserve_candidates"][0]["recipient_identities"][
+        0
+    ]["unit_id"]
     _reseal(tampered)
     tampered_path = tmp_path / "tampered-hotseat-recipient.json"
     tampered_path.write_text(json.dumps(tampered), encoding="utf-8")
-    assert setup_contract.main(
-        [
-            "verify-hotseat",
-            "--scenario",
-            selection.scenario_id,
-            "--mode",
-            selection.mode,
-            "--contract",
-            str(tampered_path),
-        ]
-    ) == 1
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(tampered_path),
+            ]
+        )
+        == 1
+    )
 
 
 def test_hotseat_map_lookup_is_bound_to_ledger_and_resolves_authored_cell(
