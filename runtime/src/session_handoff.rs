@@ -384,14 +384,16 @@ fn validate_initial_units(
     if units.is_empty() {
         return Ok(());
     }
-    let contract = contract.ok_or_else(|| {
-        "initial units require a source-verified setup contract".to_owned()
-    })?;
+    let contract = contract
+        .ok_or_else(|| "initial units require a source-verified setup contract".to_owned())?;
     let object = contract
         .as_object()
         .ok_or_else(|| "source setup contract must be an object".to_owned())?;
     if object.get("schema_version").and_then(Value::as_u64) != Some(5)
-        || object.get("initial_unit_state_schema_version").and_then(Value::as_u64) != Some(1)
+        || object
+            .get("initial_unit_state_schema_version")
+            .and_then(Value::as_u64)
+            != Some(1)
     {
         return Err("initial units require the verified source-unit schema".to_owned());
     }
@@ -1548,7 +1550,10 @@ fn validate_hotseat_setup_contract(
         && object.get("contract_kind").and_then(Value::as_str)
             == Some("cna.setup.two-side-fixed-selection-groups-and-initial-units.v5")
         && object.contains_key("fixed_groups")
-        && object.get("initial_unit_state_schema_version").and_then(Value::as_u64) == Some(1);
+        && object
+            .get("initial_unit_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(1);
     let legacy_keys = [
         "schema_version",
         "contract_kind",

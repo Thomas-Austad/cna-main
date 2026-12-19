@@ -795,11 +795,8 @@ pub fn verify_setup_hotseat_contract(
         .map_err(|error| format!("verified hotseat output has an invalid shape: {error}"))?;
     let mut verified = validate_hotseat_contract_document(parsed, document, scenario_id, mode)?;
     verified.map_cells = validate_hotseat_map_resolution(envelope.map, &verified)?;
-    verified.initial_units = validate_hotseat_initial_units(
-        envelope.initial_units,
-        &verified,
-        &verified.map_cells,
-    )?;
+    verified.initial_units =
+        validate_hotseat_initial_units(envelope.initial_units, &verified, &verified.map_cells)?;
     Ok(verified)
 }
 
@@ -877,7 +874,10 @@ fn validate_hotseat_initial_units(
             || unit.strength.basis != "oa-understrength-mark"
             || unit.organization.chart_slots_filled.len() != 1
             || unit.organization.chart_slots_filled[0].is_empty()
-            || !matches!(unit.organization.infantry_type.as_str(), "machine-gun" | "heavy-weapons")
+            || !matches!(
+                unit.organization.infantry_type.as_str(),
+                "machine-gun" | "heavy-weapons"
+            )
             || unit.organization.assigned_parent.is_some()
             || unit.weapon_system_points_status != "not-derived"
             || !unit.weapon_system_points.is_empty()
@@ -889,8 +889,10 @@ fn validate_hotseat_initial_units(
             return Err("initial unit does not match its verified source row".to_owned());
         }
         location_registry
-            .validate(&UnitLocation::at(node))
-            .map_err(|error| format!("initial unit location is not in the verified map: {error}"))?;
+            .validate(&UnitLocation::at(node.clone()))
+            .map_err(|error| {
+                format!("initial unit location is not in the verified map: {error}")
+            })?;
 
         let runtime_id = RuntimeUnitId::new(unit.unit_id.clone())
             .map_err(|error| format!("invalid initial runtime unit ID: {error}"))?;

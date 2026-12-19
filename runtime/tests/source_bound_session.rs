@@ -553,11 +553,13 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
             unit["source_pointer"].as_str()
         );
         assert!(expected_locations.contains(location));
-        assert!(source_map["hexes"]
-            .as_array()
-            .expect("map cells")
-            .iter()
-            .any(|cell| cell["id"].as_str() == Some(location)));
+        assert!(
+            source_map["hexes"]
+                .as_array()
+                .expect("map cells")
+                .iter()
+                .any(|cell| cell["id"].as_str() == Some(location))
+        );
         let current = unit["strength"]["current_toe_points"]
             .as_u64()
             .expect("explicit starting TOE points");
@@ -573,11 +575,17 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
             unit["weapon_system_points_status"].as_str(),
             Some("not-derived")
         );
-        assert_eq!(unit["weapon_system_points"].as_array().map(Vec::len), Some(0));
+        assert_eq!(
+            unit["weapon_system_points"].as_array().map(Vec::len),
+            Some(0)
+        );
         assert_eq!(unit["organization"]["assigned_parent"], Value::Null);
         saw_understrength |= current < maximum;
     }
-    assert!(saw_understrength, "maximum TOE must not be used as current TOE");
+    assert!(
+        saw_understrength,
+        "maximum TOE must not be used as current TOE"
+    );
 
     let tampered_save = temporary.path().join("tampered-initial-unit");
     for (relative, bytes) in &initial_bytes {
@@ -595,16 +603,14 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         &fs::read(generation_path.join("snapshot.json")).expect("read copied snapshot"),
     )
     .expect("parse copied snapshot");
-    let first_initial = &mut forged["initial_state"]["policy"]["initial_units"][0]
-        ["strength"]["current_toe_points"];
+    let first_initial = &mut forged["initial_state"]["policy"]["initial_units"][0]["strength"]["current_toe_points"];
     let original_current = first_initial.as_u64().expect("initial current TOE");
     let changed_current = original_current + 1;
     *first_initial = Value::from(changed_current);
     forged["state"]["policy"]["initial_units"][0]["strength"]["current_toe_points"] =
         Value::from(changed_current);
-    forged["state_hash"] = Value::String(
-        canonical_state_hash(&forged["state"]).expect("rehash forged current state"),
-    );
+    forged["state_hash"] =
+        Value::String(canonical_state_hash(&forged["state"]).expect("rehash forged current state"));
     let version = forged["version"].as_u64().expect("snapshot version");
     let snapshot_digest = canonical_state_hash(&forged).expect("rehash forged snapshot");
     let digest_suffix = snapshot_digest
@@ -879,10 +885,7 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
         &[],
     );
     assert_success(&initialized, "initialize fixed-group session");
-    assert_hotseat_output_redacted(
-        &String::from_utf8_lossy(&initialized.stdout),
-        &contract,
-    );
+    assert_hotseat_output_redacted(&String::from_utf8_lossy(&initialized.stdout), &contract);
     let initial_bytes = capture_tree(&save_dir).expect("capture initialized group session");
 
     let group_requirement = HotseatRequirement {
@@ -948,10 +951,7 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
     let accepted_output = String::from_utf8_lossy(&accepted.stdout);
     assert_hotseat_output_redacted(&accepted_output, &contract);
     assert!(accepted_output.contains("accepted version=1 phase=session.setup started=false"));
-    assert!(accepted_output.contains(&format!(
-        "missing_count={}",
-        total_requirement_count - 1
-    )));
+    assert!(accepted_output.contains(&format!("missing_count={}", total_requirement_count - 1)));
     let accepted_bytes = capture_tree(&save_dir).expect("capture fixed-group record");
 
     let mut mismatched_map_contract: Value =
