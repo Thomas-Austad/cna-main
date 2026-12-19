@@ -12,6 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use cna_clock::entities::{HexId, LocationNode, LocationNodeRegistry, UnitLocation};
 use cna_clock::event_log::{BundleIdentity, canonical_state_hash};
 use serde::Deserialize;
 use serde_json::Value;
@@ -97,6 +98,26 @@ pub struct VerifiedSetupHotseat {
     groups: Vec<VerifiedSetupAtomicGroup>,
     contract_sha256: String,
     bundle_identity: BundleIdentity,
+    map_cells: Vec<VerifiedMapCell>,
+}
+
+/// A typed map cell resolved from the same verified content bundle as a
+/// hotseat setup contract. This records authored map facts only; it does not
+/// establish terrain legality, stacking, or unit readiness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedMapCell {
+    id: HexId,
+    terrain: String,
+}
+
+impl VerifiedMapCell {
+    pub fn id(&self) -> &HexId {
+        &self.id
+    }
+
+    pub fn terrain(&self) -> &str {
+        &self.terrain
+    }
 }
 
 impl VerifiedSetupHotseat {
@@ -122,6 +143,10 @@ impl VerifiedSetupHotseat {
 
     pub fn bundle_identity(&self) -> &BundleIdentity {
         &self.bundle_identity
+    }
+
+    pub fn map_cells(&self) -> &[VerifiedMapCell] {
+        &self.map_cells
     }
 
     pub(crate) fn document(&self) -> &Value {
@@ -366,6 +391,32 @@ struct HotseatContractDocument {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct HotseatVerificationEnvelope {
+    contract: Value,
+    map: HotseatMapResolution,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatMapResolution {
+    scenario_id: String,
+    mode: String,
+    contract_sha256: String,
+    bundle_id: String,
+    path: String,
+    sha256: String,
+    cells: Vec<HotseatMapCellDocument>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatMapCellDocument {
+    id: String,
+    terrain: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HotseatFixedGroups {
     kind: String,
     by_side: BTreeMap<String, Vec<HotseatFixedGroup>>,
@@ -543,6 +594,7 @@ pub fn verify_setup_hotseat_contract(
         .arg("--contract")
         .arg(&contract_path)
         .arg("--json")
+        .arg("--resolve-map-cells")
         .output()
         .map_err(|error| format!("could not run the pinned hotseat setup verifier: {error}"))?;
     if !output.status.success() {
@@ -556,11 +608,80 @@ pub fn verify_setup_hotseat_contract(
             format!("source-bound hotseat verification failed: {detail}")
         });
     }
-    let document: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|error| format!("verified hotseat output was not JSON: {error}"))?;
+    let envelope: HotseatVerificationEnvelope = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("verified hotseat map output was not JSON: {error}"))?;
+    let document = envelope.contract;
     let parsed: HotseatContractDocument = serde_json::from_value(document.clone())
         .map_err(|error| format!("verified hotseat output has an invalid shape: {error}"))?;
-    validate_hotseat_contract_document(parsed, document, scenario_id, mode)
+    let mut verified = validate_hotseat_contract_document(parsed, document, scenario_id, mode)?;
+    verified.map_cells = validate_hotseat_map_resolution(envelope.map, &verified)?;
+    Ok(verified)
+}
+
+fn validate_hotseat_map_resolution(
+    map: HotseatMapResolution,
+    contract: &VerifiedSetupHotseat,
+) -> Result<Vec<VerifiedMapCell>, String> {
+    if map.scenario_id != contract.scenario_id
+        || map.mode != contract.mode
+        || map.contract_sha256 != contract.contract_sha256
+        || map.bundle_id != contract.bundle_identity.bundle_id()
+        || map.path != "data/map/hexes.json"
+        || !is_lower_hex(&map.sha256, 64)
+    {
+        return Err("hotseat map binding mismatch".to_owned());
+    }
+
+    let mut expected_ids = BTreeSet::new();
+    for selection in &contract.selections {
+        for requirement in &selection.requirements {
+            expected_ids.insert(requirement.location_id.clone());
+        }
+    }
+    for group in &contract.groups {
+        expected_ids.insert(group.location_id.clone());
+    }
+    let mut cells = Vec::with_capacity(map.cells.len());
+    let mut cell_ids = BTreeSet::new();
+    for cell in map.cells {
+        if !is_valid_hex_id(&cell.id)
+            || !is_valid_terrain_id(&cell.terrain)
+            || !cell_ids.insert(cell.id.clone())
+        {
+            return Err("hotseat map resolution contains an invalid or duplicate cell".to_owned());
+        }
+        let id = HexId::new(cell.id.clone())
+            .map_err(|error| format!("cannot construct verified hex identity: {error}"))?;
+        cells.push(VerifiedMapCell {
+            id,
+            terrain: cell.terrain,
+        });
+    }
+    if cell_ids != expected_ids {
+        return Err("hotseat map resolution has incomplete fixed-location coverage".to_owned());
+    }
+    let registry = LocationNodeRegistry::new(
+        cells
+            .iter()
+            .map(|cell| LocationNode::Hex(cell.id.clone())),
+    )
+    .map_err(|error| format!("cannot build verified map location registry: {error}"))?;
+    for location_id in expected_ids {
+        let hex = HexId::new(location_id)
+            .map_err(|error| format!("cannot construct expected hex identity: {error}"))?;
+        registry
+            .validate(&UnitLocation::at(LocationNode::Hex(hex)))
+            .map_err(|_| "fixed setup location is absent from verified map".to_owned())?;
+    }
+    cells.sort_by(|left, right| left.id.cmp(&right.id));
+    Ok(cells)
+}
+
+fn is_valid_terrain_id(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 fn fixed_checkout_paths() -> Result<(PathBuf, PathBuf, PathBuf), String> {
@@ -1084,6 +1205,7 @@ fn validate_hotseat_contract_document(
         groups,
         contract_sha256: parsed.contract_sha256,
         bundle_identity,
+        map_cells: Vec::new(),
     })
 }
 

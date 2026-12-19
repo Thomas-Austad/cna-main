@@ -23,6 +23,11 @@ import content_bundle
 import oa_manifest
 import scenario_manifest
 
+TOOLS_DIR = Path(__file__).resolve().parents[1] / "vendor/cna/tools"
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+import map_build
+
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_SCHEMA_VERSION = 1
 CONTRACT_KIND = "cna.setup.fixed-single-unit.v1"
@@ -43,6 +48,7 @@ HEX_ID = scenario_manifest.HEX_ID
 UNIT_ID = scenario_manifest.UNIT_ID
 SCENARIO_ID = re.compile(r"^scenario:[a-z0-9][a-z0-9-]*$")
 SIDES = frozenset({"axis", "cw"})
+MAP_HEXES_PATH = "data/map/hexes.json"
 
 
 class SetupContractError(ValueError):
@@ -785,6 +791,92 @@ def verify_hotseat_contract(
     return expected["contract_sha256"]
 
 
+def _hotseat_fixed_hex_ids(contract: dict[str, Any]) -> list[str]:
+    """Collect only fixed hexes already present in a verified hotseat contract."""
+    locations: set[str] = set()
+    for side in sorted(SIDES):
+        side_contract = contract["side_inputs"][side]
+        locations.update(
+            requirement["location"]["id"]
+            for requirement in side_contract["requirements"]
+        )
+        for group in contract.get("fixed_groups", {}).get("by_side", {}).get(side, []):
+            locations.add(group["location"]["id"])
+    if any(
+        not isinstance(location, str) or HEX_ID.fullmatch(location) is None
+        for location in locations
+    ):
+        raise SetupContractError("hotseat map lookup found an unsupported location")
+    return sorted(locations)
+
+
+def _resolve_hotseat_map_cells(
+    contract: dict[str, Any], bundle: dict[str, Any], root: Path
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Resolve fixed contract hexes from the current bundle-bound map catalog.
+
+    This establishes cell identity and authored terrain only. It does not
+    establish placement legality, stacking, or unit readiness.
+    """
+    data_dir = root.resolve() / "vendor/cna/data"
+    map_path = _project_file(
+        root.resolve(), f"vendor/cna/{MAP_HEXES_PATH}", "map hex catalog"
+    )
+    ledger_record = _ledger_record(bundle, MAP_HEXES_PATH)
+    try:
+        map_bytes = map_path.read_bytes()
+    except OSError as exc:
+        raise SetupContractError("bundle-bound map hex catalog cannot be read") from exc
+    digest = content_bundle._sha256(map_bytes)
+    if digest != ledger_record.get("sha256") or len(map_bytes) != ledger_record.get(
+        "size_bytes"
+    ):
+        raise SetupContractError(
+            "map hex catalog differs from the verified bundle ledger"
+        )
+    map_errors = map_build.check(data_dir)
+    if map_errors:
+        raise SetupContractError(
+            "map hex catalog is stale against its pinned raw sheets/corrections"
+        )
+    document = _strict_json_bytes(map_bytes, "bundle-bound map hex catalog")
+    rows = document.get("hexes") if isinstance(document, dict) else None
+    if not isinstance(rows, list):
+        raise SetupContractError("bundle-bound map hex catalog has no validated cells")
+    by_id: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        cell_id = row.get("id") if isinstance(row, dict) else None
+        if (
+            not isinstance(cell_id, str)
+            or HEX_ID.fullmatch(cell_id) is None
+            or cell_id in by_id
+        ):
+            raise SetupContractError(
+                "bundle-bound map catalog contains an invalid or duplicate cell"
+            )
+        by_id[cell_id] = row
+
+    result: list[dict[str, Any]] = []
+    for cell_id in _hotseat_fixed_hex_ids(contract):
+        row = by_id.get(cell_id)
+        if row is None:
+            raise SetupContractError(
+                "a fixed setup location is absent from the verified map"
+            )
+        terrain = row.get("terrain")
+        if (
+            row.get("id") != cell_id
+            or row.get("sheet") != cell_id[0]
+            or not isinstance(terrain, str)
+            or not terrain
+        ):
+            raise SetupContractError(
+                "a fixed setup location has no valid authored terrain"
+            )
+        result.append({"id": cell_id, "terrain": terrain})
+    return result, ledger_record
+
+
 def _legacy_hotseat_v3_contract(contract_v4: dict[str, Any]) -> dict[str, Any]:
     """Reconstruct the exact prior contract for read-only legacy sessions."""
     if (
@@ -1110,6 +1202,11 @@ def main(argv: list[str] | None = None) -> int:
     _hotseat_selection_args(verify_hotseat)
     verify_hotseat.add_argument("--contract", required=True, type=Path)
     verify_hotseat.add_argument("--json", action="store_true")
+    verify_hotseat.add_argument(
+        "--resolve-map-cells",
+        action="store_true",
+        help="also resolve fixed setup hexes from the verified current content bundle",
+    )
     args = parser.parse_args(argv)
     try:
         if args.command in {"produce-hotseat", "verify-hotseat"}:
@@ -1129,7 +1226,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             contract_path = args.contract.expanduser()
             submitted = _read_json(contract_path, "hotseat setup contract")
-            computed, _bundle = _produce_hotseat_from_project(selection)
+            computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             legacy = _legacy_hotseat_v3_contract(computed)
             if submitted == legacy:
@@ -1138,7 +1235,28 @@ def main(argv: list[str] | None = None) -> int:
                 raise SetupContractError(
                     "contract differs from the recomputed source-backed hotseat result"
                 )
-            if args.json:
+            if args.resolve_map_cells:
+                cells, map_record = _resolve_hotseat_map_cells(verified, bundle, ROOT)
+                result = {
+                    "contract": verified,
+                    "map": {
+                        "scenario_id": selection.scenario_id,
+                        "mode": selection.mode,
+                        "contract_sha256": verified["contract_sha256"],
+                        "bundle_id": bundle["bundle_id"],
+                        "path": MAP_HEXES_PATH,
+                        "sha256": map_record["sha256"],
+                        "cells": cells,
+                    },
+                }
+                if args.json:
+                    print(json.dumps(result, sort_keys=True, separators=(",", ":")))
+                else:
+                    print(
+                        f"Verified map cells={len(cells)}; scenario={selection.scenario_id}; "
+                        f"mode={selection.mode}; bundle_id={bundle['bundle_id']}"
+                    )
+            elif args.json:
                 print(json.dumps(verified, sort_keys=True, separators=(",", ":")))
             else:
                 print(

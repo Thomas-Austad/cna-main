@@ -1050,6 +1050,7 @@ fn print_hotseat_status(
     contract: &VerifiedSetupHotseat,
 ) -> Result<(), io::Error> {
     print_status(label, store, save_digest)?;
+    println!("map_lookup=verified typed_cells={}", contract.map_cells().len());
     let side_counts = contract
         .selections()
         .iter()

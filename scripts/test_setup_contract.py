@@ -646,6 +646,140 @@ def test_hotseat_cli_exports_and_recomputes_two_side_contract(
     assert "recomputed source-backed hotseat result" in capsys.readouterr().err
 
 
+def test_hotseat_map_lookup_is_bound_to_ledger_and_resolves_authored_cell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "project"
+    map_path = root / "vendor/cna/data/map/hexes.json"
+    map_path.parent.mkdir(parents=True)
+    document = {
+        "sources": ["synthetic-map-source"],
+        "hexes": [
+            {
+                "id": "A0001",
+                "sheet": "A",
+                "terrain": "clear",
+                "settlement": None,
+                "coastal": False,
+            }
+        ],
+    }
+    map_bytes = json.dumps(document, sort_keys=True).encode()
+    map_path.write_bytes(map_bytes)
+    monkeypatch.setattr(setup_contract.map_build, "check", lambda _data_dir: [])
+    contract = {
+        "side_inputs": {
+            "axis": {
+                "requirements": [{"location": {"kind": "fixed-hex", "id": "A0001"}}]
+            },
+            "cw": {"requirements": []},
+        }
+    }
+    bundle = {"files": [_file_record("data/map/hexes.json", map_bytes)]}
+
+    cells, ledger_record = setup_contract._resolve_hotseat_map_cells(
+        contract, bundle, root
+    )
+    assert cells == [{"id": "A0001", "terrain": "clear"}]
+    assert ledger_record["sha256"] == content_bundle._sha256(map_bytes)
+
+    absent_contract = copy.deepcopy(contract)
+    absent_contract["side_inputs"]["axis"]["requirements"][0]["location"]["id"] = (
+        "E9999"
+    )
+    with pytest.raises(
+        setup_contract.SetupContractError, match="absent from the verified map"
+    ):
+        setup_contract._resolve_hotseat_map_cells(absent_contract, bundle, root)
+
+    wrong_bundle = {"files": [_file_record("data/map/hexes.json", b"different map")]}
+    with pytest.raises(
+        setup_contract.SetupContractError,
+        match="differs from the verified bundle ledger",
+    ):
+        setup_contract._resolve_hotseat_map_cells(contract, wrong_bundle, root)
+
+    duplicate_document = copy.deepcopy(document)
+    duplicate_document["hexes"].append(copy.deepcopy(duplicate_document["hexes"][0]))
+    duplicate_bytes = json.dumps(duplicate_document, sort_keys=True).encode()
+    map_path.write_bytes(duplicate_bytes)
+    duplicate_bundle = {"files": [_file_record("data/map/hexes.json", duplicate_bytes)]}
+    with pytest.raises(
+        setup_contract.SetupContractError, match="invalid or duplicate cell"
+    ):
+        setup_contract._resolve_hotseat_map_cells(contract, duplicate_bundle, root)
+
+
+def test_hotseat_verifier_can_return_ephemeral_map_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fixture = _fixture(
+        cw_deployments=[
+            {
+                "placement": {"hexes": ["D0004"]},
+                "units": [{"unit": "unit:cw:fixture-cw-one"}],
+            },
+            {
+                "placement": {"hexes": ["D0005"]},
+                "units": [{"unit": "unit:cw:fixture-cw-two"}],
+            },
+        ]
+    )
+    expected = _derive_hotseat(fixture, tmp_path / "project")
+    bundle = {"bundle_id": expected["content_bundle"]["bundle_id"]}
+    fixed_hexes = {
+        requirement["location"]["id"]
+        for side in ["axis", "cw"]
+        for requirement in expected["side_inputs"][side]["requirements"]
+    }
+    fixed_hexes.update(
+        group["location"]["id"]
+        for side in ["axis", "cw"]
+        for group in expected["fixed_groups"]["by_side"][side]
+    )
+    cells = [
+        {
+            "id": hex_id,
+            "sheet": hex_id[0],
+            "terrain": "clear",
+            "settlement": None,
+            "coastal": False,
+        }
+        for hex_id in sorted(fixed_hexes)
+    ]
+    map_record = {"sha256": "a" * 64}
+    monkeypatch.setattr(
+        setup_contract,
+        "_produce_hotseat_from_project",
+        lambda _selection: (expected, bundle),
+    )
+    monkeypatch.setattr(
+        setup_contract,
+        "_resolve_hotseat_map_cells",
+        lambda _contract, _bundle, _root: (cells, map_record),
+    )
+    contract_path = tmp_path / "hotseat.json"
+    contract_path.write_text(json.dumps(expected), encoding="utf-8")
+    result = setup_contract.main(
+        [
+            "verify-hotseat",
+            "--scenario",
+            "scenario:fixture-a",
+            "--mode",
+            "land-only",
+            "--contract",
+            str(contract_path),
+            "--json",
+            "--resolve-map-cells",
+        ]
+    )
+    assert result == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["contract"] == expected
+    assert output["map"]["bundle_id"] == bundle["bundle_id"]
+    assert output["map"]["cells"] == cells
+
+
 def test_edited_requirement_rejected_even_when_caller_rehashes_it() -> None:
     fixture = _fixture()
     contract = _derive(fixture)

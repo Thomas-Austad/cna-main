@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use cna_runtime::source_setup_contract::verify_setup_hotseat_contract;
 use serde_json::Value;
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
@@ -416,6 +417,60 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     let temporary = TestDirectory::new();
     let contract_path = temporary.path().join("verified-hotseat.json");
     let selection = produce_first_public_hotseat(root, &contract_path);
+    let verified_contract = verify_setup_hotseat_contract(
+        &contract_path,
+        &selection.scenario,
+        &selection.mode,
+    )
+    .expect("resolve hotseat cells from the verified bundle map");
+    let contract_document: Value = serde_json::from_slice(
+        &fs::read(&contract_path).expect("read source-bound hotseat contract"),
+    )
+    .expect("parse source-bound hotseat contract");
+    let mut expected_locations = std::collections::BTreeSet::new();
+    for side in ["axis", "cw"] {
+        for requirement in contract_document["side_inputs"][side]["requirements"]
+            .as_array()
+            .expect("side requirements")
+        {
+            expected_locations.insert(
+                requirement["location"]["id"]
+                    .as_str()
+                    .expect("fixed requirement hex")
+                    .to_owned(),
+            );
+        }
+        for group in contract_document["fixed_groups"]["by_side"][side]
+            .as_array()
+            .expect("side fixed groups")
+        {
+            expected_locations.insert(
+                group["location"]["id"]
+                    .as_str()
+                    .expect("fixed group hex")
+                    .to_owned(),
+            );
+        }
+    }
+    assert_eq!(verified_contract.map_cells().len(), expected_locations.len());
+    let source_map: Value = serde_json::from_slice(
+        &fs::read(root.join("vendor/cna/data/map/hexes.json")).expect("read pinned map cells"),
+    )
+    .expect("parse pinned map cells");
+    for cell in verified_contract.map_cells() {
+        let id = cell.id().as_str();
+        assert!(expected_locations.contains(id));
+        let source_cell = source_map["hexes"]
+            .as_array()
+            .expect("map cells")
+            .iter()
+            .find(|row| row["id"].as_str() == Some(id))
+            .expect("typed cell has source-map membership");
+        assert_eq!(
+            cell.terrain(),
+            source_cell["terrain"].as_str().expect("authored terrain")
+        );
+    }
     let axis_requirement = selection
         .requirements
         .iter()
@@ -441,6 +496,10 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     assert!(initialized_output.contains("complete=false start_eligible=false"));
     assert!(initialized_output.contains("axis="));
     assert!(initialized_output.contains("cw="));
+    assert!(initialized_output.contains(&format!(
+        "map_lookup=verified typed_cells={}",
+        verified_contract.map_cells().len()
+    )));
     assert!(initialized_output.contains(&format!("side=axis id={}", axis_requirement.id)));
     assert!(initialized_output.contains(&format!("side=cw id={}", cw_requirement.id)));
     let initial_bytes = capture_tree(&save_dir).expect("capture initialized hotseat save");
@@ -565,6 +624,10 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     assert_success(&reopened, "reopen paired-side save in a fresh process");
     let reopened_output = String::from_utf8_lossy(&reopened.stdout);
     assert!(reopened_output.contains("opened version=2 phase=session.setup started=false"));
+    assert!(reopened_output.contains(&format!(
+        "map_lookup=verified typed_cells={}",
+        verified_contract.map_cells().len()
+    )));
     assert!(reopened_output.contains(&format!("side=axis id={}", axis_requirement.id)));
     assert!(reopened_output.contains(&format!("side=cw id={}", cw_requirement.id)));
     assert_eq!(state_hash(&accepted_output), state_hash(&reopened_output));
@@ -746,6 +809,38 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
             .any(|id| id == group.id)
     );
     let accepted_bytes = capture_tree(&save_dir).expect("capture fixed-group record");
+
+    let mut mismatched_map_contract: Value =
+        serde_json::from_slice(&contract_bytes).expect("parse source map contract");
+    let side_groups = mismatched_map_contract["fixed_groups"]["by_side"][group.side.as_str()]
+        .as_array_mut()
+        .expect("mutable source group list");
+    let saved_group = side_groups
+        .iter_mut()
+        .find(|candidate| candidate["id"].as_str() == Some(group.id.as_str()))
+        .expect("source group exists");
+    saved_group["location"]["id"] = Value::String("Z9999".to_owned());
+    fs::write(
+        contract_path,
+        serde_json::to_vec_pretty(&mismatched_map_contract)
+            .expect("encode mismatched map contract"),
+    )
+    .expect("write mismatched map contract for rejection check");
+    let mismatched_map = invoke_hotseat_with_identity(
+        &save_dir,
+        contract_path,
+        "source-hotseat-open",
+        &selection.scenario,
+        &selection.mode,
+        &[],
+    );
+    assert_failure_contains(&mismatched_map, "source-bound hotseat verification failed");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after map mismatch rejection"),
+        accepted_bytes,
+        "a map/contract mismatch must not change the saved session"
+    );
+    fs::write(contract_path, &contract_bytes).expect("restore source map contract");
 
     let reopened = invoke_hotseat_with_identity(
         &save_dir,
