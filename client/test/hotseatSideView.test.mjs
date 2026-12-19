@@ -143,6 +143,52 @@ test("shows an own conditional reserve without activating either branch", () => 
   assert.throws(() => parseHotseatSideView(v3, "cw"), /does not match/);
 });
 
+test("shows only source-verified first-line truck splits for the selected side", () => {
+  const groupId = "setup.axis.deployment.0.group.location";
+  const requirementId = `${groupId}.first-line-truck-motorisation`;
+  const v4 = {
+    ...fixture,
+    schema: "cna-local-hotseat-view/v4",
+    own: {
+      ...fixture.own,
+      initial_supplies: [],
+      conditional_opening_reserve_candidates: [],
+      fixed_groups: [{ id: groupId, location: "A0001", unit_ids: ["unit:it:synthetic-one", "unit:it:synthetic-two"] }],
+      required: 1,
+      recorded: 0,
+      requirements: [{ id: requirementId, allowed_values: ["split-1-1", "split-2-0"], recorded_value: null }],
+      first_line_truck_splits: [{
+        requirement_id: requirementId,
+        group_id: groupId,
+        location: "A0001",
+        truck_counts: { medium: 2 },
+        motorisation_points: 2,
+        recipients: [
+          { unit_id: "unit:it:synthetic-one", current_toe_points: 2, current_toe_basis: "oa-n-mark-equals-maximum", transport_basis: "foot-infantry-not-meharisti" },
+          { unit_id: "unit:it:synthetic-two", current_toe_points: 1, current_toe_basis: "oa-explicit-toe-lines", transport_basis: "gun-with-cpa-0-plus" },
+        ],
+        choices: [
+          { value: "split-1-1", allocations: [{ unit_id: "unit:it:synthetic-one", motorisation_points: 1 }, { unit_id: "unit:it:synthetic-two", motorisation_points: 1 }] },
+          { value: "split-2-0", allocations: [{ unit_id: "unit:it:synthetic-one", motorisation_points: 2 }, { unit_id: "unit:it:synthetic-two", motorisation_points: 0 }] },
+        ],
+        recorded_value: null,
+      }],
+    },
+  };
+  const parsed = parseHotseatSideView(v4, "axis");
+  assert.deepEqual(parsed, v4);
+  const duplicate = structuredClone(v4);
+  duplicate.own.first_line_truck_splits[0].choices[1].allocations[0].motorisation_points = 1;
+  assert.throws(() => parseHotseatSideView(duplicate, "axis"), /whole-pool distribution/);
+  const outsideGroup = structuredClone(v4);
+  outsideGroup.own.first_line_truck_splits[0].recipients[1].unit_id = "unit:it:outside";
+  assert.throws(() => parseHotseatSideView(outsideGroup, "axis"), /distinct members of the fixed group/);
+  const hiddenField = structuredClone(v4);
+  hiddenField.own.first_line_truck_splits[0].unverified = true;
+  assert.throws(() => parseHotseatSideView(hiddenField, "axis"), /unsupported shape/);
+  assert.throws(() => parseHotseatSideView(v4, "cw"), /does not match/);
+});
+
 test("requires an explicit matching side and rejects unknown schema fields", () => {
   assert.throws(() => parseHotseatSideView(fixture, "cw"), /does not match/);
   assert.throws(() => parseHotseatSideView({ ...fixture, hidden_opponent: ["secret"] }, "axis"), /not a supported hotseat-side snapshot/);

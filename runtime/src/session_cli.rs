@@ -1028,9 +1028,13 @@ fn hotseat_record(
         .groups()
         .iter()
         .any(|group| group.id() == requirement_id);
-    if !selection_requirement && !fixed_group_requirement {
+    let truck_split_requirement = contract
+        .first_line_truck_splits()
+        .iter()
+        .any(|split| split.requirement_id == requirement_id.as_str());
+    if !selection_requirement && !fixed_group_requirement && !truck_split_requirement {
         return Err(invalid_input(
-            "requirement ID is not in the recomputed hotseat selection or groups",
+            "requirement ID is not in the recomputed hotseat selection, groups, or truck splits",
         )
         .into());
     }
@@ -1330,6 +1334,6 @@ pub(super) fn print_usage() {
         "source-bound selection: session source-selection-init|source-selection-open --save-dir DIR --contract FILE --scenario ID --side axis|cw; source-selection-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX; source-selection-start adds --request-id ID --expected-version N and is refused for partial contract v2."
     );
     eprintln!(
-        "source-bound hotseat: session source-hotseat-init|source-hotseat-open --save-dir DIR --contract FILE --scenario ID --mode land-only|land-air|land-logistics|land-air-logistics; source-hotseat-view requires --viewer-side axis|cw; source-hotseat-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX; source-hotseat-start adds --request-id ID --expected-version N and is refused for partial contracts."
+        "source-bound hotseat: session source-hotseat-init|source-hotseat-open --save-dir DIR --contract FILE --scenario ID --mode land-only|land-air|land-logistics|land-air-logistics; source-hotseat-view requires --viewer-side axis|cw; source-hotseat-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX_OR_VERIFIED_SPLIT; source-hotseat-start adds --request-id ID --expected-version N and is refused for partial contracts."
     );
 }

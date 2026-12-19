@@ -2,6 +2,7 @@ const HOTSEAT_VIEW_SCHEMAS = new Set([
   "cna-local-hotseat-view/v1",
   "cna-local-hotseat-view/v2",
   "cna-local-hotseat-view/v3",
+  "cna-local-hotseat-view/v4",
 ]);
 const SIDES = new Set(["axis", "cw"]);
 const MAX_ITEMS = 10000;
@@ -47,18 +48,20 @@ function uniqueStrings(values, field, maximum) {
 }
 
 function validateOwnState(own, viewerSide, schema) {
+  const v4 = schema === "cna-local-hotseat-view/v4";
   const ownKeys = ["required", "recorded", "requirements", "fixed_groups", "initial_units"];
-  if (schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3") {
+  if (schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4) {
     ownKeys.push("initial_supplies");
   }
-  if (schema === "cna-local-hotseat-view/v3") ownKeys.push("conditional_opening_reserve_candidates");
+  if (schema === "cna-local-hotseat-view/v3" || v4) ownKeys.push("conditional_opening_reserve_candidates");
+  if (v4) ownKeys.push("first_line_truck_splits");
   if (!hasExactKeys(own, ownKeys)) {
     throw new Error("The selected side's setup details have an unsupported shape.");
   }
   if (!Array.isArray(own.requirements) || own.requirements.length > MAX_ITEMS ||
       !Array.isArray(own.fixed_groups) || own.fixed_groups.length > MAX_GROUPS ||
       !Array.isArray(own.initial_units) || own.initial_units.length > MAX_ITEMS ||
-      ((schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3") &&
+      ((schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4) &&
         (!Array.isArray(own.initial_supplies) || own.initial_supplies.length > MAX_ITEMS))) {
     throw new Error("The selected side's setup lists are invalid or too large.");
   }
@@ -123,7 +126,7 @@ function validateOwnState(own, viewerSide, schema) {
     throw new Error("The selected side's initial units repeat an identifier.");
   }
 
-  const initialSupplies = schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3"
+  const initialSupplies = schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4
     ? own.initial_supplies.map((supply) => {
       if (!hasExactKeys(supply, ["inventory_id", "kind", "location", "ammo_points", "fuel_points"])) {
         throw new Error("An initial supply record has an unsupported shape.");
@@ -149,7 +152,7 @@ function validateOwnState(own, viewerSide, schema) {
     throw new Error("The selected side's initial supply records repeat an identifier.");
   }
 
-  const conditionalReserves = schema === "cna-local-hotseat-view/v3"
+  const conditionalReserves = schema === "cna-local-hotseat-view/v3" || v4
     ? own.conditional_opening_reserve_candidates.map((candidate) => {
       const legacyRecipientProjection = !Object.hasOwn(candidate, "recipient_identities");
       const candidateKeys = [
@@ -303,6 +306,9 @@ function validateOwnState(own, viewerSide, schema) {
     throw new Error("The selected side's conditional reserve candidates repeat an identifier.");
   }
 
+  const firstLineTruckSplits = v4
+    ? validateFirstLineTruckSplits(own.first_line_truck_splits, viewerSide, requirements, fixedGroups)
+    : [];
   const recorded = requirements.filter(({ recorded_value }) => recorded_value !== null).length;
   if (!boundedCount(own.required) || own.required !== requirements.length ||
       !boundedCount(own.recorded) || own.recorded !== recorded) {
@@ -315,9 +321,105 @@ function validateOwnState(own, viewerSide, schema) {
     fixed_groups: fixedGroups,
     initial_units: initialUnits,
   };
-  if (schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3") normalized.initial_supplies = initialSupplies;
-  if (schema === "cna-local-hotseat-view/v3") normalized.conditional_opening_reserve_candidates = conditionalReserves;
+  if (schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4) normalized.initial_supplies = initialSupplies;
+  if (schema === "cna-local-hotseat-view/v3" || v4) normalized.conditional_opening_reserve_candidates = conditionalReserves;
+  if (v4) normalized.first_line_truck_splits = firstLineTruckSplits;
   return normalized;
+}
+
+function validateFirstLineTruckSplits(value, viewerSide, requirements, fixedGroups) {
+  if (!Array.isArray(value) || value.length > 1) {
+    throw new Error("The first-line truck allocation list is invalid.");
+  }
+  const requirementById = new Map(requirements.map((item) => [item.id, item]));
+  return value.map((split) => {
+    if (!hasExactKeys(split, [
+      "requirement_id", "group_id", "location", "truck_counts", "motorisation_points",
+      "recipients", "choices", "recorded_value",
+    ])) throw new Error("A first-line truck allocation has an unsupported shape.");
+    const requirementId = boundedId(split.requirement_id, "truck allocation requirement ID");
+    const groupId = boundedId(split.group_id, "truck allocation fixed-group ID");
+    const location = boundedId(split.location, "truck allocation location");
+    const requirement = requirementById.get(requirementId);
+    const group = fixedGroups.find((item) => item.id === groupId);
+    if (!requirement || !group || group.location !== location ||
+        requirement.recorded_value !== split.recorded_value ||
+        (split.recorded_value !== null && !requirement.allowed_values.includes(split.recorded_value))) {
+      throw new Error("The first-line truck allocation does not match its own fixed group and requirement.");
+    }
+    if (!isRecord(split.truck_counts) || Object.keys(split.truck_counts).length === 0 ||
+        Object.keys(split.truck_counts).some((key) => !["light", "medium", "heavy"].includes(key))) {
+      throw new Error("The first-line truck pool is invalid.");
+    }
+    const truckCounts = {};
+    for (const [kind, count] of Object.entries(split.truck_counts)) {
+      if (!boundedCount(count)) throw new Error("The first-line truck count is invalid.");
+      truckCounts[kind] = count;
+    }
+    const points = (truckCounts.medium ?? 0) + (truckCounts.heavy ?? 0);
+    if (points < 1 || split.motorisation_points !== points ||
+        !Number.isSafeInteger(split.motorisation_points) || split.motorisation_points > 1000000) {
+      throw new Error("The Land-only truck conversion is invalid.");
+    }
+    if (!Array.isArray(split.recipients) || split.recipients.length !== 2 ||
+        !Array.isArray(split.choices) || split.choices.length < 2 || split.choices.length > 512) {
+      throw new Error("The first-line truck recipient or choice list is invalid.");
+    }
+    const recipients = split.recipients.map((recipient) => {
+      if (!hasExactKeys(recipient, ["unit_id", "current_toe_points", "current_toe_basis", "transport_basis"])) {
+        throw new Error("A first-line truck recipient has an unsupported shape.");
+      }
+      if (!Number.isSafeInteger(recipient.current_toe_points) || recipient.current_toe_points < 1 ||
+          recipient.current_toe_points > 1000000 ||
+          !["oa-n-mark-equals-maximum", "oa-explicit-toe-lines"].includes(recipient.current_toe_basis) ||
+          !["foot-infantry-not-meharisti", "gun-with-cpa-0-plus"].includes(recipient.transport_basis)) {
+        throw new Error("A first-line truck recipient has an unsupported current strength or transport basis.");
+      }
+      return {
+        unit_id: boundedId(recipient.unit_id, "truck recipient unit ID"),
+        current_toe_points: recipient.current_toe_points,
+        current_toe_basis: recipient.current_toe_basis,
+        transport_basis: recipient.transport_basis,
+      };
+    });
+    const recipientIds = recipients.map(({ unit_id }) => unit_id);
+    if (new Set(recipientIds).size !== 2 || recipientIds.some((id) => !group.unit_ids.includes(id))) {
+      throw new Error("The first-line truck recipients are not distinct members of the fixed group.");
+    }
+    const choices = split.choices.map((choice) => {
+      if (!hasExactKeys(choice, ["value", "allocations"]) || !Array.isArray(choice.allocations) ||
+          choice.allocations.length !== 2) throw new Error("A first-line truck split choice is invalid.");
+      const allocations = choice.allocations.map((entry) => {
+        if (!hasExactKeys(entry, ["unit_id", "motorisation_points"]) ||
+            !Number.isSafeInteger(entry.motorisation_points) || entry.motorisation_points < 0 ||
+            entry.motorisation_points > 1000000) throw new Error("A truck split amount is invalid.");
+        return { unit_id: boundedId(entry.unit_id, "truck split unit ID"), motorisation_points: entry.motorisation_points };
+      });
+      const total = allocations.reduce((sum, entry) => sum + entry.motorisation_points, 0);
+      const expectedValue = `split-${allocations[0].motorisation_points}-${allocations[1].motorisation_points}`;
+      if (choice.value !== expectedValue || !requirement.allowed_values.includes(choice.value) ||
+          allocations.some((entry, index) => entry.unit_id !== recipients[index].unit_id ||
+            entry.motorisation_points > recipients[index].current_toe_points) ||
+          total !== points) throw new Error("A truck split is not a legal whole-pool distribution.");
+      return { value: choice.value, allocations };
+    });
+    if (new Set(choices.map(({ value }) => value)).size !== choices.length ||
+        requirement.allowed_values.length !== choices.length ||
+        choices.some((choice) => !requirement.allowed_values.includes(choice.value)) ||
+        fixedGroups.some((other) => other.id === groupId && other.location !== location)) {
+      throw new Error("The first-line truck choices do not match the exact verified requirement.");
+    }
+    return {
+      requirement_id: requirementId,
+      group_id: groupId,
+      location,
+      truck_counts: truckCounts,
+      motorisation_points: points,
+      recipients,
+      choices,
+      recorded_value: split.recorded_value,
+    };
+  });
 }
 
 /** Validate and copy a deliberately small local hotseat handoff snapshot. */

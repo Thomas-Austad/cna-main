@@ -150,7 +150,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {snapshot.schema === "cna-local-hotseat-view/v3" && snapshot.own.initial_supplies.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4") && snapshot.own.initial_supplies.length > 0 && (
                 <>
                   <h4>Opening supply stock</h4>
                   <ul className="hotseat-view-list">
@@ -163,7 +163,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {snapshot.schema === "cna-local-hotseat-view/v3" && snapshot.own.conditional_opening_reserve_candidates.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4") && snapshot.own.conditional_opening_reserve_candidates.length > 0 && (
                 <>
                   <h4>Conditional opening reserve · unresolved</h4>
                   <ul className="hotseat-view-list">
@@ -194,6 +194,35 @@ export function HotseatSideView() {
                         <ul>
                           {candidate.alternatives.map((alternative) => (
                             <li key={alternative.kind}>{alternative.kind} · {alternative.points} points</li>
+                          ))}
+                        </ul>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {snapshot.schema === "cna-local-hotseat-view/v4" && snapshot.own.first_line_truck_splits.length > 0 && (
+                <>
+                  <h4>First-line truck allocation · player choice</h4>
+                  <ul className="hotseat-view-list">
+                    {snapshot.own.first_line_truck_splits.map((split) => (
+                      <li key={split.requirement_id}>
+                        <strong>{split.group_id} · {split.location}</strong>
+                        <span>
+                          Truck pool: {Object.entries(split.truck_counts).map(([kind, count]) => `${count} ${kind}`).join(", ")} ·
+                          {" "}{split.motorisation_points} motorisation points
+                        </span>
+                        <span>
+                          Eligible recipients: {split.recipients.map((recipient) => `${recipient.unit_id} (${recipient.current_toe_points} current TOE)`).join(", ")}
+                        </span>
+                        <span>
+                          {split.recorded_value === null ? "No split selected" : `Recorded split: ${split.recorded_value}`}
+                        </span>
+                        <ul>
+                          {split.choices.map((choice) => (
+                            <li key={choice.value}>
+                              {choice.value}: {choice.allocations.map((allocation) => `${allocation.unit_id} ${allocation.motorisation_points}`).join("; ")}
+                            </li>
                           ))}
                         </ul>
                       </li>

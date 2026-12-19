@@ -9,7 +9,9 @@ setup fact. Schema v5 adds a narrowly source-derived projection for supported
 explicit understrength marks; v6 adds a separately typed, source-derived
 opening supply-stock projection; v7 adds conditional opening reserve candidates
 and a nested source-verified recipient-identity projection without activating
-stock or selecting a player branch. No schema establishes
+stock or selecting a player branch. Schema v8 adds a source-derived choice to
+split one supported fixed-hex first-line truck allotment into Land-only
+motorisation points. No schema establishes
 that the whole scenario setup is valid or ready to start.
 """
 
@@ -39,16 +41,19 @@ CONTRACT_SCHEMA_VERSION = 1
 CONTRACT_KIND = "cna.setup.fixed-single-unit.v1"
 SELECTION_CONTRACT_SCHEMA_VERSION = 2
 SELECTION_CONTRACT_KIND = "cna.setup.direct-fixed-single-unit-selection.v2"
-HOTSEAT_CONTRACT_SCHEMA_VERSION = 7
-HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7"
+HOTSEAT_CONTRACT_SCHEMA_VERSION = 8
+HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-and-truck-splits.v8"
 HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION = 1
 HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 1
+HOTSEAT_FIRST_LINE_TRUCK_SPLIT_SCHEMA_VERSION = 1
 HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 2
 LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 1
 LEGACY_HOTSEAT_V6_SCHEMA_VERSION = 6
 LEGACY_HOTSEAT_V6_KIND = (
     "cna.setup.two-side-fixed-selection-groups-initial-units-and-supply.v6"
 )
+LEGACY_HOTSEAT_V7_SCHEMA_VERSION = 7
+LEGACY_HOTSEAT_V7_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7"
 LEGACY_HOTSEAT_V5_SCHEMA_VERSION = 5
 LEGACY_HOTSEAT_V5_KIND = (
     "cna.setup.two-side-fixed-selection-groups-and-initial-units.v5"
@@ -692,6 +697,287 @@ def _derive_atomic_fixed_groups(
     return groups
 
 
+def _starting_toe_for_first_line_trucks(
+    record: dict[str, Any],
+) -> tuple[int, str] | None:
+    """Return current TOE only for a printed N mark or explicit OA TOE lines."""
+    payload = record.get("payload")
+    characteristics = record.get("characteristics")
+    if (
+        not isinstance(payload, dict)
+        or not isinstance(characteristics, dict)
+        or payload.get("arrives") != "deployed"
+        or record.get("special_kind") is not None
+        or not isinstance(characteristics.get("max_toe"), int)
+        or isinstance(characteristics.get("max_toe"), bool)
+        or characteristics["max_toe"] < 1
+    ):
+        return None
+
+    mark = payload.get("toe_mark")
+    if mark == "N" and payload.get("toe") == []:
+        return characteristics["max_toe"], "oa-n-mark-equals-maximum"
+    if mark is not None:
+        return None
+    toe = payload.get("toe")
+    weapon_refs = record.get("weapon_refs")
+    if (
+        not isinstance(toe, list)
+        or not toe
+        or not isinstance(weapon_refs, list)
+        or len(weapon_refs) != len(toe)
+        or any(
+            not isinstance(line, dict)
+            or not isinstance(line.get("points"), int)
+            or isinstance(line.get("points"), bool)
+            or line["points"] < 1
+            for line in toe
+        )
+        or any(
+            not isinstance(ref, dict) or ref.get("disposition") != "resolved"
+            for ref in weapon_refs
+        )
+    ):
+        return None
+    current = sum(line["points"] for line in toe)
+    if current > characteristics["max_toe"]:
+        return None
+    return current, "oa-explicit-toe-lines"
+
+
+def _first_line_truck_recipient_eligible(record: dict[str, Any]) -> bool:
+    """Apply the narrow Land-only foot-infantry / gun transport eligibility."""
+    payload = record.get("payload")
+    characteristics = record.get("characteristics")
+    if not isinstance(payload, dict) or not isinstance(characteristics, dict):
+        return False
+    unit_type = characteristics.get("unit_type")
+    cpa = characteristics.get("cpa")
+    if isinstance(cpa, str) and cpa.endswith("+"):
+        # Historically motorised battalions have a separate first-service rule.
+        return False
+    if isinstance(unit_type, str) and unit_type.startswith("Infantry"):
+        return payload.get("infantry_type") in {"machine-gun", "heavy-weapons"}
+    if unit_type in {"Artillery Battalion-Eq", "Anti-tank Battalion-Eq"}:
+        return (
+            isinstance(cpa, int)
+            and not isinstance(cpa, bool)
+            and cpa >= 0
+            and bool(record.get("weapon_refs"))
+        )
+    return False
+
+
+def _derive_first_line_truck_splits(
+    selection: HotseatSelection,
+    source_document: dict[str, Any],
+    groups_by_side: dict[str, list[dict[str, Any]]],
+    *,
+    oa_records: dict[str, dict[str, Any]],
+    bundle_manifest: dict[str, Any],
+    root: Path,
+) -> dict[str, Any]:
+    """Derive one genuine, bounded Land-only split where all input is explicit."""
+    result: dict[str, Any] = {
+        "schema_version": HOTSEAT_FIRST_LINE_TRUCK_SPLIT_SCHEMA_VERSION,
+        "kind": "direct-fixed-first-line-truck-motorisation-splits",
+        "allocations": [],
+        "complete": False,
+        "start_eligible": False,
+    }
+    if selection.mode != "land-only":
+        return result
+
+    has_supported_pool_shape = False
+    for side in sorted(SIDES):
+        rows = source_document.get("sides", {}).get(side, {}).get("deployments")
+        if not isinstance(rows, list):
+            continue
+        groups_by_pointer = {
+            group["source_pointer"]: group for group in groups_by_side.get(side, [])
+        }
+        for index, row in enumerate(rows):
+            pointer = f"/sides/{side}/deployments/{index}"
+            group = groups_by_pointer.get(pointer)
+            trucks = row.get("trucks") if isinstance(row, dict) else None
+            if (
+                group is not None
+                and len(group["unit_ids"]) == 2
+                and isinstance(trucks, dict)
+                and trucks
+                and not set(trucks) - {"light", "medium", "heavy"}
+                and all(
+                    isinstance(count, int)
+                    and not isinstance(count, bool)
+                    and count >= 0
+                    for count in trucks.values()
+                )
+                and trucks.get("medium", 0) + trucks.get("heavy", 0) > 0
+            ):
+                has_supported_pool_shape = True
+                break
+        if has_supported_pool_shape:
+            break
+    if not has_supported_pool_shape:
+        return result
+
+    rule_paths = [
+        "rules/scenarios/00-reading-scenarios.md",
+        "rules/95-abstract-logistics-and-air.md",
+        "rules/40-movement.md",
+    ]
+    rule_sources = []
+    for source_path in rule_paths:
+        _data, ledger = _verified_bundle_bytes(
+            bundle_manifest, root, source_path, "first-line truck rule source"
+        )
+        rule_sources.append({"path": source_path, "sha256": ledger["sha256"]})
+
+    unit_table_path = "data/tables/unit-characteristics.json"
+    _unit_table_bytes, unit_table_ledger = _verified_bundle_bytes(
+        bundle_manifest, root, unit_table_path, "unit characteristics table"
+    )
+    scenario_path = (
+        f"data/scenarios/{selection.scenario_id.removeprefix('scenario:')}.json"
+    )
+    scenario_ledger = _ledger_record(bundle_manifest, scenario_path)
+    candidates: list[dict[str, Any]] = []
+    for side in sorted(SIDES):
+        rows = source_document.get("sides", {}).get(side, {}).get("deployments")
+        if not isinstance(rows, list):
+            continue
+        groups_by_pointer = {
+            group["source_pointer"]: group for group in groups_by_side.get(side, [])
+        }
+        for index, row in enumerate(rows):
+            pointer = f"/sides/{side}/deployments/{index}"
+            group = groups_by_pointer.get(pointer)
+            trucks = row.get("trucks") if isinstance(row, dict) else None
+            if group is None or not isinstance(trucks, dict) or not trucks:
+                continue
+            if set(trucks) - {"light", "medium", "heavy"} or any(
+                not isinstance(count, int) or isinstance(count, bool) or count < 0
+                for count in trucks.values()
+            ):
+                continue
+            if len(group["unit_ids"]) != 2:
+                continue
+            counts = {
+                kind: trucks[kind]
+                for kind in ("light", "medium", "heavy")
+                if kind in trucks
+            }
+            motorisation_points = counts.get("medium", 0) + counts.get("heavy", 0)
+            if motorisation_points < 1:
+                continue
+            recipient_records = [
+                oa_records.get(unit_id) for unit_id in group["unit_ids"]
+            ]
+            if any(record is None for record in recipient_records):
+                continue
+            resolved_records = [
+                record for record in recipient_records if record is not None
+            ]
+            if any(
+                record.get("nation") != unit_id.split(":", 2)[1]
+                or not _first_line_truck_recipient_eligible(record)
+                for unit_id, record in zip(
+                    group["unit_ids"], resolved_records, strict=True
+                )
+            ):
+                continue
+            current_values = [
+                _starting_toe_for_first_line_trucks(record)
+                for record in resolved_records
+            ]
+            if any(value is None for value in current_values):
+                continue
+            current = [value[0] for value in current_values if value is not None]
+            bases = [value[1] for value in current_values if value is not None]
+            if len(current) != 2 or sum(current) < motorisation_points:
+                continue
+            choices = []
+            for first_recipient_points in range(
+                min(motorisation_points, current[0]) + 1
+            ):
+                second_recipient_points = motorisation_points - first_recipient_points
+                if second_recipient_points > current[1]:
+                    continue
+                value = f"split-{first_recipient_points}-{second_recipient_points}"
+                choices.append(
+                    {
+                        "value": value,
+                        "allocations": [
+                            {
+                                "unit_id": group["unit_ids"][0],
+                                "motorisation_points": first_recipient_points,
+                            },
+                            {
+                                "unit_id": group["unit_ids"][1],
+                                "motorisation_points": second_recipient_points,
+                            },
+                        ],
+                    }
+                )
+            if len(choices) < 2:
+                continue
+            oa_path = resolved_records[0].get("source_file")
+            if not isinstance(oa_path, str) or any(
+                record.get("source_file") != oa_path for record in resolved_records
+            ):
+                continue
+            oa_ledger = _ledger_record(bundle_manifest, oa_path)
+            candidates.append(
+                {
+                    "requirement_id": f"{group['id']}.first-line-truck-motorisation",
+                    "group_id": group["id"],
+                    "side": side,
+                    "location": group["location"]["id"],
+                    "source_pointer": pointer,
+                    "truck_counts": counts,
+                    "motorisation_points": motorisation_points,
+                    "recipients": [
+                        {
+                            "unit_id": unit_id,
+                            "current_toe_points": current[index],
+                            "current_toe_basis": bases[index],
+                            "transport_basis": (
+                                "foot-infantry-not-meharisti"
+                                if resolved_records[index]["characteristics"][
+                                    "unit_type"
+                                ].startswith("Infantry")
+                                else "gun-with-cpa-0-plus"
+                            ),
+                            "historical_motorized_priority": False,
+                        }
+                        for index, unit_id in enumerate(group["unit_ids"])
+                    ],
+                    "choices": choices,
+                    "rule_references": [
+                        "CNA1979:59.4",
+                        "CNA1979:59.63",
+                        "CNA1979:32.51",
+                        "CNA1979:8.91",
+                        "R-123",
+                    ],
+                    "source": {
+                        "scenario_path": scenario_path,
+                        "scenario_sha256": scenario_ledger["sha256"],
+                        "oa_path": oa_path,
+                        "oa_sha256": oa_ledger["sha256"],
+                        "characteristics_path": unit_table_path,
+                        "characteristics_sha256": unit_table_ledger["sha256"],
+                        "rules": rule_sources,
+                    },
+                }
+            )
+    # One narrow group keeps this first player decision reviewable. The source
+    # order makes the selection deterministic; unsupported rows remain pending.
+    if candidates:
+        result["allocations"] = [candidates[0]]
+    return result
+
+
 def verify_selection_contract(
     contract: Any,
     scope: SelectionScope,
@@ -894,6 +1180,14 @@ def _derive_hotseat_contract(
         )
         for side in sorted(SIDES)
     }
+    first_line_truck_splits = _derive_first_line_truck_splits(
+        selection,
+        source_document,
+        groups_by_side,
+        oa_records=oa_records or {},
+        bundle_manifest=bundle_manifest,
+        root=root,
+    )
     reserve_candidates = _derive_conditional_opening_reserve_candidates(
         selection,
         source_document,
@@ -919,6 +1213,7 @@ def _derive_hotseat_contract(
             "start_eligible": False,
         },
         "conditional_opening_reserve_candidates": reserve_candidates,
+        "first_line_truck_splits": first_line_truck_splits,
         "coverage": {
             "kind": "paired-side-fixed-single-unit-rows",
             "by_side": counts,
@@ -941,18 +1236,45 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    legacy_v7 = _legacy_hotseat_v7_reserve_candidate_contract(expected)
-    if legacy_v7 is not None and contract == legacy_v7:
+    legacy_v7 = _legacy_hotseat_v7_contract(expected)
+    if contract == legacy_v7:
         return legacy_v7["contract_sha256"]
+    legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(legacy_v7)
+    if legacy_v7_reserve is not None and contract == legacy_v7_reserve:
+        return legacy_v7_reserve["contract_sha256"]
     raise SetupContractError(
         "contract differs from the recomputed source-backed hotseat result"
     )
+
+
+def _legacy_hotseat_v7_contract(current: dict[str, Any]) -> dict[str, Any]:
+    """Reconstruct the prior v7 projection without the new truck-split field."""
+    if (
+        current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v8")
+    legacy = {
+        key: value
+        for key, value in current.items()
+        if key not in {"contract_sha256", "first_line_truck_splits"}
+    }
+    legacy["schema_version"] = LEGACY_HOTSEAT_V7_SCHEMA_VERSION
+    legacy["contract_kind"] = LEGACY_HOTSEAT_V7_KIND
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(
+            {key: value for key, value in legacy.items() if key != "contract_sha256"}
+        )
+    )
+    return legacy
 
 
 def _legacy_hotseat_v7_reserve_candidate_contract(
     current: dict[str, Any],
 ) -> dict[str, Any] | None:
     """Reconstruct the prior nested reserve-candidate v1 projection exactly."""
+    if current.get("schema_version") == HOTSEAT_CONTRACT_SCHEMA_VERSION:
+        current = _legacy_hotseat_v7_contract(current)
     candidates = current.get("conditional_opening_reserve_candidates")
     if not isinstance(candidates, list) or len(candidates) != 1:
         return None
@@ -2160,10 +2482,10 @@ def _resolve_hotseat_initial_supplies(
 def _legacy_hotseat_v6_contract(contract_v7: dict[str, Any]) -> dict[str, Any]:
     """Reconstruct the exact v6 contract for read-only legacy sessions."""
     if (
-        contract_v7.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
-        or contract_v7.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+        contract_v7.get("schema_version") != LEGACY_HOTSEAT_V7_SCHEMA_VERSION
+        or contract_v7.get("contract_kind") != LEGACY_HOTSEAT_V7_KIND
     ):
-        raise SetupContractError("current hotseat contract is not schema v7")
+        raise SetupContractError("legacy hotseat contract is not schema v7")
     body = {
         key: value for key, value in contract_v7.items() if key != "contract_sha256"
     }
@@ -2278,14 +2600,35 @@ def _produce_hotseat_from_project(
         raise SetupContractError(
             "organization catalog and content bundle source pins differ"
         )
-    oa_records = {
-        record.unit_id: {
-            "nation": record.nation,
-            "parent": record.payload.get("parent"),
-            "arrives": record.payload.get("arrives"),
-        }
-        for record in oa_catalog.records
+    characteristic_path = "data/tables/unit-characteristics.json"
+    characteristic_bytes, _characteristic_ledger = _verified_bundle_bytes(
+        bundle, root, characteristic_path, "unit characteristics table"
+    )
+    characteristic_document = _strict_json_bytes(
+        characteristic_bytes, "unit characteristics table"
+    )
+    characteristic_rows = characteristic_document.get("rows")
+    if not isinstance(characteristic_rows, list):
+        raise SetupContractError("unit characteristics table has no rows")
+    characteristics = {
+        (row.get("nation"), row.get("id_code")): row
+        for row in characteristic_rows
+        if isinstance(row, dict)
     }
+    oa_records = {}
+    for oa_record in oa_catalog.records:
+        code = oa_record.payload.get("id_code")
+        characteristic = characteristics.get((oa_record.nation, code))
+        oa_records[oa_record.unit_id] = {
+            "nation": oa_record.nation,
+            "parent": oa_record.payload.get("parent"),
+            "arrives": oa_record.payload.get("arrives"),
+            "payload": oa_record.payload,
+            "source_file": oa_record.source_file,
+            "characteristics": characteristic,
+            "weapon_refs": list(oa_record.weapon_refs),
+            "special_kind": oa_record.special_kind,
+        }
     named_place_locations = (
         _verified_single_cell_named_places(bundle, root)
         if include_named_places
@@ -2577,18 +2920,23 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
-                legacy_v7 = _legacy_hotseat_v7_reserve_candidate_contract(computed)
-                if legacy_v7 is not None and submitted == legacy_v7:
+                legacy_v7 = _legacy_hotseat_v7_contract(computed)
+                legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
+                    legacy_v7
+                )
+                if submitted == legacy_v7:
                     verified = legacy_v7
+                elif legacy_v7_reserve is not None and submitted == legacy_v7_reserve:
+                    verified = legacy_v7_reserve
                 else:
-                    previous_v6_named = _legacy_hotseat_v6_contract(computed)
+                    previous_v6_named = _legacy_hotseat_v6_contract(legacy_v7)
                     previous_v6_without_named, _previous_bundle = (
                         _produce_hotseat_from_project(
                             selection, include_named_places=False
                         )
                     )
                     previous_v6_without_named = _legacy_hotseat_v6_contract(
-                        previous_v6_without_named
+                        _legacy_hotseat_v7_contract(previous_v6_without_named)
                     )
                     previous_v5_named = _legacy_hotseat_v5_contract(previous_v6_named)
                     previous_v5_without_named = _legacy_hotseat_v5_contract(

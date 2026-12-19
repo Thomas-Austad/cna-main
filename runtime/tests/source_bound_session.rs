@@ -563,7 +563,12 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         .iter()
         .find(|requirement| requirement.side == "cw")
         .expect("validated selection contains a Commonwealth row");
-    let initial_missing_count = selection.requirements.len() + verified_contract.groups().len();
+    let initial_missing_count = selection.requirements.len()
+        + verified_contract.groups().len()
+        + contract_document["first_line_truck_splits"]["allocations"]
+            .as_array()
+            .expect("verified first-line split list")
+            .len();
     let save_dir = temporary.path().join("two-side-session");
 
     let initialized = invoke_hotseat(
@@ -1342,6 +1347,303 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
 }
 
 #[test]
+fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary.path().join("verified-hotseat.json");
+    let selection = produce_first_public_hotseat(root, &contract_path);
+    assert_eq!(selection.scenario, "scenario:grazianis-offensive");
+    assert_eq!(selection.mode, "land-only");
+    let contract_bytes = fs::read(&contract_path).expect("read source-derived contract");
+    let contract: Value = serde_json::from_slice(&contract_bytes).expect("parse contract");
+    let allocations = contract["first_line_truck_splits"]["allocations"]
+        .as_array()
+        .expect("source-derived allocation candidates");
+    assert_eq!(allocations.len(), 1);
+    let split = &allocations[0];
+    let group_id = split["group_id"].as_str().expect("fixed group ID");
+    let side = split["side"].as_str().expect("allocation owner");
+    let requirement_id = split["requirement_id"]
+        .as_str()
+        .expect("allocation requirement ID");
+    let location = split["location"].as_str().expect("group location");
+    let recipient_ids = split["recipients"]
+        .as_array()
+        .expect("two source-derived recipients")
+        .iter()
+        .map(|recipient| recipient["unit_id"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(recipient_ids.len(), 2);
+    assert_ne!(recipient_ids[0], recipient_ids[1]);
+    let choices = split["choices"].as_array().expect("legal player choices");
+    assert!(choices.len() >= 2);
+    let total_points = split["motorisation_points"].as_u64().expect("pool points");
+    assert!(choices.iter().all(|choice| {
+        choice["allocations"].as_array().is_some_and(|entries| {
+            entries.len() == 2
+                && entries
+                    .iter()
+                    .map(|entry| entry["motorisation_points"].as_u64().unwrap())
+                    .sum::<u64>()
+                    == total_points
+        })
+    }));
+    for recipient in split["recipients"].as_array().unwrap() {
+        assert!(recipient["current_toe_points"].as_u64().unwrap() > 0);
+        assert!(matches!(
+            recipient["current_toe_basis"].as_str(),
+            Some("oa-n-mark-equals-maximum") | Some("oa-explicit-toe-lines")
+        ));
+    }
+    assert_eq!(contract["first_line_truck_splits"]["complete"], false);
+    assert_eq!(contract["first_line_truck_splits"]["start_eligible"], false);
+
+    let fixed_group = contract["fixed_groups"]["by_side"][side]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["id"] == group_id)
+        .expect("allocation belongs to an actual source fixed group");
+    assert_eq!(fixed_group["location"]["id"], location);
+    let group_requirement = HotseatRequirement {
+        id: group_id.to_owned(),
+        side: side.to_owned(),
+        value: location.to_owned(),
+    };
+    let split_requirement = HotseatRequirement {
+        id: requirement_id.to_owned(),
+        side: side.to_owned(),
+        value: choices[0]["value"].as_str().unwrap().to_owned(),
+    };
+    let save_dir = temporary.path().join("first-line-truck-session");
+    let initialized = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(&initialized, "initialize source-derived split session");
+    let initial_bytes = capture_tree(&save_dir).expect("capture initialized session");
+
+    let premature_split = invoke_hotseat_with_identity(
+        &save_dir,
+        &contract_path,
+        "source-hotseat-record",
+        &selection.scenario,
+        &selection.mode,
+        &hotseat_record_arguments(
+            &split_requirement,
+            "truck-split-before-group",
+            0,
+            side,
+            &split_requirement.value,
+        ),
+    );
+    assert_failure_contains(
+        &premature_split,
+        "record the fixed group location before its truck split",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
+
+    let wrong_owner = invoke_hotseat_with_identity(
+        &save_dir,
+        &contract_path,
+        "source-hotseat-record",
+        &selection.scenario,
+        &selection.mode,
+        &hotseat_record_arguments(
+            &split_requirement,
+            "truck-split-wrong-owner",
+            0,
+            other_side(side),
+            &split_requirement.value,
+        ),
+    );
+    assert_failure_contains(&wrong_owner, "does not own setup requirement");
+    assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
+
+    let group_record = invoke_hotseat_with_identity(
+        &save_dir,
+        &contract_path,
+        "source-hotseat-record",
+        &selection.scenario,
+        &selection.mode,
+        &hotseat_record_arguments(&group_requirement, "truck-group", 0, side, location),
+    );
+    assert_success(&group_record, "record co-located source fixed group");
+    let group_bytes = capture_tree(&save_dir).expect("capture group placement");
+
+    let bad_split = invoke_hotseat_with_identity(
+        &save_dir,
+        &contract_path,
+        "source-hotseat-record",
+        &selection.scenario,
+        &selection.mode,
+        &hotseat_record_arguments(
+            &split_requirement,
+            "truck-split-invalid",
+            1,
+            side,
+            "split-999-999",
+        ),
+    );
+    assert_failure_contains(&bad_split, "is not allowed for setup requirement");
+    assert_eq!(capture_tree(&save_dir).unwrap(), group_bytes);
+
+    let accepted = invoke_hotseat_with_identity(
+        &save_dir,
+        &contract_path,
+        "source-hotseat-record",
+        &selection.scenario,
+        &selection.mode,
+        &hotseat_record_arguments(
+            &split_requirement,
+            "truck-split-accepted",
+            1,
+            side,
+            &split_requirement.value,
+        ),
+    );
+    assert_success(&accepted, "record a legal explicit truck split");
+    let accepted_output = String::from_utf8_lossy(&accepted.stdout);
+    assert!(accepted_output.contains("accepted version=2 phase=session.setup started=false"));
+    let accepted_bytes = capture_tree(&save_dir).expect("capture accepted split");
+    let snapshot_relative = accepted_bytes
+        .keys()
+        .rfind(|path| path.file_name().is_some_and(|name| name == "snapshot.json"))
+        .expect("committed snapshot")
+        .clone();
+    let snapshot: Value = serde_json::from_slice(&accepted_bytes[&snapshot_relative]).unwrap();
+    assert_eq!(
+        snapshot["state"]["records"][requirement_id]["value"],
+        split_requirement.value
+    );
+    assert_eq!(snapshot["state"]["records"][requirement_id]["actor"], side);
+
+    let reopened = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(&reopened, "reopen the split in a separate process");
+    assert_eq!(
+        state_hash(&accepted_output),
+        state_hash(&String::from_utf8_lossy(&reopened.stdout))
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+
+    for viewer in [side, other_side(side)] {
+        let output = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-view",
+            &viewer_side_arguments(viewer),
+        );
+        assert_success(&output, "read explicit side-scoped split view");
+        let view_text = String::from_utf8_lossy(&output.stdout);
+        let view: Value = serde_json::from_str(view_text.trim()).unwrap();
+        if viewer == side {
+            assert_eq!(
+                view["own"]["first_line_truck_splits"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            let shown = &view["own"]["first_line_truck_splits"][0];
+            assert_eq!(shown["recorded_value"], split_requirement.value);
+            assert_eq!(shown["choices"].as_array().unwrap().len(), choices.len());
+            assert!(recipient_ids.iter().all(|id| view_text.contains(id)));
+            let client = validate_client_hotseat_view(root, &view_text, viewer);
+            assert_eq!(client, view);
+        } else {
+            assert!(
+                view["own"]["first_line_truck_splits"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(recipient_ids.iter().all(|id| !view_text.contains(id)));
+        }
+        assert_eq!(view["started"], false);
+        assert_eq!(view["start_eligible"], false);
+        assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+    }
+
+    let duplicate = invoke_hotseat_with_identity(
+        &save_dir,
+        &contract_path,
+        "source-hotseat-record",
+        &selection.scenario,
+        &selection.mode,
+        &hotseat_record_arguments(
+            &split_requirement,
+            "truck-split-duplicate",
+            2,
+            side,
+            &split_requirement.value,
+        ),
+    );
+    assert_failure_contains(&duplicate, "already has a record");
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+
+    let stale = invoke_hotseat_with_identity(
+        &save_dir,
+        &contract_path,
+        "source-hotseat-record",
+        &selection.scenario,
+        &selection.mode,
+        &hotseat_record_arguments(
+            &split_requirement,
+            "truck-split-stale",
+            1,
+            side,
+            &split_requirement.value,
+        ),
+    );
+    assert_failure_contains(&stale, "expected version");
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+
+    let premature_start = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-start",
+        &start_arguments("truck-split-premature-start", 2),
+    );
+    assert_failure_contains(
+        &premature_start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+
+    let mut altered_contract: Value = serde_json::from_slice(&contract_bytes).unwrap();
+    altered_contract["first_line_truck_splits"]["allocations"][0]["recipients"][0]["current_toe_points"] =
+        Value::from(999999u64);
+    fs::write(
+        &contract_path,
+        serde_json::to_vec_pretty(&altered_contract).unwrap(),
+    )
+    .unwrap();
+    let rejected = invoke_hotseat_with_identity(
+        &save_dir,
+        &contract_path,
+        "source-hotseat-open",
+        &selection.scenario,
+        &selection.mode,
+        &[],
+    );
+    assert_failure_contains(&rejected, "source-bound hotseat verification failed");
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+}
+
+#[test]
 fn compiled_hotseat_accepts_one_inherited_fixed_opening_row_and_reopens() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -1548,7 +1850,11 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
                     .expect("side group list")
                     .len()
             })
-            .sum::<usize>();
+            .sum::<usize>()
+        + contract["first_line_truck_splits"]["allocations"]
+            .as_array()
+            .expect("first-line split requirements")
+            .len();
 
     let save_dir = temporary.path().join("fixed-group-session");
     let initialized = invoke_hotseat_with_identity(
@@ -1835,7 +2141,7 @@ fn assert_hotseat_side_view(
         .map(str::to_owned)
         .collect()
     );
-    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v3"));
+    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v4"));
     assert_eq!(view["viewer_side"].as_str(), Some(viewer_side));
     assert_eq!(view["phase"].as_str(), Some("session.setup"));
     assert_eq!(
@@ -1847,7 +2153,8 @@ fn assert_hotseat_side_view(
             "fixed_groups",
             "initial_units",
             "initial_supplies",
-            "conditional_opening_reserve_candidates"
+            "conditional_opening_reserve_candidates",
+            "first_line_truck_splits"
         ]
         .into_iter()
         .map(str::to_owned)
@@ -1870,6 +2177,12 @@ fn assert_hotseat_side_view(
     let own_contract_groups = contract["fixed_groups"]["by_side"][viewer_side]
         .as_array()
         .expect("own fixed groups exist in verified contract");
+    let own_truck_splits = contract["first_line_truck_splits"]["allocations"]
+        .as_array()
+        .expect("verified first-line split list")
+        .iter()
+        .filter(|split| split["side"].as_str() == Some(viewer_side))
+        .collect::<Vec<_>>();
     let opponent_contract_groups = contract["fixed_groups"]["by_side"][other]
         .as_array()
         .expect("opponent fixed groups exist in verified contract");
@@ -1878,7 +2191,7 @@ fn assert_hotseat_side_view(
         .expect("side view includes own setup requirements");
     assert_eq!(
         own_requirements.len(),
-        own_contract_requirements.len() + own_contract_groups.len()
+        own_contract_requirements.len() + own_contract_groups.len() + own_truck_splits.len()
     );
     for requirement in own_contract_requirements {
         let id = requirement["id"].as_str().expect("own requirement ID");
@@ -1917,6 +2230,36 @@ fn assert_hotseat_side_view(
                 .into_iter()
                 .map(str::to_owned)
                 .collect()
+        );
+    }
+    let visible_splits = view["own"]["first_line_truck_splits"]
+        .as_array()
+        .expect("side view contains only own first-line splits");
+    assert_eq!(visible_splits.len(), own_truck_splits.len());
+    for split in own_truck_splits {
+        let id = split["requirement_id"]
+            .as_str()
+            .expect("split requirement ID");
+        let visible = visible_splits
+            .iter()
+            .find(|visible| visible["requirement_id"].as_str() == Some(id))
+            .expect("own truck split is visible");
+        assert_eq!(visible["group_id"], split["group_id"]);
+        assert_eq!(visible["location"], split["location"]);
+        assert_eq!(visible["recipients"].as_array().unwrap().len(), 2);
+        assert_eq!(visible["choices"], split["choices"]);
+        let requirement = own_requirements
+            .iter()
+            .find(|requirement| requirement["id"].as_str() == Some(id))
+            .expect("truck split is a legal persisted setup requirement");
+        assert_eq!(
+            requirement["allowed_values"].as_array().unwrap().as_slice(),
+            split["choices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|choice| choice["value"].clone())
+                .collect::<Vec<_>>()
         );
     }
     let serialized =

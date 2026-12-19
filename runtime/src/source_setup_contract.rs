@@ -24,8 +24,11 @@ const CONTRACT_VERSION: u64 = 1;
 const CONTRACT_KIND: &str = "cna.setup.fixed-single-unit.v1";
 const SELECTION_CONTRACT_VERSION: u64 = 2;
 const SELECTION_CONTRACT_KIND: &str = "cna.setup.direct-fixed-single-unit-selection.v2";
-const HOTSEAT_CONTRACT_VERSION: u64 = 7;
+const HOTSEAT_CONTRACT_VERSION: u64 = 8;
 const HOTSEAT_CONTRACT_KIND: &str =
+    "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-and-truck-splits.v8";
+const LEGACY_HOTSEAT_V7_VERSION: u64 = 7;
+const LEGACY_HOTSEAT_V7_KIND: &str =
     "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7";
 const HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION: u64 = 1;
 const HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 1;
@@ -126,6 +129,76 @@ pub struct VerifiedSetupHotseat {
     initial_units: Vec<VerifiedInitialUnit>,
     initial_supplies: Vec<VerifiedInitialSupply>,
     conditional_opening_reserve_candidates: Vec<VerifiedConditionalOpeningReserveCandidate>,
+    first_line_truck_splits: Vec<VerifiedFirstLineTruckSplit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedFirstLineTruckSplit {
+    pub requirement_id: String,
+    pub group_id: String,
+    pub side: String,
+    pub location: String,
+    pub source_pointer: String,
+    pub truck_counts: BTreeMap<String, u32>,
+    pub motorisation_points: u32,
+    pub recipients: Vec<VerifiedFirstLineTruckRecipient>,
+    pub choices: Vec<VerifiedFirstLineTruckChoice>,
+    pub rule_references: Vec<String>,
+    pub source: VerifiedFirstLineTruckSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedFirstLineTruckRecipient {
+    pub unit_id: String,
+    pub current_toe_points: u32,
+    pub current_toe_basis: String,
+    pub transport_basis: String,
+    pub historical_motorized_priority: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedFirstLineTruckChoice {
+    pub value: String,
+    pub allocations: Vec<VerifiedFirstLineTruckChoiceEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedFirstLineTruckChoiceEntry {
+    pub unit_id: String,
+    pub motorisation_points: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedFirstLineTruckSource {
+    pub scenario_path: String,
+    pub scenario_sha256: String,
+    pub oa_path: String,
+    pub oa_sha256: String,
+    pub characteristics_path: String,
+    pub characteristics_sha256: String,
+    pub rules: Vec<VerifiedFirstLineTruckSourcePin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedFirstLineTruckSourcePin {
+    pub path: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatFirstLineTruckSplits {
+    schema_version: u64,
+    kind: String,
+    allocations: Vec<VerifiedFirstLineTruckSplit>,
+    complete: bool,
+    start_eligible: bool,
 }
 
 /// Source-verified but unselected opening reserve state. It remains conditional
@@ -474,6 +547,10 @@ impl VerifiedSetupHotseat {
         &self.conditional_opening_reserve_candidates
     }
 
+    pub fn first_line_truck_splits(&self) -> &[VerifiedFirstLineTruckSplit] {
+        &self.first_line_truck_splits
+    }
+
     pub(crate) fn document(&self) -> &Value {
         &self.document
     }
@@ -731,6 +808,8 @@ struct HotseatContractDocument {
     initial_supply_state_schema_version: Option<u64>,
     #[serde(default)]
     conditional_opening_reserve_candidates: Option<Vec<VerifiedConditionalOpeningReserveCandidate>>,
+    #[serde(default)]
+    first_line_truck_splits: Option<HotseatFirstLineTruckSplits>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1791,6 +1870,15 @@ fn validate_hotseat_contract_document(
         && parsed.initial_supply_state_schema_version
             == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
         && parsed.conditional_opening_reserve_candidates.is_none();
+    let is_legacy_v7 = parsed.schema_version == LEGACY_HOTSEAT_V7_VERSION
+        && parsed.contract_kind == LEGACY_HOTSEAT_V7_KIND
+        && parsed.fixed_groups.is_some()
+        && parsed.initial_unit_state_schema_version
+            == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION)
+        && parsed.initial_supply_state_schema_version
+            == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
+        && parsed.conditional_opening_reserve_candidates.is_some()
+        && parsed.first_line_truck_splits.is_none();
     let is_current = parsed.schema_version == HOTSEAT_CONTRACT_VERSION
         && parsed.contract_kind == HOTSEAT_CONTRACT_KIND
         && parsed.fixed_groups.is_some()
@@ -1798,8 +1886,9 @@ fn validate_hotseat_contract_document(
             == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION)
         && parsed.initial_supply_state_schema_version
             == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
-        && parsed.conditional_opening_reserve_candidates.is_some();
-    if !(is_legacy_v3 || is_legacy_v4 || is_legacy_v5 || is_legacy_v6 || is_current)
+        && parsed.conditional_opening_reserve_candidates.is_some()
+        && parsed.first_line_truck_splits.is_some();
+    if !(is_legacy_v3 || is_legacy_v4 || is_legacy_v5 || is_legacy_v6 || is_legacy_v7 || is_current)
         || parsed.selection.scenario_id != scenario_id
         || parsed.selection.mode != mode
     {
@@ -1809,7 +1898,7 @@ fn validate_hotseat_contract_document(
         .conditional_opening_reserve_candidates
         .clone()
         .unwrap_or_default();
-    if is_current {
+    if is_current || is_legacy_v7 {
         validate_conditional_opening_reserve_candidates(
             &reserve_candidates,
             scenario_id,
@@ -2006,6 +2095,14 @@ fn validate_hotseat_contract_document(
         Vec::new()
     };
 
+    let first_line_truck_splits = match parsed.first_line_truck_splits {
+        Some(splits) if is_current => {
+            validate_first_line_truck_splits(splits, &groups, scenario_id, mode, &parsed.source)?
+        }
+        None if !is_current => Vec::new(),
+        _ => return Err("first-line truck splits do not match the hotseat schema".to_owned()),
+    };
+
     let digest = &parsed.contract_sha256;
     if !is_lower_hex(digest, 64) {
         return Err("hotseat contract digest is malformed".to_owned());
@@ -2035,7 +2132,177 @@ fn validate_hotseat_contract_document(
         initial_units: Vec::new(),
         initial_supplies: Vec::new(),
         conditional_opening_reserve_candidates: reserve_candidates,
+        first_line_truck_splits,
     })
+}
+
+fn validate_first_line_truck_splits(
+    document: HotseatFirstLineTruckSplits,
+    groups: &[VerifiedSetupAtomicGroup],
+    scenario_id: &str,
+    mode: &str,
+    scenario_source: &SelectionContractSource,
+) -> Result<Vec<VerifiedFirstLineTruckSplit>, String> {
+    if document.schema_version != 1
+        || document.kind != "direct-fixed-first-line-truck-motorisation-splits"
+        || document.complete
+        || document.start_eligible
+        || document.allocations.len() > 1
+        || (!document.allocations.is_empty() && mode != "land-only")
+    {
+        return Err("first-line truck split coverage is malformed or Start-eligible".to_owned());
+    }
+    let rule_paths = [
+        "rules/scenarios/00-reading-scenarios.md",
+        "rules/95-abstract-logistics-and-air.md",
+        "rules/40-movement.md",
+    ];
+    let expected_rule_references = [
+        "CNA1979:59.4",
+        "CNA1979:59.63",
+        "CNA1979:32.51",
+        "CNA1979:8.91",
+        "R-123",
+    ];
+    let mut requirements = BTreeSet::new();
+    let mut covered_groups = BTreeSet::new();
+    for allocation in &document.allocations {
+        let group = groups
+            .iter()
+            .find(|group| group.id == allocation.group_id)
+            .ok_or_else(|| "truck split does not reference a verified fixed group".to_owned())?;
+        let expected_requirement = format!("{}.first-line-truck-motorisation", group.id);
+        let unit_nations = group
+            .unit_ids
+            .iter()
+            .map(|unit| {
+                unit.strip_prefix("unit:")
+                    .and_then(|value| value.split_once(':'))
+                    .map(|(nation, _)| nation)
+                    .ok_or_else(|| "truck split recipient identity is malformed".to_owned())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let group_prefix = format!("setup.{}.deployment.", group.side.as_str());
+        let row_index = group
+            .id
+            .strip_prefix(&group_prefix)
+            .and_then(|value| value.strip_suffix(".group.location"))
+            .ok_or_else(|| "truck split fixed-group ID is malformed".to_owned())?;
+        let expected_pointer = format!("/sides/{}/deployments/{row_index}", group.side.as_str());
+        if allocation.requirement_id != expected_requirement
+            || allocation.side != group.side.as_str()
+            || allocation.location != group.location_id
+            || allocation.source_pointer != expected_pointer
+            || group.unit_ids.len() != 2
+            || allocation.recipients.len() != 2
+            || allocation
+                .recipients
+                .iter()
+                .map(|unit| unit.unit_id.as_str())
+                .collect::<Vec<_>>()
+                != group
+                    .unit_ids
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+            || allocation.recipients.iter().any(|recipient| {
+                recipient.current_toe_points == 0
+                    || !matches!(
+                        recipient.current_toe_basis.as_str(),
+                        "oa-n-mark-equals-maximum" | "oa-explicit-toe-lines"
+                    )
+                    || !matches!(
+                        recipient.transport_basis.as_str(),
+                        "foot-infantry-not-meharisti" | "gun-with-cpa-0-plus"
+                    )
+                    || recipient.historical_motorized_priority
+            })
+            || unit_nations.len() != 2
+            || unit_nations[0] != unit_nations[1]
+            || allocation.source.scenario_path != scenario_source.path
+            || allocation.source.scenario_sha256 != scenario_source.sha256
+            || allocation.source.oa_path != format!("data/oa/{}.json", unit_nations[0])
+            || allocation.source.characteristics_path != "data/tables/unit-characteristics.json"
+            || !is_lower_hex(&allocation.source.oa_sha256, 64)
+            || !is_lower_hex(&allocation.source.characteristics_sha256, 64)
+            || allocation.source.rules.len() != rule_paths.len()
+            || allocation
+                .source
+                .rules
+                .iter()
+                .zip(rule_paths)
+                .any(|(pin, path)| pin.path != path || !is_lower_hex(&pin.sha256, 64))
+            || allocation.rule_references
+                != expected_rule_references
+                    .iter()
+                    .map(|value| (*value).to_owned())
+                    .collect::<Vec<_>>()
+            || allocation.truck_counts.is_empty()
+            || allocation
+                .truck_counts
+                .iter()
+                .any(|(kind, _)| !matches!(kind.as_str(), "light" | "medium" | "heavy"))
+            || allocation.truck_counts.values().all(|count| *count == 0)
+            || !requirements.insert(allocation.requirement_id.clone())
+            || !covered_groups.insert(allocation.group_id.clone())
+        {
+            return Err("source-derived truck split does not match its fixed group".to_owned());
+        }
+        let points = allocation
+            .truck_counts
+            .get("medium")
+            .copied()
+            .unwrap_or_default()
+            .checked_add(
+                allocation
+                    .truck_counts
+                    .get("heavy")
+                    .copied()
+                    .unwrap_or_default(),
+            )
+            .ok_or_else(|| "truck split point count overflows".to_owned())?;
+        if points == 0 || points != allocation.motorisation_points {
+            return Err("truck split does not match Land-only point conversion".to_owned());
+        }
+
+        let current = [
+            allocation.recipients[0].current_toe_points,
+            allocation.recipients[1].current_toe_points,
+        ];
+        let mut expected_choices = Vec::new();
+        for first in 0..=points.min(current[0]) {
+            let second = points - first;
+            if second <= current[1] {
+                let value = format!("split-{first}-{second}");
+                expected_choices.push(VerifiedFirstLineTruckChoice {
+                    value,
+                    allocations: vec![
+                        VerifiedFirstLineTruckChoiceEntry {
+                            unit_id: allocation.recipients[0].unit_id.clone(),
+                            motorisation_points: first,
+                        },
+                        VerifiedFirstLineTruckChoiceEntry {
+                            unit_id: allocation.recipients[1].unit_id.clone(),
+                            motorisation_points: second,
+                        },
+                    ],
+                });
+            }
+        }
+        if expected_choices.len() < 2 || allocation.choices != expected_choices {
+            return Err("truck split choices exceed current TOE or omit a legal split".to_owned());
+        }
+    }
+    if !document.allocations.is_empty()
+        && (scenario_source.path != scenario_source_path(scenario_id)?
+            || document
+                .allocations
+                .iter()
+                .any(|allocation| !requirements.contains(&allocation.requirement_id)))
+    {
+        return Err("truck split source does not match the selected scenario".to_owned());
+    }
+    Ok(document.allocations)
 }
 
 fn validate_conditional_opening_reserve_candidates(

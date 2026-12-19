@@ -204,6 +204,23 @@ impl SessionPolicy {
                 })
                 .collect::<Result<Vec<_>, EventLogError>>()?,
         );
+        requirements.extend(
+            contract
+                .first_line_truck_splits()
+                .iter()
+                .map(|split| {
+                    Ok(SetupRequirement::new(
+                        SessionToken::new(split.requirement_id.clone())?,
+                        SessionToken::new(split.side.clone())?,
+                        split
+                            .choices
+                            .iter()
+                            .map(|choice| SessionToken::new(choice.value.clone()))
+                            .collect::<Result<Vec<_>, EventLogError>>()?,
+                    ))
+                })
+                .collect::<Result<Vec<_>, EventLogError>>()?,
+        );
         let mut policy = Self::new([axis.clone(), cw], axis, requirements)?;
         policy.setup_contract = Some(contract.document().clone());
         policy.initial_units = contract.initial_units().to_vec();
@@ -404,7 +421,7 @@ fn validate_initial_units(
         .ok_or_else(|| "source setup contract must be an object".to_owned())?;
     if !matches!(
         object.get("schema_version").and_then(Value::as_u64),
-        Some(5..=7)
+        Some(5..=8)
     ) || object
         .get("initial_unit_state_schema_version")
         .and_then(Value::as_u64)
@@ -697,7 +714,7 @@ fn validate_initial_supplies(
         .ok_or_else(|| "initial supply requires a source-verified setup contract".to_owned())?;
     if !matches!(
         contract.get("schema_version").and_then(Value::as_u64),
-        Some(6 | 7)
+        Some(6..=8)
     ) || contract
         .get("initial_supply_state_schema_version")
         .and_then(Value::as_u64)
@@ -843,6 +860,39 @@ pub struct LocalHotseatOwnState {
     pub initial_units: Vec<LocalHotseatInitialUnit>,
     pub initial_supplies: Vec<LocalHotseatInitialSupply>,
     pub conditional_opening_reserve_candidates: Vec<LocalHotseatConditionalReserveCandidate>,
+    pub first_line_truck_splits: Vec<LocalHotseatFirstLineTruckSplit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatFirstLineTruckSplit {
+    pub requirement_id: String,
+    pub group_id: String,
+    pub location: String,
+    pub truck_counts: BTreeMap<String, u32>,
+    pub motorisation_points: u32,
+    pub recipients: Vec<LocalHotseatFirstLineTruckRecipient>,
+    pub choices: Vec<LocalHotseatFirstLineTruckChoice>,
+    pub recorded_value: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatFirstLineTruckRecipient {
+    pub unit_id: String,
+    pub current_toe_points: u32,
+    pub current_toe_basis: String,
+    pub transport_basis: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatFirstLineTruckChoice {
+    pub value: String,
+    pub allocations: Vec<LocalHotseatFirstLineTruckChoiceEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatFirstLineTruckChoiceEntry {
+    pub unit_id: String,
+    pub motorisation_points: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1189,10 +1239,52 @@ impl SessionState {
             initial_units,
             initial_supplies,
             conditional_opening_reserve_candidates,
+            first_line_truck_splits: contract
+                .first_line_truck_splits()
+                .iter()
+                .filter(|split| split.side == viewer_side.as_str())
+                .map(|split| LocalHotseatFirstLineTruckSplit {
+                    requirement_id: split.requirement_id.clone(),
+                    group_id: split.group_id.clone(),
+                    location: split.location.clone(),
+                    truck_counts: split.truck_counts.clone(),
+                    motorisation_points: split.motorisation_points,
+                    recipients: split
+                        .recipients
+                        .iter()
+                        .map(|recipient| LocalHotseatFirstLineTruckRecipient {
+                            unit_id: recipient.unit_id.clone(),
+                            current_toe_points: recipient.current_toe_points,
+                            current_toe_basis: recipient.current_toe_basis.clone(),
+                            transport_basis: recipient.transport_basis.clone(),
+                        })
+                        .collect(),
+                    choices: split
+                        .choices
+                        .iter()
+                        .map(|choice| LocalHotseatFirstLineTruckChoice {
+                            value: choice.value.clone(),
+                            allocations: choice
+                                .allocations
+                                .iter()
+                                .map(|allocation| LocalHotseatFirstLineTruckChoiceEntry {
+                                    unit_id: allocation.unit_id.clone(),
+                                    motorisation_points: allocation.motorisation_points,
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                    recorded_value: own_requirements
+                        .iter()
+                        .find(|requirement| requirement.id.as_str() == split.requirement_id)
+                        .and_then(|requirement| self.records.get(&requirement.id))
+                        .map(|record| record.value.as_str().to_owned()),
+                })
+                .collect(),
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
-            schema: "cna-local-hotseat-view/v3",
+            schema: "cna-local-hotseat-view/v4",
             viewer_side: viewer_side.as_str().to_owned(),
             phase: self.phase.current().as_str().to_owned(),
             started: self.started,
@@ -1407,6 +1499,23 @@ fn reduce_session_event(
                     "setup requirement {} already has a record",
                     payload.requirement
                 ));
+            }
+            if let Some((group_requirement_id, group_location)) =
+                first_line_truck_split_prerequisite(policy, payload.requirement.as_str())?
+            {
+                let group_requirement = SessionToken::new(group_requirement_id.to_owned())
+                    .map_err(|error| error.to_string())?;
+                let group_record = state.records.get(&group_requirement).ok_or_else(|| {
+                    "record the fixed group location before its truck split".to_owned()
+                })?;
+                if group_record.actor != payload.actor
+                    || group_record.value.as_str() != group_location
+                {
+                    return Err(
+                        "truck split requires the source-verified same-hex group placement"
+                            .to_owned(),
+                    );
+                }
             }
             state.records.insert(
                 payload.requirement,
@@ -1658,6 +1767,37 @@ fn setup_record_event(
     Ok(GameEvent::new(SETUP_RECORDED_EVENT, payload))
 }
 
+fn first_line_truck_split_prerequisite<'a>(
+    policy: &'a SessionPolicy,
+    requirement_id: &str,
+) -> Result<Option<(&'a str, &'a str)>, String> {
+    let Some(splits) = policy
+        .setup_contract
+        .as_ref()
+        .and_then(|contract| contract.get("first_line_truck_splits"))
+    else {
+        return Ok(None);
+    };
+    let allocations = splits
+        .get("allocations")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "verified first-line truck split list is malformed".to_owned())?;
+    for allocation in allocations {
+        if allocation.get("requirement_id").and_then(Value::as_str) == Some(requirement_id) {
+            let group_id = allocation
+                .get("group_id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "truck split fixed-group identity is malformed".to_owned())?;
+            let location = allocation
+                .get("location")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "truck split fixed-group location is malformed".to_owned())?;
+            return Ok(Some((group_id, location)));
+        }
+    }
+    Ok(None)
+}
+
 fn phase_id(value: &str) -> Result<OpaquePhaseId, EventLogError> {
     OpaquePhaseId::new(value)
 }
@@ -1695,7 +1835,7 @@ fn validate_partial_setup_contract(
     }
     if matches!(
         object.get("schema_version").and_then(Value::as_u64),
-        Some(3..=7)
+        Some(3..=8)
     ) {
         return validate_hotseat_setup_contract(contract, object, requirements);
     }
@@ -2207,7 +2347,7 @@ fn validate_hotseat_setup_contract(
             .and_then(Value::as_u64)
             == Some(1)
         && !object.contains_key("conditional_opening_reserve_candidates");
-    let is_current = schema_version == Some(7)
+    let is_v7_legacy = schema_version == Some(7)
         && object.get("contract_kind").and_then(Value::as_str)
             == Some(
                 "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7",
@@ -2224,7 +2364,27 @@ fn validate_hotseat_setup_contract(
         && object
             .get("conditional_opening_reserve_candidates")
             .and_then(Value::as_array)
-            .is_some();
+            .is_some()
+        && !object.contains_key("first_line_truck_splits");
+    let is_current = schema_version == Some(8)
+        && object.get("contract_kind").and_then(Value::as_str)
+            == Some(
+                "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-and-truck-splits.v8",
+            )
+        && object.contains_key("fixed_groups")
+        && object
+            .get("initial_unit_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(1)
+        && object
+            .get("initial_supply_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(1)
+        && object
+            .get("conditional_opening_reserve_candidates")
+            .and_then(Value::as_array)
+            .is_some()
+        && object.get("first_line_truck_splits").is_some();
     let legacy_keys = [
         "schema_version",
         "contract_kind",
@@ -2290,7 +2450,25 @@ fn validate_hotseat_setup_contract(
         "coverage",
         "contract_sha256",
     ];
+    let v8_keys = [
+        "schema_version",
+        "contract_kind",
+        "selection",
+        "mode_authority",
+        "content_bundle",
+        "source",
+        "side_inputs",
+        "fixed_groups",
+        "initial_unit_state_schema_version",
+        "initial_supply_state_schema_version",
+        "conditional_opening_reserve_candidates",
+        "first_line_truck_splits",
+        "coverage",
+        "contract_sha256",
+    ];
     let expected_keys: &[&str] = if is_current {
+        &v8_keys
+    } else if is_v7_legacy {
         &v7_keys
     } else if is_v6_legacy {
         &v6_keys
@@ -2301,7 +2479,7 @@ fn validate_hotseat_setup_contract(
     } else {
         &legacy_keys
     };
-    let has_groups = is_groups_legacy || is_v5_legacy || is_v6_legacy || is_current;
+    let has_groups = is_groups_legacy || is_v5_legacy || is_v6_legacy || is_v7_legacy || is_current;
     if !(is_legacy || has_groups)
         || object.len() != expected_keys.len()
         || expected_keys.iter().any(|key| !object.contains_key(*key))
@@ -2437,7 +2615,7 @@ fn validate_hotseat_setup_contract(
         return Err("hotseat coverage must contain both sides and remain partial".to_owned());
     }
 
-    let mut expected_policy = BTreeMap::new();
+    let mut expected_policy: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     let mut requirement_ids = BTreeSet::new();
     let mut unit_ids = BTreeSet::new();
     for side in ["axis", "cw"] {
@@ -2489,7 +2667,7 @@ fn validate_hotseat_setup_contract(
                 SessionToken::new(owner.to_owned()).map_err(|error| error.to_string())?,
                 vec![SessionToken::new(location.to_owned()).map_err(|error| error.to_string())?],
             );
-            expected_policy.insert((id.to_owned(), side.to_owned()), location.to_owned());
+            expected_policy.insert((id.to_owned(), side.to_owned()), vec![location.to_owned()]);
             side_policy.push(setup_requirement);
         }
         validate_selection_setup_contract(side_contract, side_object, &side_policy)?;
@@ -2641,7 +2819,96 @@ fn validate_hotseat_setup_contract(
                         );
                     }
                 }
-                expected_policy.insert((id.to_owned(), side.to_owned()), location_id.to_owned());
+                expected_policy.insert(
+                    (id.to_owned(), side.to_owned()),
+                    vec![location_id.to_owned()],
+                );
+            }
+        }
+    }
+
+    if is_current {
+        let split_projection = object
+            .get("first_line_truck_splits")
+            .and_then(Value::as_object)
+            .ok_or_else(|| "first-line truck split coverage is absent".to_owned())?;
+        if split_projection.len() != 5
+            || split_projection
+                .get("schema_version")
+                .and_then(Value::as_u64)
+                != Some(1)
+            || split_projection.get("kind").and_then(Value::as_str)
+                != Some("direct-fixed-first-line-truck-motorisation-splits")
+            || split_projection.get("complete").and_then(Value::as_bool) != Some(false)
+            || split_projection
+                .get("start_eligible")
+                .and_then(Value::as_bool)
+                != Some(false)
+        {
+            return Err("first-line truck split coverage is malformed".to_owned());
+        }
+        let allocations = split_projection
+            .get("allocations")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "first-line truck split list is malformed".to_owned())?;
+        if allocations.len() > 1 {
+            return Err("first-line truck split scope is unsupported".to_owned());
+        }
+        for allocation in allocations {
+            let id = allocation
+                .get("requirement_id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "first-line truck requirement ID is malformed".to_owned())?;
+            let side = allocation
+                .get("side")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "first-line truck requirement side is malformed".to_owned())?;
+            let group_id = allocation
+                .get("group_id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "first-line truck group ID is malformed".to_owned())?;
+            let location = allocation
+                .get("location")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "first-line truck location is malformed".to_owned())?;
+            let values = allocation
+                .get("choices")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "first-line truck choices are malformed".to_owned())?
+                .iter()
+                .map(|choice| {
+                    choice
+                        .get("value")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .ok_or_else(|| "first-line truck choice is malformed".to_owned())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let group = object
+                .get("fixed_groups")
+                .and_then(|groups| groups.get("by_side"))
+                .and_then(|sides| sides.get(side))
+                .and_then(Value::as_array)
+                .and_then(|groups| {
+                    groups.iter().find(|group| {
+                        group.get("id").and_then(Value::as_str) == Some(group_id)
+                            && group
+                                .get("location")
+                                .and_then(|location| location.get("id"))
+                                .and_then(Value::as_str)
+                                == Some(location)
+                    })
+                })
+                .ok_or_else(|| "first-line truck split has no matching fixed group".to_owned())?;
+            if values.len() < 2
+                || values.iter().collect::<BTreeSet<_>>().len() != values.len()
+                || side != "axis" && side != "cw"
+                || group.get("unit_ids").and_then(Value::as_array).is_none()
+                || expected_policy
+                    .insert((id.to_owned(), side.to_owned()), values)
+                    .is_some()
+            {
+                return Err("first-line truck split requirement is inconsistent".to_owned());
             }
         }
     }
@@ -2651,12 +2918,16 @@ fn validate_hotseat_setup_contract(
             requirement.id.as_str().to_owned(),
             requirement.owner.as_str().to_owned(),
         );
-        let Some(location) = expected_policy.remove(&key) else {
+        let Some(mut expected_values) = expected_policy.remove(&key) else {
             return Err("session policy contains an unverified hotseat requirement".to_owned());
         };
-        if requirement.allowed_values.len() != 1
-            || requirement.allowed_values[0].as_str() != location
-        {
+        expected_values.sort();
+        let actual_values = requirement
+            .allowed_values
+            .iter()
+            .map(|value| value.as_str().to_owned())
+            .collect::<Vec<_>>();
+        if actual_values != expected_values {
             return Err("session policy differs from its verified hotseat requirement".to_owned());
         }
     }

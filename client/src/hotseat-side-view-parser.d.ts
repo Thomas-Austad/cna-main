@@ -83,6 +83,24 @@ type HotseatSideViewBase = {
       map_sha256: string;
     };
   }>;
+  first_line_truck_splits?: Array<{
+    requirement_id: string;
+    group_id: string;
+    location: string;
+    truck_counts: Partial<Record<"light" | "medium" | "heavy", number>>;
+    motorisation_points: number;
+    recipients: Array<{
+      unit_id: string;
+      current_toe_points: number;
+      current_toe_basis: "oa-n-mark-equals-maximum" | "oa-explicit-toe-lines";
+      transport_basis: "foot-infantry-not-meharisti" | "gun-with-cpa-0-plus";
+    }>;
+    choices: Array<{
+      value: string;
+      allocations: Array<{ unit_id: string; motorisation_points: number }>;
+    }>;
+    recorded_value: string | null;
+  }>;
   };
   opponent_readiness: { required: number; recorded: number; complete: boolean };
 };
@@ -109,6 +127,14 @@ export type HotseatSideView =
       own: HotseatSideViewBase["own"] & {
         initial_supplies: NonNullable<HotseatSideViewBase["own"]["initial_supplies"]>;
         conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
+      };
+    })
+  | (HotseatSideViewBase & {
+      schema: "cna-local-hotseat-view/v4";
+      own: HotseatSideViewBase["own"] & {
+        initial_supplies: NonNullable<HotseatSideViewBase["own"]["initial_supplies"]>;
+        conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
+        first_line_truck_splits: NonNullable<HotseatSideViewBase["own"]["first_line_truck_splits"]>;
       };
     });
 
