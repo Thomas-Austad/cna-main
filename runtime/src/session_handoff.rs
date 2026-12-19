@@ -967,7 +967,10 @@ fn validate_partial_setup_contract(
     if object.get("schema_version").and_then(Value::as_u64) == Some(2) {
         return validate_selection_setup_contract(contract, object, requirements);
     }
-    if matches!(object.get("schema_version").and_then(Value::as_u64), Some(3 | 4)) {
+    if matches!(
+        object.get("schema_version").and_then(Value::as_u64),
+        Some(3 | 4)
+    ) {
         return validate_hotseat_setup_contract(contract, object, requirements);
     }
     let expected_keys = [
@@ -1767,7 +1770,9 @@ fn validate_hotseat_setup_contract(
                     || location.get("kind").and_then(Value::as_str) != Some("fixed-hex")
                     || !is_valid_hex_id(location_id)
                     || ignored_fields.len() > 1
-                    || ignored_fields.iter().any(|field| field.as_str() != Some("trucks"))
+                    || ignored_fields
+                        .iter()
+                        .any(|field| field.as_str() != Some("trucks"))
                     || ignored_fields.windows(2).any(|pair| pair[0] >= pair[1])
                 {
                     return Err("hotseat contains an invalid fixed-group requirement".to_owned());
@@ -1783,7 +1788,7 @@ fn validate_hotseat_setup_contract(
                         || !unit_ids.insert(unit_id.to_owned())
                     {
                         return Err(
-                            "hotseat fixed group has an invalid or duplicate unit".to_owned(),
+                            "hotseat fixed group has an invalid or duplicate unit".to_owned()
                         );
                     }
                 }

@@ -654,14 +654,7 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
         .expect("contract contains selected group");
     assert_eq!(
         source_group["unit_ids"],
-        Value::Array(
-            group
-                .unit_ids
-                .iter()
-                .cloned()
-                .map(Value::String)
-                .collect()
-        )
+        Value::Array(group.unit_ids.iter().cloned().map(Value::String).collect())
     );
     assert_eq!(contract["fixed_groups"]["complete"].as_bool(), Some(false));
     assert_eq!(
@@ -679,10 +672,10 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
         &[],
     );
     assert_success(&initialized, "initialize fixed-group session");
-    assert!(String::from_utf8_lossy(&initialized.stdout).contains(&format!(
-        "side={} id={}",
-        group.side, group.id
-    )));
+    assert!(
+        String::from_utf8_lossy(&initialized.stdout)
+            .contains(&format!("side={} id={}", group.side, group.id))
+    );
     let initial_bytes = capture_tree(&save_dir).expect("capture initialized group session");
 
     let group_requirement = HotseatRequirement {
@@ -747,7 +740,11 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
     assert_success(&accepted, "record complete fixed group at its declared hex");
     let accepted_output = String::from_utf8_lossy(&accepted.stdout);
     assert!(accepted_output.contains("accepted version=1 phase=session.setup started=false"));
-    assert!(!missing_value(&accepted_output).split(',').any(|id| id == group.id));
+    assert!(
+        !missing_value(&accepted_output)
+            .split(',')
+            .any(|id| id == group.id)
+    );
     let accepted_bytes = capture_tree(&save_dir).expect("capture fixed-group record");
 
     let reopened = invoke_hotseat_with_identity(
@@ -985,8 +982,7 @@ fn produce_first_public_hotseat_group(root: &Path, output_dir: &Path) -> Hotseat
             continue;
         };
         if ["axis", "cw"].iter().any(|side| {
-            scenario["block_provenance"]["sides"][side]["deployments"].as_str()
-                != Some(scenario_id)
+            scenario["block_provenance"]["sides"][side]["deployments"].as_str() != Some(scenario_id)
         }) {
             continue;
         }
@@ -1038,7 +1034,10 @@ fn produce_first_public_hotseat_group(root: &Path, output_dir: &Path) -> Hotseat
                 other_scenario,
                 contract_path,
                 group: HotseatGroupRequirement {
-                    id: group["id"].as_str().expect("group requirement ID").to_owned(),
+                    id: group["id"]
+                        .as_str()
+                        .expect("group requirement ID")
+                        .to_owned(),
                     side: side.to_owned(),
                     value: group["location"]["id"]
                         .as_str()

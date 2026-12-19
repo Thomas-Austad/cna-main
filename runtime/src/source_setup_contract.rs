@@ -1019,12 +1019,11 @@ fn validate_hotseat_contract_document(
                     .source_pointer
                     .strip_prefix(&prefix)
                     .ok_or_else(|| "hotseat fixed-group source pointer is malformed".to_owned())?;
-                let index = index_text.parse::<usize>().map_err(|_| {
-                    "hotseat fixed-group source pointer is malformed".to_owned()
-                })?;
+                let index = index_text
+                    .parse::<usize>()
+                    .map_err(|_| "hotseat fixed-group source pointer is malformed".to_owned())?;
                 let expected_pointer = format!("{prefix}{index}");
-                let expected_id =
-                    format!("setup.{side_name}.deployment.{index}.group.location");
+                let expected_id = format!("setup.{side_name}.deployment.{index}.group.location");
                 if group.id != expected_id
                     || group.side != side_name
                     || group.source_pointer != expected_pointer
@@ -1044,7 +1043,7 @@ fn validate_hotseat_contract_document(
                 for unit_id in &group.unit_ids {
                     if !is_valid_unit_id(unit_id) || !unit_ids.insert(unit_id.clone()) {
                         return Err(
-                            "hotseat fixed group has an invalid or duplicate unit".to_owned(),
+                            "hotseat fixed group has an invalid or duplicate unit".to_owned()
                         );
                     }
                 }

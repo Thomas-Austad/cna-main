@@ -983,10 +983,10 @@ fn hotseat_record(
         .iter()
         .any(|group| group.id() == requirement_id);
     if !selection_requirement && !fixed_group_requirement {
-        return Err(
-            invalid_input("requirement ID is not in the recomputed hotseat selection or groups")
-                .into(),
-        );
+        return Err(invalid_input(
+            "requirement ID is not in the recomputed hotseat selection or groups",
+        )
+        .into());
     }
     let mut store = load_hotseat_durable(options, policy)?;
     let receipt = apply_setup_record(

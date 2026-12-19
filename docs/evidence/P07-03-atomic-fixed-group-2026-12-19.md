@@ -37,7 +37,7 @@ record fails closed; Start remains unavailable for either version.
 - `PYTHONPATH=/tmp/cna-hotseat-tools python3 -m ruff check --isolated scripts/setup_contract.py scripts/test_setup_contract.py` — passed.
 - `PYTHONPATH=/tmp/cna-hotseat-tools python3 -m ruff format --isolated --check scripts/setup_contract.py scripts/test_setup_contract.py` — passed.
 - `PYTHONPATH=/tmp/cna-hotseat-tools python3 -m pytest scripts/test_setup_contract.py -q -p no:cacheprovider` — **18 passed**. Tests use invented fixtures for deterministic group derivation, omitted truck fields, unsupported prose, duplicates, tampering, and legacy v3 verification.
-- Compiled Rust session tests, Rust formatting and Clippy are not locally verifiable because this workspace has no Rust toolchain. They must pass in exact-SHA Windows and Ubuntu CI before issue evidence is posted.
+- Compiled Rust session tests, Rust formatting and Clippy are not locally verifiable because this workspace has no Rust toolchain. The repository's exact-SHA Windows and Ubuntu workflow is the required gate for those checks.
 
 ## Limits
 
