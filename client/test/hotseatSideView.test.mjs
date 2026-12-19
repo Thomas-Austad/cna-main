@@ -15,6 +15,38 @@ test("accepts and copies a versioned side-scoped local snapshot", () => {
   assert.equal(parsed.opponent_readiness.complete, false);
 });
 
+test("accepts typed opening supply stock only in the v2 local snapshot", () => {
+  const v2 = {
+    ...fixture,
+    schema: "cna-local-hotseat-view/v2",
+    own: {
+      ...fixture.own,
+      initial_supplies: [{
+        inventory_id: "synthetic-supply-one",
+        kind: "regular-supply-unit",
+        location: "synthetic-hex-one",
+        ammo_points: 40,
+        fuel_points: 60,
+      }],
+    },
+  };
+  const parsed = parseHotseatSideView(v2, "axis");
+  assert.deepEqual(parsed, v2);
+  assert.notEqual(parsed.own.initial_supplies, v2.own.initial_supplies);
+  assert.throws(() => parseHotseatSideView({
+    ...v2,
+    own: { ...v2.own, initial_supplies: [{ ...v2.own.initial_supplies[0], hidden: true }] },
+  }, "axis"), /unsupported shape/);
+  assert.throws(() => parseHotseatSideView({
+    ...v2,
+    own: { ...v2.own, initial_supplies: [{ ...v2.own.initial_supplies[0], fuel_points: 61 }] },
+  }, "axis"), /invalid stock values/);
+  assert.throws(() => parseHotseatSideView({
+    ...v2,
+    own: { ...v2.own, initial_supplies: [v2.own.initial_supplies[0], v2.own.initial_supplies[0]] },
+  }, "axis"), /repeat an identifier/);
+});
+
 test("requires an explicit matching side and rejects unknown schema fields", () => {
   assert.throws(() => parseHotseatSideView(fixture, "cw"), /does not match/);
   assert.throws(() => parseHotseatSideView({ ...fixture, hidden_opponent: ["secret"] }, "axis"), /not a supported hotseat-side snapshot/);

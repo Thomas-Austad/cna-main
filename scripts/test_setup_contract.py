@@ -726,12 +726,13 @@ def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
     )
     contract = _derive_hotseat(fixture, tmp_path)
     assert contract == _derive_hotseat(fixture, tmp_path)
-    assert contract["schema_version"] == 5
+    assert contract["schema_version"] == 6
     assert (
         contract["contract_kind"]
-        == "cna.setup.two-side-fixed-selection-groups-and-initial-units.v5"
+        == "cna.setup.two-side-fixed-selection-groups-initial-units-and-supply.v6"
     )
     assert contract["initial_unit_state_schema_version"] == 1
+    assert contract["initial_supply_state_schema_version"] == 1
     assert contract["selection"] == {
         "scenario_id": "scenario:fixture-a",
         "mode": "land-only",
@@ -963,7 +964,15 @@ def test_hotseat_cli_exports_and_recomputes_two_side_contract(
     )
     assert "start_eligible=false" in capsys.readouterr().out
 
-    legacy_v4 = setup_contract._legacy_hotseat_v4_contract(expected)
+    legacy_v5 = setup_contract._legacy_hotseat_v5_contract(expected)
+    contract_path.write_text(json.dumps(legacy_v5), encoding="utf-8")
+    assert (
+        setup_contract.main(["verify-hotseat", *args, "--contract", str(contract_path)])
+        == 0
+    )
+    assert "Verified schema v5" in capsys.readouterr().out
+
+    legacy_v4 = setup_contract._legacy_hotseat_v4_contract(legacy_v5)
     contract_path.write_text(json.dumps(legacy_v4), encoding="utf-8")
     assert (
         setup_contract.main(["verify-hotseat", *args, "--contract", str(contract_path)])
@@ -1114,6 +1123,19 @@ def test_hotseat_verifier_can_return_ephemeral_map_resolution(
             "units": [],
         },
     )
+    monkeypatch.setattr(
+        setup_contract,
+        "_resolve_hotseat_initial_supplies",
+        lambda _contract, _bundle, _root: {
+            "schema_version": 1,
+            "scenario_id": expected["selection"]["scenario_id"],
+            "mode": expected["selection"]["mode"],
+            "contract_sha256": expected["contract_sha256"],
+            "bundle_id": bundle["bundle_id"],
+            "complete": False,
+            "units": [],
+        },
+    )
     contract_path = tmp_path / "hotseat.json"
     contract_path.write_text(json.dumps(expected), encoding="utf-8")
     result = setup_contract.main(
@@ -1136,6 +1158,9 @@ def test_hotseat_verifier_can_return_ephemeral_map_resolution(
     assert output["map"]["cells"] == cells
     assert output["initial_units"]["schema_version"] == 1
     assert output["initial_units"]["units"] == []
+    assert output["initial_supplies"]["schema_version"] == 1
+    assert output["initial_supplies"]["complete"] is False
+    assert output["initial_supplies"]["units"] == []
 
 
 def test_initial_unit_projection_uses_explicit_understrength_and_never_maximum() -> (

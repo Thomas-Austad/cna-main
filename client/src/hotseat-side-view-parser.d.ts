@@ -1,7 +1,6 @@
 export type HotseatSide = "axis" | "cw";
 
-export type HotseatSideView = {
-  schema: "cna-local-hotseat-view/v1";
+type HotseatSideViewBase = {
   viewer_side: HotseatSide;
   phase: "session.setup";
   started: false;
@@ -27,6 +26,24 @@ export type HotseatSideView = {
   };
   opponent_readiness: { required: number; recorded: number; complete: boolean };
 };
+
+export type HotseatSideView =
+  | (HotseatSideViewBase & {
+      schema: "cna-local-hotseat-view/v1";
+      own: HotseatSideViewBase["own"];
+    })
+  | (HotseatSideViewBase & {
+      schema: "cna-local-hotseat-view/v2";
+      own: HotseatSideViewBase["own"] & {
+        initial_supplies: Array<{
+          inventory_id: string;
+          kind: "regular-supply-unit";
+          location: string;
+          ammo_points: number;
+          fuel_points: number;
+        }>;
+      };
+    });
 
 export function parseHotseatSideView(value: unknown, requestedSide: HotseatSide): HotseatSideView;
 export function createHotseatReadGate(): {

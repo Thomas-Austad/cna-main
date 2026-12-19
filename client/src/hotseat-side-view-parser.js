@@ -1,4 +1,7 @@
-const HOTSEAT_VIEW_SCHEMA = "cna-local-hotseat-view/v1";
+const HOTSEAT_VIEW_SCHEMAS = new Set([
+  "cna-local-hotseat-view/v1",
+  "cna-local-hotseat-view/v2",
+]);
 const SIDES = new Set(["axis", "cw"]);
 const MAX_ITEMS = 10000;
 const MAX_GROUPS = 1000;
@@ -42,13 +45,17 @@ function uniqueStrings(values, field, maximum) {
   return copied;
 }
 
-function validateOwnState(own, viewerSide) {
-  if (!hasExactKeys(own, ["required", "recorded", "requirements", "fixed_groups", "initial_units"])) {
+function validateOwnState(own, viewerSide, schema) {
+  const ownKeys = ["required", "recorded", "requirements", "fixed_groups", "initial_units"];
+  if (schema === "cna-local-hotseat-view/v2") ownKeys.push("initial_supplies");
+  if (!hasExactKeys(own, ownKeys)) {
     throw new Error("The selected side's setup details have an unsupported shape.");
   }
   if (!Array.isArray(own.requirements) || own.requirements.length > MAX_ITEMS ||
       !Array.isArray(own.fixed_groups) || own.fixed_groups.length > MAX_GROUPS ||
-      !Array.isArray(own.initial_units) || own.initial_units.length > MAX_ITEMS) {
+      !Array.isArray(own.initial_units) || own.initial_units.length > MAX_ITEMS ||
+      (schema === "cna-local-hotseat-view/v2" &&
+        (!Array.isArray(own.initial_supplies) || own.initial_supplies.length > MAX_ITEMS))) {
     throw new Error("The selected side's setup lists are invalid or too large.");
   }
 
@@ -112,18 +119,46 @@ function validateOwnState(own, viewerSide) {
     throw new Error("The selected side's initial units repeat an identifier.");
   }
 
+  const initialSupplies = schema === "cna-local-hotseat-view/v2"
+    ? own.initial_supplies.map((supply) => {
+      if (!hasExactKeys(supply, ["inventory_id", "kind", "location", "ammo_points", "fuel_points"])) {
+        throw new Error("An initial supply record has an unsupported shape.");
+      }
+      const ammoPoints = supply.ammo_points;
+      const fuelPoints = supply.fuel_points;
+      if (supply.kind !== "regular-supply-unit" ||
+          !Number.isSafeInteger(ammoPoints) || ammoPoints < 0 || ammoPoints > 40 ||
+          !Number.isSafeInteger(fuelPoints) || fuelPoints < 0 || fuelPoints > 60 ||
+          (ammoPoints === 0 && fuelPoints === 0)) {
+        throw new Error("An initial supply record has invalid stock values.");
+      }
+      return {
+        inventory_id: boundedId(supply.inventory_id, "supply inventory ID"),
+        kind: supply.kind,
+        location: boundedId(supply.location, "supply location"),
+        ammo_points: ammoPoints,
+        fuel_points: fuelPoints,
+      };
+    })
+    : [];
+  if (new Set(initialSupplies.map(({ inventory_id }) => inventory_id)).size !== initialSupplies.length) {
+    throw new Error("The selected side's initial supply records repeat an identifier.");
+  }
+
   const recorded = requirements.filter(({ recorded_value }) => recorded_value !== null).length;
   if (!boundedCount(own.required) || own.required !== requirements.length ||
       !boundedCount(own.recorded) || own.recorded !== recorded) {
     throw new Error("The selected side's setup counts do not match its listed requirements.");
   }
-  return {
+  const normalized = {
     required: own.required,
     recorded: own.recorded,
     requirements,
     fixed_groups: fixedGroups,
     initial_units: initialUnits,
   };
+  if (schema === "cna-local-hotseat-view/v2") normalized.initial_supplies = initialSupplies;
+  return normalized;
 }
 
 /** Validate and copy a deliberately small local hotseat handoff snapshot. */
@@ -134,14 +169,14 @@ export function parseHotseatSideView(value, requestedSide) {
   ])) {
     throw new Error("The selected file is not a supported hotseat-side snapshot.");
   }
-  if (value.schema !== HOTSEAT_VIEW_SCHEMA) throw new Error("This hotseat snapshot uses an unsupported version.");
+  if (!HOTSEAT_VIEW_SCHEMAS.has(value.schema)) throw new Error("This hotseat snapshot uses an unsupported version.");
   if (!SIDES.has(value.viewer_side) || value.viewer_side !== requestedSide) {
     throw new Error("The snapshot side does not match the explicit local handoff selection.");
   }
   if (value.phase !== "session.setup" || value.started !== false || value.start_eligible !== false) {
     throw new Error("This snapshot is not an incomplete, Start-blocked setup view.");
   }
-  const own = validateOwnState(value.own, requestedSide);
+  const own = validateOwnState(value.own, requestedSide, value.schema);
   const opponent = value.opponent_readiness;
   if (!hasExactKeys(opponent, ["required", "recorded", "complete"]) ||
       !boundedCount(opponent.required) || !boundedCount(opponent.recorded) ||
@@ -152,7 +187,7 @@ export function parseHotseatSideView(value, requestedSide) {
   }
 
   return {
-    schema: HOTSEAT_VIEW_SCHEMA,
+    schema: value.schema,
     viewer_side: requestedSide,
     phase: "session.setup",
     started: false,

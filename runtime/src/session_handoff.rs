@@ -23,7 +23,8 @@ use crate::phase_command::{
     reduce_phase_transition_event,
 };
 use crate::source_setup_contract::{
-    VerifiedInitialUnit, VerifiedSetupContract, VerifiedSetupHotseat, VerifiedSetupSelection,
+    VerifiedInitialSupply, VerifiedInitialUnit, VerifiedSetupContract, VerifiedSetupHotseat,
+    VerifiedSetupSelection,
 };
 use crate::{DurableCommandError, DurableEventStore, DurableTransactionReceipt};
 
@@ -90,6 +91,8 @@ pub struct SessionPolicy {
     setup_contract: Option<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     initial_units: Vec<VerifiedInitialUnit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    initial_supplies: Vec<VerifiedInitialSupply>,
 }
 
 impl SessionPolicy {
@@ -108,6 +111,7 @@ impl SessionPolicy {
             requirements,
             setup_contract: None,
             initial_units: Vec::new(),
+            initial_supplies: Vec::new(),
         };
         policy
             .validate()
@@ -200,6 +204,7 @@ impl SessionPolicy {
         let mut policy = Self::new([axis.clone(), cw], axis, requirements)?;
         policy.setup_contract = Some(contract.document().clone());
         policy.initial_units = contract.initial_units().to_vec();
+        policy.initial_supplies = contract.initial_supplies().to_vec();
         policy
             .validate()
             .map_err(EventLogError::InvariantRejected)?;
@@ -335,6 +340,11 @@ impl SessionPolicy {
             self.setup_contract.as_ref(),
             &self.requirements,
         )?;
+        validate_initial_supplies(
+            &self.initial_supplies,
+            self.setup_contract.as_ref(),
+            &self.requirements,
+        )?;
 
         let mut requirement_ids = BTreeSet::new();
         for requirement in &self.requirements {
@@ -383,11 +393,13 @@ fn validate_initial_units(
     let object = contract
         .as_object()
         .ok_or_else(|| "source setup contract must be an object".to_owned())?;
-    if object.get("schema_version").and_then(Value::as_u64) != Some(5)
-        || object
-            .get("initial_unit_state_schema_version")
-            .and_then(Value::as_u64)
-            != Some(1)
+    if !matches!(
+        object.get("schema_version").and_then(Value::as_u64),
+        Some(5 | 6)
+    ) || object
+        .get("initial_unit_state_schema_version")
+        .and_then(Value::as_u64)
+        != Some(1)
     {
         return Err("initial units require the verified source-unit schema".to_owned());
     }
@@ -468,6 +480,63 @@ fn validate_initial_units(
             return Err(
                 "source initial unit differs from its verified setup requirement".to_owned(),
             );
+        }
+    }
+    Ok(())
+}
+
+fn validate_initial_supplies(
+    supplies: &[VerifiedInitialSupply],
+    contract: Option<&Value>,
+    requirements: &[SetupRequirement],
+) -> Result<(), String> {
+    if supplies.is_empty() {
+        return Ok(());
+    }
+    let contract = contract
+        .and_then(Value::as_object)
+        .ok_or_else(|| "initial supply requires a source-verified setup contract".to_owned())?;
+    if contract.get("schema_version").and_then(Value::as_u64) != Some(6)
+        || contract
+            .get("initial_supply_state_schema_version")
+            .and_then(Value::as_u64)
+            != Some(1)
+    {
+        return Err("initial supply requires the verified starting-stock schema".to_owned());
+    }
+    let mut ids = BTreeSet::new();
+    let mut source_locations: BTreeMap<String, u32> = BTreeMap::new();
+    for supply in supplies {
+        let location = supply.location().as_str();
+        let expected_limit = if supply.place_kind() == "major-city" {
+            5
+        } else {
+            3
+        };
+        if !ids.insert(supply.inventory_id().to_owned())
+            || !matches!(supply.owner(), "axis" | "cw")
+            || supply.kind() != "regular-supply-unit"
+            || supply.ammo_points() > 40
+            || supply.fuel_points() > 60
+            || supply.ammo_points() == 0 && supply.fuel_points() == 0
+            || supply.supply_limit() != expected_limit
+            || !supply.is_bound_to_contract(contract)
+            || !requirements.iter().any(|requirement| {
+                requirement.owner.as_str() == supply.owner()
+                    && requirement
+                        .allowed_values
+                        .iter()
+                        .any(|value| value.as_str() == location)
+            })
+        {
+            return Err(
+                "initial supply does not match a verified owner and map location".to_owned(),
+            );
+        }
+        let count = source_locations.entry(location.to_owned()).or_default();
+        *count += 1;
+        if *count > expected_limit {
+            return Err("initial supply exceeds the source-verified location limit".to_owned());
         }
     }
     Ok(())
@@ -571,6 +640,7 @@ pub struct LocalHotseatOwnState {
     pub requirements: Vec<LocalHotseatRequirement>,
     pub fixed_groups: Vec<LocalHotseatFixedGroup>,
     pub initial_units: Vec<LocalHotseatInitialUnit>,
+    pub initial_supplies: Vec<LocalHotseatInitialSupply>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -596,6 +666,15 @@ pub struct LocalHotseatInitialUnit {
     pub unit_type: String,
     pub current_toe_points: u32,
     pub maximum_toe_points: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatInitialSupply {
+    pub inventory_id: String,
+    pub kind: String,
+    pub location: String,
+    pub ammo_points: u32,
+    pub fuel_points: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -709,6 +788,19 @@ impl SessionState {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let initial_supplies = self
+            .policy
+            .initial_supplies
+            .iter()
+            .filter(|supply| supply.owner() == viewer_side.as_str())
+            .map(|supply| LocalHotseatInitialSupply {
+                inventory_id: supply.inventory_id().to_owned(),
+                kind: supply.kind().to_owned(),
+                location: supply.location().as_str().to_owned(),
+                ammo_points: supply.ammo_points(),
+                fuel_points: supply.fuel_points(),
+            })
+            .collect();
         let own = LocalHotseatOwnState {
             required: own_requirements.len(),
             recorded: recorded_count(&own_requirements),
@@ -738,10 +830,11 @@ impl SessionState {
                 })
                 .collect(),
             initial_units,
+            initial_supplies,
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
-            schema: "cna-local-hotseat-view/v1",
+            schema: "cna-local-hotseat-view/v2",
             viewer_side: viewer_side.as_str().to_owned(),
             phase: self.phase.current().as_str().to_owned(),
             started: self.started,
@@ -1244,7 +1337,7 @@ fn validate_partial_setup_contract(
     }
     if matches!(
         object.get("schema_version").and_then(Value::as_u64),
-        Some(3..=5)
+        Some(3..=6)
     ) {
         return validate_hotseat_setup_contract(contract, object, requirements);
     }
@@ -1734,12 +1827,25 @@ fn validate_hotseat_setup_contract(
             == Some("cna.setup.two-side-fixed-selection-and-groups.v4")
         && object.contains_key("fixed_groups")
         && !object.contains_key("initial_unit_state_schema_version");
-    let is_current = schema_version == Some(5)
+    let is_v5_legacy = schema_version == Some(5)
         && object.get("contract_kind").and_then(Value::as_str)
             == Some("cna.setup.two-side-fixed-selection-groups-and-initial-units.v5")
         && object.contains_key("fixed_groups")
         && object
             .get("initial_unit_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(1)
+        && !object.contains_key("initial_supply_state_schema_version");
+    let is_current = schema_version == Some(6)
+        && object.get("contract_kind").and_then(Value::as_str)
+            == Some("cna.setup.two-side-fixed-selection-groups-initial-units-and-supply.v6")
+        && object.contains_key("fixed_groups")
+        && object
+            .get("initial_unit_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(1)
+        && object
+            .get("initial_supply_state_schema_version")
             .and_then(Value::as_u64)
             == Some(1);
     let legacy_keys = [
@@ -1765,7 +1871,7 @@ fn validate_hotseat_setup_contract(
         "coverage",
         "contract_sha256",
     ];
-    let current_keys = [
+    let v5_keys = [
         "schema_version",
         "contract_kind",
         "selection",
@@ -1778,14 +1884,30 @@ fn validate_hotseat_setup_contract(
         "coverage",
         "contract_sha256",
     ];
+    let current_keys = [
+        "schema_version",
+        "contract_kind",
+        "selection",
+        "mode_authority",
+        "content_bundle",
+        "source",
+        "side_inputs",
+        "fixed_groups",
+        "initial_unit_state_schema_version",
+        "initial_supply_state_schema_version",
+        "coverage",
+        "contract_sha256",
+    ];
     let expected_keys: &[&str] = if is_current {
         &current_keys
+    } else if is_v5_legacy {
+        &v5_keys
     } else if is_groups_legacy {
         &groups_legacy_keys
     } else {
         &legacy_keys
     };
-    let has_groups = is_groups_legacy || is_current;
+    let has_groups = is_groups_legacy || is_v5_legacy || is_current;
     if !(is_legacy || has_groups)
         || object.len() != expected_keys.len()
         || expected_keys.iter().any(|key| !object.contains_key(*key))

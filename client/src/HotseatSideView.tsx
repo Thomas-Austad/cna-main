@@ -137,6 +137,19 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
+              {snapshot.schema === "cna-local-hotseat-view/v2" && snapshot.own.initial_supplies.length > 0 && (
+                <>
+                  <h4>Opening supply stock</h4>
+                  <ul className="hotseat-view-list">
+                    {snapshot.own.initial_supplies.map((supply) => (
+                      <li key={supply.inventory_id}>
+                        <strong>{supply.inventory_id} · {supply.location}</strong>
+                        <span>{supply.kind} · Ammo {supply.ammo_points} · Fuel {supply.fuel_points}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </section>
             <section aria-labelledby="opponent-summary-title">
               <h3 id="opponent-summary-title">Other side · coarse readiness</h3>

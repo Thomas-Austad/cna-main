@@ -526,6 +526,175 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
             .as_array()
             .expect("current state carries the same immutable source roster")
     );
+    let initial_supplies = snapshot["initial_state"]["policy"]["initial_supplies"]
+        .as_array()
+        .expect("typed opening stock is persisted in the immutable setup policy");
+    let expected_initial_supplies = selection
+        .initial_supplies
+        .iter()
+        .map(|resolved| {
+            let mut typed = resolved.clone();
+            let object = typed.as_object_mut().expect("supply is an object");
+            let location = object
+                .remove("location_id")
+                .expect("resolved supply location ID");
+            object.insert("location".to_owned(), location);
+            typed
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        initial_supplies.as_slice(),
+        expected_initial_supplies.as_slice()
+    );
+    assert_eq!(initial_supplies.len(), 1);
+    assert_eq!(
+        initial_supplies,
+        snapshot["state"]["policy"]["initial_supplies"]
+            .as_array()
+            .expect("current state carries the same immutable opening stock")
+    );
+    let tampered_supply_save = temporary.path().join("tampered-initial-supply");
+    let tampered_supply_before = copy_with_snapshot_mutation(
+        &initial_bytes,
+        &snapshot_relative,
+        &tampered_supply_save,
+        |forged| {
+            let initial_fuel =
+                &mut forged["initial_state"]["policy"]["initial_supplies"][0]["fuel_points"];
+            let changed = initial_fuel
+                .as_u64()
+                .expect("supply fuel is numeric")
+                .saturating_sub(1);
+            *initial_fuel = Value::from(changed);
+            forged["state"]["policy"]["initial_supplies"][0]["fuel_points"] = Value::from(changed);
+        },
+    );
+    let conflicting_supply = invoke_hotseat(
+        &tampered_supply_save,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_failure_contains(
+        &conflicting_supply,
+        "saved setup policy differs from the requested immutable policy",
+    );
+    assert_eq!(
+        capture_tree(&tampered_supply_save).expect("capture after altered stock rejection"),
+        tampered_supply_before,
+        "altered opening stock must fail without rewriting the saved bytes"
+    );
+    let duplicate_supply_save = temporary.path().join("duplicated-initial-supply");
+    let duplicate_supply_before = copy_with_snapshot_mutation(
+        &initial_bytes,
+        &snapshot_relative,
+        &duplicate_supply_save,
+        |forged| {
+            let initial_policy = &mut forged["initial_state"]["policy"];
+            let stock = initial_policy["initial_supplies"][0].clone();
+            initial_policy["initial_supplies"]
+                .as_array_mut()
+                .expect("initial policy opening stock list")
+                .push(stock);
+            let current_policy = &mut forged["state"]["policy"];
+            let stock = current_policy["initial_supplies"][0].clone();
+            current_policy["initial_supplies"]
+                .as_array_mut()
+                .expect("current policy opening stock list")
+                .push(stock);
+        },
+    );
+    let duplicate_supply = invoke_hotseat(
+        &duplicate_supply_save,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_failure_contains(
+        &duplicate_supply,
+        "saved setup policy differs from the requested immutable policy",
+    );
+    assert_eq!(
+        capture_tree(&duplicate_supply_save).expect("capture after duplicate-stock rejection"),
+        duplicate_supply_before,
+        "duplicate opening stock must fail without rewriting the saved bytes"
+    );
+    let wrong_owner_save = temporary.path().join("wrong-owner-initial-supply");
+    let wrong_owner_before = copy_with_snapshot_mutation(
+        &initial_bytes,
+        &snapshot_relative,
+        &wrong_owner_save,
+        |forged| {
+            let actual_owner = forged["initial_state"]["policy"]["initial_supplies"][0]["owner"]
+                .as_str()
+                .expect("source-derived supply owner");
+            let wrong_owner = if actual_owner == "cw" { "axis" } else { "cw" };
+            forged["initial_state"]["policy"]["initial_supplies"][0]["owner"] =
+                Value::String(wrong_owner.to_owned());
+            forged["state"]["policy"]["initial_supplies"][0]["owner"] =
+                Value::String(wrong_owner.to_owned());
+        },
+    );
+    let wrong_owner_supply = invoke_hotseat(
+        &wrong_owner_save,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert!(!wrong_owner_supply.status.success());
+    assert_eq!(
+        capture_tree(&wrong_owner_save).expect("capture after wrong-owner rejection"),
+        wrong_owner_before,
+        "wrong-owner opening stock must fail without rewriting the saved bytes"
+    );
+    let stock = &initial_supplies[0];
+    let source_pointer = stock["source_pointer"]
+        .as_str()
+        .expect("source row pointer");
+    let source_index = source_pointer
+        .rsplit('/')
+        .next()
+        .expect("source pointer has row index")
+        .parse::<usize>()
+        .expect("source row index is numeric");
+    let scenario_path = contract_document["source"]["path"]
+        .as_str()
+        .expect("verified scenario source path");
+    let scenario_source: Value = serde_json::from_slice(
+        &fs::read(root.join("vendor/cna").join(scenario_path)).expect("read scenario source row"),
+    )
+    .expect("parse scenario source row");
+    let source_row = &scenario_source["abstractions"]["air_and_logistics"]["replaces"]
+        [stock["owner"].as_str().expect("supply owner")]["supply"][source_index];
+    assert_eq!(source_row["kind"].as_str(), Some("supply-unit"));
+    assert_eq!(source_row["count"].as_u64(), Some(1));
+    assert_eq!(source_row["ammo"], stock["ammo_points"]);
+    assert_eq!(source_row["fuel"], stock["fuel_points"]);
+    assert_eq!(stock["kind"].as_str(), Some("regular-supply-unit"));
+    assert_eq!(stock["place_id"], source_row["placement"]["place"]);
+    let places: Value = serde_json::from_slice(
+        &fs::read(root.join("vendor/cna/data/map/places.json"))
+            .expect("read pinned named-place catalog"),
+    )
+    .expect("parse named-place catalog");
+    let place = places["places"]
+        .as_array()
+        .expect("named places")
+        .iter()
+        .find(|place| place["id"] == stock["place_id"])
+        .expect("typed stock location maps to the named place");
+    assert_eq!(place["hex"], stock["location"]);
+    assert_eq!(place["kind"], stock["place_kind"]);
+    let stock_cell = verified_contract
+        .map_cells()
+        .iter()
+        .find(|cell| cell.id().as_str() == stock["location"].as_str().unwrap())
+        .expect("typed stock location is in the verified map");
+    assert_eq!(stock_cell.terrain(), stock["terrain"].as_str().unwrap());
+    assert_eq!(stock["supply_limit"].as_u64(), Some(3));
     let mut saw_understrength = false;
     for unit in initial_units {
         let unit_id = unit["state"]["runtime_id"]
@@ -795,8 +964,13 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         );
         assert_success(&output, "open side-scoped local hotseat view");
         let view_output = String::from_utf8_lossy(&output.stdout);
-        let view =
-            assert_hotseat_side_view(&view_output, &contract_document, initial_units, viewer_side);
+        let view = assert_hotseat_side_view(
+            &view_output,
+            &contract_document,
+            initial_units,
+            initial_supplies,
+            viewer_side,
+        );
         let client_view = validate_client_hotseat_view(root, &view_output, viewer_side);
         assert_eq!(
             client_view, view,
@@ -1350,6 +1524,7 @@ fn assert_hotseat_side_view(
     output: &str,
     contract: &Value,
     persisted_initial_units: &[Value],
+    persisted_initial_supplies: &[Value],
     viewer_side: &str,
 ) -> Value {
     let view: Value = serde_json::from_str(output.trim())
@@ -1378,7 +1553,7 @@ fn assert_hotseat_side_view(
         .map(str::to_owned)
         .collect()
     );
-    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v1"));
+    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v2"));
     assert_eq!(view["viewer_side"].as_str(), Some(viewer_side));
     assert_eq!(view["phase"].as_str(), Some("session.setup"));
     assert_eq!(
@@ -1388,7 +1563,8 @@ fn assert_hotseat_side_view(
             "recorded",
             "requirements",
             "fixed_groups",
-            "initial_units"
+            "initial_units",
+            "initial_supplies"
         ]
         .into_iter()
         .map(str::to_owned)
@@ -1574,6 +1750,56 @@ fn assert_hotseat_side_view(
             "side-scoped view must not reveal opponent unit identity, location, or strength"
         );
     }
+    let expected_own_supplies = persisted_initial_supplies
+        .iter()
+        .filter(|supply| supply["owner"].as_str() == Some(viewer_side))
+        .collect::<Vec<_>>();
+    let visible_own_supplies = view["own"]["initial_supplies"]
+        .as_array()
+        .expect("side view includes typed opening supply stock");
+    assert_eq!(visible_own_supplies.len(), expected_own_supplies.len());
+    for supply in expected_own_supplies {
+        let inventory_id = supply["inventory_id"]
+            .as_str()
+            .expect("typed stock identity");
+        let visible = visible_own_supplies
+            .iter()
+            .find(|visible| visible["inventory_id"].as_str() == Some(inventory_id))
+            .expect("own opening stock is visible after reopen");
+        assert_eq!(visible["kind"], supply["kind"]);
+        assert_eq!(visible["location"], supply["location"]);
+        assert_eq!(visible["ammo_points"], supply["ammo_points"]);
+        assert_eq!(visible["fuel_points"], supply["fuel_points"]);
+        assert_eq!(
+            object_keys(visible),
+            [
+                "inventory_id",
+                "kind",
+                "location",
+                "ammo_points",
+                "fuel_points"
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+        );
+    }
+    for supply in persisted_initial_supplies
+        .iter()
+        .filter(|supply| supply["owner"].as_str() == Some(other))
+    {
+        assert!(
+            !serialized.contains(supply["inventory_id"].as_str().expect("inventory ID")),
+            "side-scoped view must not reveal the other side's supply identity"
+        );
+        let location = supply["location"].as_str().expect("stock location");
+        if !own_allowed_values.contains(&location) && !own_group_locations.contains(&location) {
+            assert!(
+                !serialized.contains(location),
+                "side-scoped view must not reveal an opponent-only stock location"
+            );
+        }
+    }
     assert!(view["opponent_readiness"]["required"].as_u64().is_some());
     assert!(view["opponent_readiness"]["recorded"].as_u64().is_some());
     assert_eq!(
@@ -1658,6 +1884,7 @@ struct HotseatSelection {
     other_scenario: String,
     mode: String,
     requirements: Vec<HotseatRequirement>,
+    initial_supplies: Vec<Value>,
 }
 
 fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection {
@@ -1700,6 +1927,35 @@ fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection 
         let contract: Value =
             serde_json::from_slice(&fs::read(output).expect("read produced hotseat contract"))
                 .expect("parse hotseat contract");
+        let resolved = Command::new(&interpreter)
+            .current_dir(root.join("vendor/cna"))
+            .env_remove("PYTHONPATH")
+            .env_remove("PYTHONHOME")
+            .arg(&verifier)
+            .arg("verify-hotseat")
+            .arg("--scenario")
+            .arg(scenario_id)
+            .arg("--mode")
+            .arg("land-only")
+            .arg("--contract")
+            .arg(output)
+            .arg("--resolve-map-cells")
+            .arg("--json")
+            .output()
+            .expect("resolve current verified hotseat contract");
+        if !resolved.status.success() {
+            continue;
+        }
+        let resolved: Value =
+            serde_json::from_slice(&resolved.stdout).expect("parse resolved hotseat contract");
+        let initial_supplies = resolved["initial_supplies"]["units"]
+            .as_array()
+            .expect("typed initial supply array")
+            .clone();
+        if initial_supplies.is_empty() {
+            continue;
+        }
+        assert_eq!(initial_supplies.len(), 1);
         let mut requirements = Vec::new();
         for side in ["axis", "cw"] {
             for requirement in contract["side_inputs"][side]["requirements"]
@@ -1740,6 +1996,7 @@ fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection 
             other_scenario,
             mode: "land-only".to_owned(),
             requirements,
+            initial_supplies,
         };
     }
     panic!("the validated public catalog has no compatible direct two-side selection");
@@ -1878,6 +2135,7 @@ fn produce_first_public_inherited_hotseat(
                 other_scenario,
                 mode: "land-only".to_owned(),
                 requirements,
+                initial_supplies: Vec::new(),
             },
             inherited_requirement_id,
         );
@@ -2354,6 +2612,51 @@ fn capture_tree(root: &Path) -> io::Result<BTreeMap<PathBuf, Vec<u8>>> {
     let mut files = BTreeMap::new();
     capture_tree_inner(root, root, &mut files)?;
     Ok(files)
+}
+
+fn copy_with_snapshot_mutation(
+    source: &BTreeMap<PathBuf, Vec<u8>>,
+    snapshot_relative: &Path,
+    destination: &Path,
+    mutate: impl FnOnce(&mut Value),
+) -> BTreeMap<PathBuf, Vec<u8>> {
+    for (relative, bytes) in source {
+        let path = destination.join(relative);
+        fs::create_dir_all(path.parent().expect("captured path has parent"))
+            .expect("create tampered save parent");
+        fs::write(path, bytes).expect("copy disposable save");
+    }
+    let generation_relative = snapshot_relative
+        .parent()
+        .expect("snapshot is inside a generation")
+        .to_path_buf();
+    let generation_path = destination.join(&generation_relative);
+    let mut snapshot: Value = serde_json::from_slice(
+        &fs::read(generation_path.join("snapshot.json")).expect("read copied snapshot"),
+    )
+    .expect("parse copied snapshot");
+    mutate(&mut snapshot);
+    snapshot["state_hash"] = Value::String(
+        canonical_state_hash(&snapshot["state"]).expect("rehash altered current state"),
+    );
+    let version = snapshot["version"].as_u64().expect("snapshot version");
+    let digest = canonical_state_hash(&snapshot).expect("rehash altered snapshot");
+    let suffix = digest.strip_prefix("sha256:").expect("canonical SHA-256");
+    let new_generation_name = format!("save-{version:020}-{suffix}");
+    let new_generation_path = destination.join(&new_generation_name);
+    fs::rename(&generation_path, &new_generation_path)
+        .expect("publish the altered generation in a disposable save");
+    fs::write(
+        new_generation_path.join("snapshot.json"),
+        serde_json::to_vec(&snapshot).expect("encode altered snapshot"),
+    )
+    .expect("write altered snapshot");
+    fs::write(
+        new_generation_path.join("COMMITTED"),
+        format!("format=1\nversion={version}\ndigest={digest}\n"),
+    )
+    .expect("write matching commit marker");
+    capture_tree(destination).expect("capture rehashed tampered save")
 }
 
 fn capture_tree_inner(

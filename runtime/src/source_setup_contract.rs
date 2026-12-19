@@ -24,10 +24,14 @@ const CONTRACT_VERSION: u64 = 1;
 const CONTRACT_KIND: &str = "cna.setup.fixed-single-unit.v1";
 const SELECTION_CONTRACT_VERSION: u64 = 2;
 const SELECTION_CONTRACT_KIND: &str = "cna.setup.direct-fixed-single-unit-selection.v2";
-const HOTSEAT_CONTRACT_VERSION: u64 = 5;
+const HOTSEAT_CONTRACT_VERSION: u64 = 6;
 const HOTSEAT_CONTRACT_KIND: &str =
-    "cna.setup.two-side-fixed-selection-groups-and-initial-units.v5";
+    "cna.setup.two-side-fixed-selection-groups-initial-units-and-supply.v6";
 const HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION: u64 = 1;
+const HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 1;
+const LEGACY_HOTSEAT_V5_VERSION: u64 = 5;
+const LEGACY_HOTSEAT_V5_KIND: &str =
+    "cna.setup.two-side-fixed-selection-groups-and-initial-units.v5";
 const LEGACY_HOTSEAT_V4_VERSION: u64 = 4;
 const LEGACY_HOTSEAT_V4_KIND: &str = "cna.setup.two-side-fixed-selection-and-groups.v4";
 const LEGACY_HOTSEAT_V3_VERSION: u64 = 3;
@@ -113,7 +117,9 @@ pub struct VerifiedSetupHotseat {
     bundle_identity: BundleIdentity,
     map_cells: Vec<VerifiedMapCell>,
     initial_unit_state_schema_version: Option<u64>,
+    initial_supply_state_schema_version: Option<u64>,
     initial_units: Vec<VerifiedInitialUnit>,
+    initial_supplies: Vec<VerifiedInitialSupply>,
 }
 
 /// A typed map cell resolved from the same verified content bundle as a
@@ -194,6 +200,98 @@ struct VerifiedInitialUnitSource {
     characteristics_sha256: String,
 }
 
+/// One source-derived opening regular-supply counter. It remains separate
+/// from combat-unit state and holds only its authored starting stock/location.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VerifiedInitialSupply {
+    inventory_id: String,
+    owner: String,
+    kind: String,
+    location: HexId,
+    place_id: String,
+    place_kind: String,
+    terrain: String,
+    ammo_points: u32,
+    fuel_points: u32,
+    supply_limit: u32,
+    source_pointer: String,
+    source: VerifiedInitialSupplySource,
+}
+
+impl VerifiedInitialSupply {
+    pub(crate) fn inventory_id(&self) -> &str {
+        &self.inventory_id
+    }
+
+    pub(crate) fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    pub(crate) fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    pub(crate) fn location(&self) -> &HexId {
+        &self.location
+    }
+
+    pub(crate) fn place_kind(&self) -> &str {
+        &self.place_kind
+    }
+
+    pub(crate) fn ammo_points(&self) -> u32 {
+        self.ammo_points
+    }
+
+    pub(crate) fn fuel_points(&self) -> u32 {
+        self.fuel_points
+    }
+
+    pub(crate) fn supply_limit(&self) -> u32 {
+        self.supply_limit
+    }
+
+    pub(crate) fn is_bound_to_contract(&self, contract: &serde_json::Map<String, Value>) -> bool {
+        let Some(source) = contract.get("source") else {
+            return false;
+        };
+        let Some(scenario_path) = source.get("path").and_then(Value::as_str) else {
+            return false;
+        };
+        let Some(scenario_sha256) = source.get("sha256").and_then(Value::as_str) else {
+            return false;
+        };
+        let Some(index_text) = self.source_pointer.strip_prefix(&format!(
+            "/abstractions/air_and_logistics/replaces/{}/supply/",
+            self.owner
+        )) else {
+            return false;
+        };
+        let Ok(index) = index_text.parse::<usize>() else {
+            return false;
+        };
+        self.inventory_id == format!("starting-supply-{}-replaces-{index}-1", self.owner)
+            && self.source.scenario_path == scenario_path
+            && self.source.scenario_sha256 == scenario_sha256
+            && self.source.places_path == "data/map/places.json"
+            && is_lower_hex(&self.source.places_sha256, 64)
+            && self.source.map_path == "data/map/hexes.json"
+            && is_lower_hex(&self.source.map_sha256, 64)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerifiedInitialSupplySource {
+    scenario_path: String,
+    scenario_sha256: String,
+    places_path: String,
+    places_sha256: String,
+    map_path: String,
+    map_sha256: String,
+}
+
 impl VerifiedInitialUnit {
     pub(crate) fn state(&self) -> &UnitState {
         &self.state
@@ -259,8 +357,16 @@ impl VerifiedSetupHotseat {
         self.initial_unit_state_schema_version
     }
 
+    pub fn initial_supply_state_schema_version(&self) -> Option<u64> {
+        self.initial_supply_state_schema_version
+    }
+
     pub(crate) fn initial_units(&self) -> &[VerifiedInitialUnit] {
         &self.initial_units
+    }
+
+    pub(crate) fn initial_supplies(&self) -> &[VerifiedInitialSupply] {
+        &self.initial_supplies
     }
 
     pub(crate) fn document(&self) -> &Value {
@@ -516,6 +622,8 @@ struct HotseatContractDocument {
     fixed_groups: Option<HotseatFixedGroups>,
     #[serde(default)]
     initial_unit_state_schema_version: Option<u64>,
+    #[serde(default)]
+    initial_supply_state_schema_version: Option<u64>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -526,6 +634,7 @@ struct HotseatVerificationEnvelope {
     contract: Value,
     map: HotseatMapResolution,
     initial_units: HotseatInitialUnitsResolution,
+    initial_supplies: HotseatInitialSuppliesResolution,
 }
 
 #[derive(Debug, Deserialize)]
@@ -594,6 +703,35 @@ struct HotseatInitialUnitSourceDocument {
     oa_sha256: String,
     characteristics_path: String,
     characteristics_sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatInitialSuppliesResolution {
+    schema_version: u64,
+    scenario_id: String,
+    mode: String,
+    contract_sha256: String,
+    bundle_id: String,
+    complete: bool,
+    units: Vec<HotseatInitialSupplyDocument>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatInitialSupplyDocument {
+    inventory_id: String,
+    owner: String,
+    kind: String,
+    location_id: String,
+    place_id: String,
+    place_kind: String,
+    terrain: String,
+    ammo_points: u32,
+    fuel_points: u32,
+    supply_limit: u32,
+    source_pointer: String,
+    source: VerifiedInitialSupplySource,
 }
 
 #[derive(Debug, Deserialize)]
@@ -817,6 +955,11 @@ pub fn verify_setup_hotseat_contract(
     verified.map_cells = validate_hotseat_map_resolution(envelope.map, &verified)?;
     verified.initial_units =
         validate_hotseat_initial_units(envelope.initial_units, &verified, &verified.map_cells)?;
+    verified.initial_supplies = validate_hotseat_initial_supplies(
+        envelope.initial_supplies,
+        &verified,
+        &verified.map_cells,
+    )?;
     Ok(verified)
 }
 
@@ -969,6 +1112,135 @@ fn validate_hotseat_initial_units(
         });
     }
     Ok(verified_units)
+}
+
+fn validate_hotseat_initial_supplies(
+    resolution: HotseatInitialSuppliesResolution,
+    contract: &VerifiedSetupHotseat,
+    map_cells: &[VerifiedMapCell],
+) -> Result<Vec<VerifiedInitialSupply>, String> {
+    if resolution.scenario_id != contract.scenario_id
+        || resolution.mode != contract.mode
+        || resolution.contract_sha256 != contract.contract_sha256
+        || resolution.bundle_id != contract.bundle_identity.bundle_id()
+        || resolution.complete
+    {
+        return Err("hotseat starting-supply binding or coverage mismatch".to_owned());
+    }
+    match contract.initial_supply_state_schema_version {
+        None if resolution.schema_version == 0 && resolution.units.is_empty() => {
+            return Ok(Vec::new());
+        }
+        Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
+            if resolution.schema_version == HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION => {}
+        _ => return Err("hotseat starting-supply schema is unsupported".to_owned()),
+    }
+
+    let source = contract
+        .document
+        .get("source")
+        .ok_or_else(|| "hotseat starting-supply source binding is absent".to_owned())?;
+    let expected_source_path = scenario_source_path(&contract.scenario_id)?;
+    let expected_source_sha = source
+        .get("sha256")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "hotseat starting-supply source digest is absent".to_owned())?;
+    let mut ids = BTreeSet::new();
+    let mut source_rows = BTreeSet::new();
+    let mut location_counts: BTreeMap<String, (u32, u32)> = BTreeMap::new();
+    let mut supplies = Vec::with_capacity(resolution.units.len());
+
+    for unit in resolution.units {
+        let pointer_prefix = format!(
+            "/abstractions/air_and_logistics/replaces/{}/supply/",
+            unit.owner
+        );
+        let index_text = unit
+            .source_pointer
+            .strip_prefix(&pointer_prefix)
+            .ok_or_else(|| "starting-supply source pointer is malformed".to_owned())?;
+        let index = index_text
+            .parse::<usize>()
+            .map_err(|_| "starting-supply source pointer is malformed".to_owned())?;
+        let expected_id = format!("starting-supply-{}-replaces-{index}-1", unit.owner);
+        let side_is_verified = contract.selections.iter().any(|selection| {
+            selection.side.as_str() == unit.owner
+                && selection
+                    .requirements
+                    .iter()
+                    .any(|requirement| requirement.location_id == unit.location_id)
+        }) || contract.groups.iter().any(|group| {
+            group.side.as_str() == unit.owner && group.location_id == unit.location_id
+        });
+        let location = HexId::new(unit.location_id.clone())
+            .map_err(|error| format!("starting-supply location is invalid: {error}"))?;
+        let cell = map_cells
+            .iter()
+            .find(|cell| cell.id == location)
+            .ok_or_else(|| "starting-supply location is absent from the verified map".to_owned())?;
+        let expected_limit = if unit.place_kind == "major-city" {
+            5
+        } else {
+            3
+        };
+        if !matches!(unit.owner.as_str(), "axis" | "cw")
+            || !side_is_verified
+            || !ids.insert(unit.inventory_id.clone())
+            || !source_rows.insert(unit.source_pointer.clone())
+            || unit.inventory_id != expected_id
+            || unit.kind != "regular-supply-unit"
+            || !is_valid_place_id(&unit.place_id)
+            || !matches!(
+                unit.place_kind.as_str(),
+                "major-city" | "village" | "bir" | "oasis" | "feature"
+            )
+            || unit.terrain != cell.terrain
+            || unit.ammo_points > 40
+            || unit.fuel_points > 60
+            || unit.ammo_points == 0 && unit.fuel_points == 0
+            || unit.supply_limit != expected_limit
+            || unit.source.scenario_path != expected_source_path
+            || unit.source.scenario_sha256 != expected_source_sha
+            || unit.source.places_path != "data/map/places.json"
+            || !is_lower_hex(&unit.source.places_sha256, 64)
+            || unit.source.map_path != "data/map/hexes.json"
+            || !is_lower_hex(&unit.source.map_sha256, 64)
+        {
+            return Err("starting-supply entry does not match its verified source row".to_owned());
+        }
+        let (count, limit) = location_counts
+            .entry(unit.location_id.clone())
+            .or_insert((0, unit.supply_limit));
+        if *limit != unit.supply_limit {
+            return Err("starting-supply location has conflicting capacity facts".to_owned());
+        }
+        *count += 1;
+        if *count > *limit {
+            return Err("starting-supply location exceeds its verified unit limit".to_owned());
+        }
+        supplies.push(VerifiedInitialSupply {
+            inventory_id: unit.inventory_id,
+            owner: unit.owner,
+            kind: unit.kind,
+            location,
+            place_id: unit.place_id,
+            place_kind: unit.place_kind,
+            terrain: unit.terrain,
+            ammo_points: unit.ammo_points,
+            fuel_points: unit.fuel_points,
+            supply_limit: unit.supply_limit,
+            source_pointer: unit.source_pointer,
+            source: unit.source,
+        });
+    }
+    Ok(supplies)
+}
+
+fn is_valid_place_id(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 fn requirement_side<'a>(
@@ -1374,12 +1646,20 @@ fn validate_hotseat_contract_document(
         && parsed.contract_kind == LEGACY_HOTSEAT_V4_KIND
         && parsed.fixed_groups.is_some()
         && parsed.initial_unit_state_schema_version.is_none();
+    let is_legacy_v5 = parsed.schema_version == LEGACY_HOTSEAT_V5_VERSION
+        && parsed.contract_kind == LEGACY_HOTSEAT_V5_KIND
+        && parsed.fixed_groups.is_some()
+        && parsed.initial_unit_state_schema_version
+            == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION)
+        && parsed.initial_supply_state_schema_version.is_none();
     let is_current = parsed.schema_version == HOTSEAT_CONTRACT_VERSION
         && parsed.contract_kind == HOTSEAT_CONTRACT_KIND
         && parsed.fixed_groups.is_some()
         && parsed.initial_unit_state_schema_version
-            == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION);
-    if !(is_legacy_v3 || is_legacy_v4 || is_current)
+            == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION)
+        && parsed.initial_supply_state_schema_version
+            == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION);
+    if !(is_legacy_v3 || is_legacy_v4 || is_legacy_v5 || is_current)
         || parsed.selection.scenario_id != scenario_id
         || parsed.selection.mode != mode
     {
@@ -1597,7 +1877,9 @@ fn validate_hotseat_contract_document(
         bundle_identity,
         map_cells: Vec::new(),
         initial_unit_state_schema_version: parsed.initial_unit_state_schema_version,
+        initial_supply_state_schema_version: parsed.initial_supply_state_schema_version,
         initial_units: Vec::new(),
+        initial_supplies: Vec::new(),
     })
 }
 

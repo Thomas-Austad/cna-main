@@ -6,7 +6,8 @@ one-level inherited block whose parent bytes are bound into the partial coverage
 Schema v3 binds both side selections to one scenario and a product-scope-validated
 module mode. Schema v4 adds directly authored fixed multi-unit rows as one atomic
 setup fact. Schema v5 adds a narrowly source-derived projection for supported
-explicit understrength marks. No schema establishes that the whole scenario
+explicit understrength marks; v6 adds a separately typed, source-derived
+opening supply-stock projection. No schema establishes that the whole scenario
 setup is valid or ready to start.
 """
 
@@ -35,9 +36,16 @@ CONTRACT_SCHEMA_VERSION = 1
 CONTRACT_KIND = "cna.setup.fixed-single-unit.v1"
 SELECTION_CONTRACT_SCHEMA_VERSION = 2
 SELECTION_CONTRACT_KIND = "cna.setup.direct-fixed-single-unit-selection.v2"
-HOTSEAT_CONTRACT_SCHEMA_VERSION = 5
-HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-groups-and-initial-units.v5"
+HOTSEAT_CONTRACT_SCHEMA_VERSION = 6
+HOTSEAT_CONTRACT_KIND = (
+    "cna.setup.two-side-fixed-selection-groups-initial-units-and-supply.v6"
+)
 HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION = 1
+HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 1
+LEGACY_HOTSEAT_V5_SCHEMA_VERSION = 5
+LEGACY_HOTSEAT_V5_KIND = (
+    "cna.setup.two-side-fixed-selection-groups-and-initial-units.v5"
+)
 LEGACY_HOTSEAT_V4_SCHEMA_VERSION = 4
 LEGACY_HOTSEAT_V4_KIND = "cna.setup.two-side-fixed-selection-and-groups.v4"
 LEGACY_HOTSEAT_CONTRACT_SCHEMA_VERSION = 3
@@ -874,6 +882,7 @@ def _derive_hotseat_contract(
         "schema_version": HOTSEAT_CONTRACT_SCHEMA_VERSION,
         "contract_kind": HOTSEAT_CONTRACT_KIND,
         "initial_unit_state_schema_version": HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION,
+        "initial_supply_state_schema_version": HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
         "selection": selected,
         "mode_authority": mode_authority,
         "content_bundle": first["content_bundle"],
@@ -1338,18 +1347,19 @@ def _derive_initial_unit_projection(
 def _resolve_hotseat_initial_units(
     contract: dict[str, Any], bundle: dict[str, Any], root: Path
 ) -> dict[str, Any]:
-    """Resolve the narrow, fully source-backed initial-unit subset for v5."""
+    """Resolve the narrow, fully source-backed initial-unit subset."""
     contract_sha = contract.get("contract_sha256")
     selection = contract.get("selection")
     if (
-        contract.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        contract.get("schema_version")
+        not in {HOTSEAT_CONTRACT_SCHEMA_VERSION, LEGACY_HOTSEAT_V5_SCHEMA_VERSION}
         or contract.get("initial_unit_state_schema_version")
         != HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION
         or not isinstance(selection, dict)
         or not isinstance(contract_sha, str)
     ):
         raise SetupContractError(
-            "initial-unit state requires the current hotseat contract"
+            "initial-unit state requires a verified hotseat contract"
         )
 
     try:
@@ -1498,13 +1508,314 @@ def _resolve_hotseat_initial_units(
     }
 
 
+def _resolve_hotseat_initial_supplies(
+    contract: dict[str, Any], bundle: dict[str, Any], root: Path
+) -> dict[str, Any]:
+    """Resolve only unambiguous fixed, single-unit Land-only supply rows.
+
+    This intentionally leaves pooled, grouped, ranged, off-map, dummy, and
+    multi-unit rows unresolved. It is an immutable opening inventory, not a
+    supply-use or convoy operation.
+    """
+    selection = contract.get("selection")
+    contract_sha = contract.get("contract_sha256")
+    if (
+        contract.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or contract.get("initial_supply_state_schema_version")
+        != HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
+        or not isinstance(selection, dict)
+        or not isinstance(contract_sha, str)
+    ):
+        return {
+            "schema_version": HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+            "scenario_id": selection.get("scenario_id")
+            if isinstance(selection, dict)
+            else "",
+            "mode": selection.get("mode") if isinstance(selection, dict) else "",
+            "contract_sha256": contract_sha if isinstance(contract_sha, str) else "",
+            "bundle_id": bundle.get("bundle_id", ""),
+            "complete": False,
+            "units": [],
+        }
+
+    if selection.get("mode") != "land-only":
+        return {
+            "schema_version": HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+            "scenario_id": selection["scenario_id"],
+            "mode": selection["mode"],
+            "contract_sha256": contract_sha,
+            "bundle_id": bundle["bundle_id"],
+            "complete": False,
+            "units": [],
+        }
+
+    scenario_path = str(contract["source"]["path"])
+    scenario_bytes, scenario_ledger = _verified_bundle_bytes(
+        bundle, root, scenario_path, "selected scenario source"
+    )
+    scenario = _strict_json_bytes(scenario_bytes, "selected scenario source")
+    abstractions = scenario.get("abstractions")
+    block = (
+        abstractions.get("air_and_logistics")
+        if isinstance(abstractions, dict)
+        else None
+    )
+    if not isinstance(block, dict) or "CNA1979:60.92" not in block.get("sources", []):
+        return {
+            "schema_version": HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+            "scenario_id": selection["scenario_id"],
+            "mode": selection["mode"],
+            "contract_sha256": contract_sha,
+            "bundle_id": bundle["bundle_id"],
+            "complete": False,
+            "units": [],
+        }
+
+    replacement = block.get("replaces")
+    added = block.get("adds", {})
+    cw_replacement = replacement.get("cw") if isinstance(replacement, dict) else None
+    cw_added = added.get("cw") if isinstance(added, dict) else {}
+    replacement_rows = (
+        cw_replacement.get("supply") if isinstance(cw_replacement, dict) else None
+    )
+    added_rows = cw_added.get("supply", []) if isinstance(cw_added, dict) else None
+    if not isinstance(replacement_rows, list) or not isinstance(added_rows, list):
+        raise SetupContractError("Land-only Commonwealth supply rows are malformed")
+
+    named_places = _verified_single_cell_named_places(bundle, root)
+    map_places_bytes, places_ledger = _verified_bundle_bytes(
+        bundle, root, MAP_PLACES_PATH, "bundle-bound named place catalog"
+    )
+    map_hexes_bytes, map_ledger = _verified_bundle_bytes(
+        bundle, root, MAP_HEXES_PATH, "bundle-bound map hex catalog"
+    )
+    place_document = _strict_json_bytes(
+        map_places_bytes, "bundle-bound named place catalog"
+    )
+    hex_document = _strict_json_bytes(map_hexes_bytes, "bundle-bound map hex catalog")
+    places_by_id = {row["id"]: row for row in place_document["places"]}
+    hexes_by_id = {row["id"]: row for row in hex_document["hexes"]}
+
+    candidates: list[tuple[int, dict[str, Any], str, dict[str, Any]]] = []
+    for index, row in enumerate(replacement_rows):
+        if not isinstance(row, dict):
+            raise SetupContractError("Land-only Commonwealth supply row is malformed")
+        placement = row.get("placement")
+        if (
+            row.get("kind") == "supply-unit"
+            and row.get("count") == 1
+            and not isinstance(row.get("count"), bool)
+            and isinstance(row.get("ammo"), int)
+            and not isinstance(row.get("ammo"), bool)
+            and isinstance(row.get("fuel"), int)
+            and not isinstance(row.get("fuel"), bool)
+            and row["ammo"] >= 0
+            and row["ammo"] <= 40
+            and row["fuel"] >= 0
+            and row["fuel"] <= 60
+            and (row["ammo"] > 0 or row["fuel"] > 0)
+            and set(row) == {"placement", "kind", "count", "ammo", "fuel"}
+            and isinstance(placement, dict)
+            and set(placement) == {"place"}
+            and isinstance(placement["place"], str)
+        ):
+            place_id = placement["place"]
+            resolved = named_places.get(place_id)
+            place = places_by_id.get(place_id)
+            if resolved is None or place is None or place.get("hexes") is not None:
+                continue
+            candidates.append((index, row, place_id, place))
+
+    # Do not choose among several source rows. The supported path is a single
+    # source-authored one-counter row whose same-side stock occupancy is exact.
+    if len(candidates) != 1:
+        return {
+            "schema_version": HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+            "scenario_id": selection["scenario_id"],
+            "mode": selection["mode"],
+            "contract_sha256": contract_sha,
+            "bundle_id": bundle["bundle_id"],
+            "complete": False,
+            "units": [],
+        }
+
+    index, row, place_id, place = candidates[0]
+    _place_name, location_id = named_places[place_id]
+    cell = hexes_by_id.get(location_id)
+    if (
+        not isinstance(cell, dict)
+        or cell.get("id") != location_id
+        or cell.get("sheet") != location_id[0]
+        or location_id not in _hotseat_fixed_hex_ids(contract)
+        or place.get("hex") != location_id
+        or not isinstance(place.get("kind"), str)
+        or not isinstance(cell.get("terrain"), str)
+    ):
+        return {
+            "schema_version": HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+            "scenario_id": selection["scenario_id"],
+            "mode": selection["mode"],
+            "contract_sha256": contract_sha,
+            "bundle_id": bundle["bundle_id"],
+            "complete": False,
+            "units": [],
+        }
+
+    limit = 5 if place["kind"] == "major-city" else 3
+    occupied = 1
+    for rows in (replacement_rows, added_rows):
+        for other_index, other in enumerate(rows):
+            if rows is replacement_rows and other_index == index:
+                continue
+            if not isinstance(other, dict) or other.get("kind") not in {
+                "supply-unit",
+                "dummy-supply-unit",
+            }:
+                continue
+            other_count = other.get("count")
+            if (
+                not isinstance(other_count, int)
+                or isinstance(other_count, bool)
+                or other_count < 1
+            ):
+                return {
+                    "schema_version": HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+                    "scenario_id": selection["scenario_id"],
+                    "mode": selection["mode"],
+                    "contract_sha256": contract_sha,
+                    "bundle_id": bundle["bundle_id"],
+                    "complete": False,
+                    "units": [],
+                }
+            placement = other.get("placement")
+            if not isinstance(placement, dict):
+                return {
+                    "schema_version": HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+                    "scenario_id": selection["scenario_id"],
+                    "mode": selection["mode"],
+                    "contract_sha256": contract_sha,
+                    "bundle_id": bundle["bundle_id"],
+                    "complete": False,
+                    "units": [],
+                }
+            if set(placement) == {"place"} and isinstance(placement["place"], str):
+                other_place = places_by_id.get(placement["place"])
+                if other_place is None:
+                    return {
+                        "schema_version": HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+                        "scenario_id": selection["scenario_id"],
+                        "mode": selection["mode"],
+                        "contract_sha256": contract_sha,
+                        "bundle_id": bundle["bundle_id"],
+                        "complete": False,
+                        "units": [],
+                    }
+                other_place_hexes = other_place.get("hexes", [other_place.get("hex")])
+                if not isinstance(other_place_hexes, list) or any(
+                    not isinstance(hex_id, str) for hex_id in other_place_hexes
+                ):
+                    return {
+                        "schema_version": HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+                        "scenario_id": selection["scenario_id"],
+                        "mode": selection["mode"],
+                        "contract_sha256": contract_sha,
+                        "bundle_id": bundle["bundle_id"],
+                        "complete": False,
+                        "units": [],
+                    }
+                if location_id in other_place_hexes:
+                    occupied += other_count
+            elif set(placement) == {"hexes"} and isinstance(placement["hexes"], list):
+                if location_id in placement["hexes"]:
+                    occupied += other_count
+            elif (
+                set(placement) == {"box"}
+                or isinstance(placement.get("sheets"), list)
+                and location_id[0] not in placement["sheets"]
+            ):
+                continue
+            else:
+                return {
+                    "schema_version": HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+                    "scenario_id": selection["scenario_id"],
+                    "mode": selection["mode"],
+                    "contract_sha256": contract_sha,
+                    "bundle_id": bundle["bundle_id"],
+                    "complete": False,
+                    "units": [],
+                }
+    if occupied > limit:
+        return {
+            "schema_version": HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+            "scenario_id": selection["scenario_id"],
+            "mode": selection["mode"],
+            "contract_sha256": contract_sha,
+            "bundle_id": bundle["bundle_id"],
+            "complete": False,
+            "units": [],
+        }
+
+    supply_id = f"starting-supply-cw-replaces-{index}-1"
+    pointer = f"/abstractions/air_and_logistics/replaces/cw/supply/{index}"
+    return {
+        "schema_version": HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+        "scenario_id": selection["scenario_id"],
+        "mode": selection["mode"],
+        "contract_sha256": contract_sha,
+        "bundle_id": bundle["bundle_id"],
+        "complete": False,
+        "units": [
+            {
+                "inventory_id": supply_id,
+                "owner": "cw",
+                "kind": "regular-supply-unit",
+                "location_id": location_id,
+                "place_id": place_id,
+                "place_kind": place["kind"],
+                "terrain": cell["terrain"],
+                "ammo_points": row["ammo"],
+                "fuel_points": row["fuel"],
+                "supply_limit": limit,
+                "source_pointer": pointer,
+                "source": {
+                    "scenario_path": scenario_path,
+                    "scenario_sha256": scenario_ledger["sha256"],
+                    "places_path": MAP_PLACES_PATH,
+                    "places_sha256": places_ledger["sha256"],
+                    "map_path": MAP_HEXES_PATH,
+                    "map_sha256": map_ledger["sha256"],
+                },
+            }
+        ],
+    }
+
+
+def _legacy_hotseat_v5_contract(contract_v6: dict[str, Any]) -> dict[str, Any]:
+    """Reconstruct the exact v5 contract for read-only legacy sessions."""
+    if (
+        contract_v6.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or contract_v6.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v6")
+    body = {
+        key: value for key, value in contract_v6.items() if key != "contract_sha256"
+    }
+    body.pop("initial_supply_state_schema_version", None)
+    body["schema_version"] = LEGACY_HOTSEAT_V5_SCHEMA_VERSION
+    body["contract_kind"] = LEGACY_HOTSEAT_V5_KIND
+    body["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(body)
+    )
+    return body
+
+
 def _legacy_hotseat_v4_contract(contract_v5: dict[str, Any]) -> dict[str, Any]:
     """Reconstruct the prior v4 contract for read-only legacy sessions."""
     if (
-        contract_v5.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
-        or contract_v5.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+        contract_v5.get("schema_version") != LEGACY_HOTSEAT_V5_SCHEMA_VERSION
+        or contract_v5.get("contract_kind") != LEGACY_HOTSEAT_V5_KIND
     ):
-        raise SetupContractError("current hotseat contract is not schema v5")
+        raise SetupContractError("legacy hotseat contract is not schema v5")
     body = {
         key: value for key, value in contract_v5.items() if key != "contract_sha256"
     }
@@ -1866,7 +2177,7 @@ def main(argv: list[str] | None = None) -> int:
                 contract, _bundle = _produce_hotseat_from_project(selection)
                 _write_contract(args.out, contract, ROOT)
                 print(
-                    "Produced schema v5 partial two-side setup contract; "
+                    f"Produced schema v{HOTSEAT_CONTRACT_SCHEMA_VERSION} partial two-side setup contract; "
                     f"mode={selection.mode}; "
                     f"axis_requirements={contract['coverage']['by_side']['axis']['supported_rows']}; "
                     f"cw_requirements={contract['coverage']['by_side']['cw']['supported_rows']}; "
@@ -1880,13 +2191,19 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
-                previous_v5, _previous_bundle = _produce_hotseat_from_project(
-                    selection, include_named_places=False
+                previous_v5_named = _legacy_hotseat_v5_contract(computed)
+                previous_v6_without_named, _previous_bundle = (
+                    _produce_hotseat_from_project(selection, include_named_places=False)
                 )
-                legacy_v4 = _legacy_hotseat_v4_contract(previous_v5)
+                previous_v5_without_named = _legacy_hotseat_v5_contract(
+                    previous_v6_without_named
+                )
+                legacy_v4 = _legacy_hotseat_v4_contract(previous_v5_without_named)
                 legacy_v3 = _legacy_hotseat_v3_contract(legacy_v4)
-                if submitted == previous_v5:
-                    verified = previous_v5
+                if submitted == previous_v5_named:
+                    verified = previous_v5_named
+                elif submitted == previous_v5_without_named:
+                    verified = previous_v5_without_named
                 elif submitted == legacy_v4:
                     verified = legacy_v4
                 elif submitted == legacy_v3:
@@ -1897,7 +2214,10 @@ def main(argv: list[str] | None = None) -> int:
                     )
             if args.resolve_map_cells:
                 cells, map_record = _resolve_hotseat_map_cells(verified, bundle, ROOT)
-                if verified["schema_version"] == HOTSEAT_CONTRACT_SCHEMA_VERSION:
+                if verified["schema_version"] in {
+                    HOTSEAT_CONTRACT_SCHEMA_VERSION,
+                    LEGACY_HOTSEAT_V5_SCHEMA_VERSION,
+                }:
                     initial_units = _resolve_hotseat_initial_units(
                         verified, bundle, ROOT
                     )
@@ -1908,6 +2228,20 @@ def main(argv: list[str] | None = None) -> int:
                         "mode": selection.mode,
                         "contract_sha256": verified["contract_sha256"],
                         "bundle_id": bundle["bundle_id"],
+                        "units": [],
+                    }
+                if verified["schema_version"] == HOTSEAT_CONTRACT_SCHEMA_VERSION:
+                    initial_supplies = _resolve_hotseat_initial_supplies(
+                        verified, bundle, ROOT
+                    )
+                else:
+                    initial_supplies = {
+                        "schema_version": 0,
+                        "scenario_id": selection.scenario_id,
+                        "mode": selection.mode,
+                        "contract_sha256": verified["contract_sha256"],
+                        "bundle_id": bundle["bundle_id"],
+                        "complete": False,
                         "units": [],
                     }
                 result = {
@@ -1922,6 +2256,7 @@ def main(argv: list[str] | None = None) -> int:
                         "cells": cells,
                     },
                     "initial_units": initial_units,
+                    "initial_supplies": initial_supplies,
                 }
                 if args.json:
                     print(json.dumps(result, sort_keys=True, separators=(",", ":")))
