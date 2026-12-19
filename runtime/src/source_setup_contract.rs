@@ -202,6 +202,10 @@ impl VerifiedInitialUnit {
         self.characteristics.maximum_toe_points
     }
 
+    pub(crate) fn unit_type(&self) -> &str {
+        &self.characteristics.unit_type
+    }
+
     pub(crate) fn current_toe_points(&self) -> u32 {
         self.strength.current_toe_points
     }

@@ -1,5 +1,14 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-19 (P07-01 side-scoped local hotseat view)
+
+- Baseline public `main`: `ce800c03847432f157d22cc61c3207d2125082b9`, exact-SHA Windows and Ubuntu CI run `50445317585` passed before this change. This work used a fresh public worktree; no private game worktree or save was accessed.
+- The source check did not establish a general terrain-legality predicate for a fixed opening placement. `vendor/cna/rules/scenarios/00-reading-scenarios.md` §59.2 describes starting placements and their authored setup forms; the terrain effects chart is applied by movement rules §§8.31–8.37, and the stacking ceiling in §9.14 is checked at the end of movement segments. No setup terrain check was added and no rule case was marked implemented.
+- Implemented the permitted alternative from the #86 blocker: compiled `source-hotseat-view` requires an explicit `--viewer-side axis|cw`, reopens/replays the source-bound session, re-verifies the supplied contract against the immutable saved policy, and returns the selected side's own setup requirements, fixed groups and supported typed initial units. For the other side it emits only required/recorded/complete counts. The local view is a handoff filter, not authentication. It is read-only, has no default side, does not change Start eligibility, and does not claim a playable board.
+- The compiled integration test exercises both sides after a fresh-process reopen, confirms only the selected side's typed unit/group/requirement detail is present, checks coarse-only opposing readiness and output shape, rejects missing/invalid side selection, and verifies unchanged save bytes. Runtime checks: `cargo test --locked --offline --manifest-path runtime/Cargo.toml` (**27 passed**); `cargo clippy --locked --offline --manifest-path runtime/Cargo.toml --all-targets -- -D warnings`; `cargo fmt --all --manifest-path runtime/Cargo.toml -- --check`; and compiled `cna-headless --self-test` passed. The focused side-view integration also passed independently.
+- Repository checks passed: traceability, SPI trace audit, rights inventory, content bundle, scenario manifest, backlog source/structure validation, and `git diff --check`. Python `pytest` and Ruff are unavailable in this local environment and were not installed. Exact-SHA Windows/Ubuntu CI and the #86 evidence comment remain pending until the reviewed change is pushed.
+- Detailed scope, commands and limitations: `docs/evidence/P07-01-local-hotseat-view-2026-12-19.md`. Issue #86 remains open; no setup-terrain legality, complete initialization, Start, or playability acceptance is claimed.
+
 ## Current checkpoint — 2026-12-19 (P07-01 typed initial-unit projection)
 
 - Baseline public `main`: `8e79ae1f0d07caabc2648fb69b3ca942cba53346`. The source-bound hotseat path already validated fixed placement requirements and map cells, but did not retain a typed initial unit.

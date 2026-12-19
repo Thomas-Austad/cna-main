@@ -499,6 +499,7 @@ struct HotseatSessionArguments {
     contract_path: PathBuf,
     scenario_id: String,
     mode: String,
+    viewer_side: Option<SetupSide>,
     requirement_id: Option<String>,
     request_id: Option<String>,
     expected_version: Option<u64>,
@@ -541,6 +542,7 @@ fn run_source_hotseat_bound(arguments: &[String]) -> Result<(), Box<dyn std::err
     match options.action.as_str() {
         "source-hotseat-init" => hotseat_initialize(&options, &policy, &contract),
         "source-hotseat-open" => hotseat_open(&options, &policy, &contract),
+        "source-hotseat-view" => hotseat_view(&options, &policy, &contract),
         "source-hotseat-record" => hotseat_record(&options, &policy, &contract),
         "source-hotseat-start" => hotseat_start(&options, &policy),
         _ => unreachable!("source-hotseat action was validated"),
@@ -556,6 +558,7 @@ fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArgumen
     let mut contract_path = None;
     let mut scenario_id = None;
     let mut mode = None;
+    let mut viewer_side = None;
     let mut requirement_id = None;
     let mut request_id = None;
     let mut expected_version = None;
@@ -582,6 +585,14 @@ fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArgumen
                 flag,
             )?,
             "--mode" => set_once(&mut mode, next_value(arguments, &mut index, flag)?, flag)?,
+            "--viewer-side" => {
+                let parsed = match next_value(arguments, &mut index, flag)?.as_str() {
+                    "axis" => SetupSide::Axis,
+                    "cw" => SetupSide::Commonwealth,
+                    _ => return Err(invalid_input("--viewer-side must be axis or cw")),
+                };
+                set_once(&mut viewer_side, parsed, flag)?;
+            }
             "--requirement-id" => set_once(
                 &mut requirement_id,
                 next_value(arguments, &mut index, flag)?,
@@ -622,6 +633,7 @@ fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArgumen
         contract_path: contract_path.ok_or_else(|| invalid_input("--contract is required"))?,
         scenario_id: scenario_id.ok_or_else(|| invalid_input("--scenario is required"))?,
         mode: mode.ok_or_else(|| invalid_input("--mode is required"))?,
+        viewer_side,
         requirement_id,
         request_id,
         expected_version,
@@ -637,12 +649,24 @@ fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::
         || options.actor.is_some()
         || options.value.is_some();
     match options.action.as_str() {
-        "source-hotseat-init" | "source-hotseat-open" if has_command_args => Err(invalid_input(
-            "source-hotseat init/open do not accept command-only options",
-        )),
+        "source-hotseat-init" | "source-hotseat-open"
+            if has_command_args || options.viewer_side.is_some() =>
+        {
+            Err(invalid_input(
+                "source-hotseat init/open do not accept command-only options",
+            ))
+        }
         "source-hotseat-init" | "source-hotseat-open" => Ok(()),
+        "source-hotseat-view" if has_command_args => Err(invalid_input(
+            "source-hotseat-view accepts only an explicit --viewer-side",
+        )),
+        "source-hotseat-view" if options.viewer_side.is_none() => Err(invalid_input(
+            "source-hotseat-view requires explicit --viewer-side axis|cw; no side is assumed",
+        )),
+        "source-hotseat-view" => Ok(()),
         "source-hotseat-record" => {
-            if options.requirement_id.is_none()
+            if options.viewer_side.is_some()
+                || options.requirement_id.is_none()
                 || options.request_id.is_none()
                 || options.expected_version.is_none()
                 || options.actor.is_none()
@@ -655,7 +679,8 @@ fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::
             Ok(())
         }
         "source-hotseat-start" => {
-            if options.requirement_id.is_some()
+            if options.viewer_side.is_some()
+                || options.requirement_id.is_some()
                 || options.request_id.is_none()
                 || options.expected_version.is_none()
                 || options.actor.is_some()
@@ -668,7 +693,7 @@ fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::
             Ok(())
         }
         _ => Err(invalid_input(
-            "unsupported source-hotseat action; expected source-hotseat-init/open/record/start",
+            "unsupported source-hotseat action; expected source-hotseat-init/open/view/record/start",
         )),
     }
 }
@@ -963,6 +988,27 @@ fn hotseat_open(
     let (store, snapshot) = load_session_store(&repository, policy)?;
     ensure_snapshot_matches(&store, snapshot.json())?;
     print_hotseat_status("opened", store.store(), snapshot.digest(), contract)?;
+    Ok(())
+}
+
+fn hotseat_view(
+    options: &HotseatSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupHotseat,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let (store, snapshot) = load_session_store(&repository, policy)?;
+    ensure_snapshot_matches(&store, snapshot.json())?;
+    let viewer_side = options
+        .viewer_side
+        .ok_or_else(|| invalid_input("source-hotseat-view requires explicit --viewer-side"))?;
+    let viewer = SessionToken::new(viewer_side.as_str())?;
+    let view = store
+        .store()
+        .state()
+        .local_hotseat_side_view(&viewer, contract)
+        .map_err(invalid_input)?;
+    println!("{}", serde_json::to_string(&view)?);
     Ok(())
 }
 
@@ -1270,6 +1316,6 @@ pub(super) fn print_usage() {
         "source-bound selection: session source-selection-init|source-selection-open --save-dir DIR --contract FILE --scenario ID --side axis|cw; source-selection-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX; source-selection-start adds --request-id ID --expected-version N and is refused for partial contract v2."
     );
     eprintln!(
-        "source-bound hotseat: session source-hotseat-init|source-hotseat-open --save-dir DIR --contract FILE --scenario ID --mode land-only|land-air|land-logistics|land-air-logistics; source-hotseat-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX; source-hotseat-start adds --request-id ID --expected-version N and is refused for partial contract v3."
+        "source-bound hotseat: session source-hotseat-init|source-hotseat-open --save-dir DIR --contract FILE --scenario ID --mode land-only|land-air|land-logistics|land-air-logistics; source-hotseat-view requires --viewer-side axis|cw; source-hotseat-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX; source-hotseat-start adds --request-id ID --expected-version N and is refused for partial contract v5."
     );
 }

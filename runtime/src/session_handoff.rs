@@ -551,6 +551,59 @@ pub struct SessionState {
     first_order: Option<FirstOrderResult>,
 }
 
+/// A read-only local hotseat view. The caller explicitly selects the side;
+/// this filters the returned data but is not player authentication.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatSideView {
+    pub viewer_side: String,
+    pub phase: String,
+    pub started: bool,
+    pub start_eligible: bool,
+    pub own: LocalHotseatOwnState,
+    pub opponent_readiness: CoarseSetupReadiness,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatOwnState {
+    pub required: usize,
+    pub recorded: usize,
+    pub requirements: Vec<LocalHotseatRequirement>,
+    pub fixed_groups: Vec<LocalHotseatFixedGroup>,
+    pub initial_units: Vec<LocalHotseatInitialUnit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatRequirement {
+    pub id: String,
+    pub allowed_values: Vec<String>,
+    pub recorded_value: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatFixedGroup {
+    pub id: String,
+    pub location: String,
+    pub unit_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatInitialUnit {
+    pub unit_id: String,
+    pub side: String,
+    pub nation: String,
+    pub location: String,
+    pub unit_type: String,
+    pub current_toe_points: u32,
+    pub maximum_toe_points: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CoarseSetupReadiness {
+    pub required: usize,
+    pub recorded: usize,
+    pub complete: bool,
+}
+
 impl SessionState {
     pub fn new(policy: SessionPolicy) -> Result<Self, EventLogError> {
         let machine = SessionMachine::new(&policy)?;
@@ -592,6 +645,112 @@ impl SessionState {
 
     pub fn acting_order(&self) -> Option<&[SessionToken; 2]> {
         self.first_order.as_ref().map(|result| &result.acting_order)
+    }
+
+    /// Return one side's own validated setup details plus only coarse
+    /// progress for the other side. `contract` must be the freshly verified
+    /// contract used to reopen this state. The explicit viewer selection is
+    /// a local hotseat handoff filter, not an authentication boundary.
+    pub fn local_hotseat_side_view(
+        &self,
+        viewer_side: &SessionToken,
+        contract: &VerifiedSetupHotseat,
+    ) -> Result<LocalHotseatSideView, String> {
+        if self.policy.setup_contract.as_ref() != Some(contract.document()) {
+            return Err("side view contract does not match the saved hotseat policy".to_owned());
+        }
+        if !self.policy.sides.contains(viewer_side) {
+            return Err("viewer side is not declared by the saved hotseat policy".to_owned());
+        }
+        let opponent_side = self
+            .policy
+            .sides
+            .iter()
+            .find(|side| *side != viewer_side)
+            .ok_or_else(|| "saved hotseat policy has no opposing side".to_owned())?;
+
+        let requirements_for = |side: &SessionToken| {
+            self.policy
+                .requirements
+                .iter()
+                .filter(|requirement| &requirement.owner == side)
+                .collect::<Vec<_>>()
+        };
+        let own_requirements = requirements_for(viewer_side);
+        let opponent_requirements = requirements_for(opponent_side);
+        let recorded_count = |requirements: &[&SetupRequirement]| {
+            requirements
+                .iter()
+                .filter(|requirement| self.records.contains_key(&requirement.id))
+                .count()
+        };
+        let initial_units = self
+            .policy
+            .initial_units
+            .iter()
+            .filter(|unit| unit.state().side().as_str() == viewer_side.as_str())
+            .map(|unit| {
+                let state = unit.state();
+                let UnitLocation::At(LocationNode::Hex(hex)) = state.location() else {
+                    return Err(
+                        "validated initial unit has an unsupported location in side view"
+                            .to_owned(),
+                    );
+                };
+                Ok(LocalHotseatInitialUnit {
+                    unit_id: state.runtime_id().as_str().to_owned(),
+                    side: state.side().as_str().to_owned(),
+                    nation: state.nation().as_str().to_owned(),
+                    location: hex.as_str().to_owned(),
+                    unit_type: unit.unit_type().to_owned(),
+                    current_toe_points: unit.current_toe_points(),
+                    maximum_toe_points: unit.maximum_toe_points(),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let own = LocalHotseatOwnState {
+            required: own_requirements.len(),
+            recorded: recorded_count(&own_requirements),
+            requirements: own_requirements
+                .iter()
+                .map(|requirement| LocalHotseatRequirement {
+                    id: requirement.id.as_str().to_owned(),
+                    allowed_values: requirement
+                        .allowed_values
+                        .iter()
+                        .map(|value| value.as_str().to_owned())
+                        .collect(),
+                    recorded_value: self
+                        .records
+                        .get(&requirement.id)
+                        .map(|record| record.value.as_str().to_owned()),
+                })
+                .collect(),
+            fixed_groups: contract
+                .groups()
+                .iter()
+                .filter(|group| group.side().as_str() == viewer_side.as_str())
+                .map(|group| LocalHotseatFixedGroup {
+                    id: group.id().to_owned(),
+                    location: group.location_id().to_owned(),
+                    unit_ids: group.unit_ids().to_vec(),
+                })
+                .collect(),
+            initial_units,
+        };
+        let opponent_recorded = recorded_count(&opponent_requirements);
+        Ok(LocalHotseatSideView {
+            viewer_side: viewer_side.as_str().to_owned(),
+            phase: self.phase.current().as_str().to_owned(),
+            started: self.started,
+            start_eligible: self.policy.is_start_eligible(),
+            own,
+            opponent_readiness: CoarseSetupReadiness {
+                required: opponent_requirements.len(),
+                recorded: opponent_recorded,
+                complete: opponent_recorded == opponent_requirements.len(),
+            },
+        })
     }
 }
 

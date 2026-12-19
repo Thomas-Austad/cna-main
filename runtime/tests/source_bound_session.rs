@@ -768,6 +768,59 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         accepted_bytes
     );
 
+    let missing_viewer = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &[],
+    );
+    assert_failure_contains(
+        &missing_viewer,
+        "requires explicit --viewer-side axis|cw; no side is assumed",
+    );
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after view without an explicit side"),
+        accepted_bytes,
+        "a missing viewer side must not select a default or mutate the save"
+    );
+
+    for viewer_side in ["axis", "cw"] {
+        let output = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-view",
+            &viewer_side_arguments(viewer_side),
+        );
+        assert_success(&output, "open side-scoped local hotseat view");
+        let view_output = String::from_utf8_lossy(&output.stdout);
+        let view =
+            assert_hotseat_side_view(&view_output, &contract_document, initial_units, viewer_side);
+        assert_eq!(view["own"]["recorded"].as_u64(), Some(1));
+        assert_eq!(view["opponent_readiness"]["recorded"].as_u64(), Some(1));
+        assert_eq!(view["started"].as_bool(), Some(false));
+        assert_eq!(view["start_eligible"].as_bool(), Some(false));
+        assert_eq!(
+            capture_tree(&save_dir).expect("capture after read-only side view"),
+            accepted_bytes,
+            "side-scoped reopen must not rewrite save bytes"
+        );
+    }
+
+    let invalid_viewer = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("both"),
+    );
+    assert_failure_contains(&invalid_viewer, "--viewer-side must be axis or cw");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after invalid viewer side"),
+        accepted_bytes
+    );
+
     let duplicate = invoke_hotseat(
         &save_dir,
         &contract_path,
@@ -1125,6 +1178,241 @@ fn assert_hotseat_output_redacted(output: &str, contract: &Value) {
             }
         }
     }
+}
+
+fn assert_hotseat_side_view(
+    output: &str,
+    contract: &Value,
+    persisted_initial_units: &[Value],
+    viewer_side: &str,
+) -> Value {
+    let view: Value = serde_json::from_str(output.trim())
+        .expect("compiled side view emits one structured JSON projection");
+    let other = other_side(viewer_side);
+    let object_keys = |value: &Value| {
+        value
+            .as_object()
+            .expect("view component is an object")
+            .keys()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(
+        object_keys(&view),
+        [
+            "viewer_side",
+            "phase",
+            "started",
+            "start_eligible",
+            "own",
+            "opponent_readiness",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+    );
+    assert_eq!(view["viewer_side"].as_str(), Some(viewer_side));
+    assert_eq!(view["phase"].as_str(), Some("session.setup"));
+    assert_eq!(
+        object_keys(&view["own"]),
+        [
+            "required",
+            "recorded",
+            "requirements",
+            "fixed_groups",
+            "initial_units"
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+    );
+    assert_eq!(
+        object_keys(&view["opponent_readiness"]),
+        ["required", "recorded", "complete"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    );
+
+    let own_contract_requirements = contract["side_inputs"][viewer_side]["requirements"]
+        .as_array()
+        .expect("own requirements exist in verified contract");
+    let opponent_contract_requirements = contract["side_inputs"][other]["requirements"]
+        .as_array()
+        .expect("opponent requirements exist in verified contract");
+    let own_contract_groups = contract["fixed_groups"]["by_side"][viewer_side]
+        .as_array()
+        .expect("own fixed groups exist in verified contract");
+    let opponent_contract_groups = contract["fixed_groups"]["by_side"][other]
+        .as_array()
+        .expect("opponent fixed groups exist in verified contract");
+    let own_requirements = view["own"]["requirements"]
+        .as_array()
+        .expect("side view includes own setup requirements");
+    assert_eq!(
+        own_requirements.len(),
+        own_contract_requirements.len() + own_contract_groups.len()
+    );
+    for requirement in own_contract_requirements {
+        let id = requirement["id"].as_str().expect("own requirement ID");
+        let visible = own_requirements
+            .iter()
+            .find(|visible| visible["id"].as_str() == Some(id))
+            .expect("own requirement is visible to its side");
+        assert!(visible["allowed_values"].as_array().is_some_and(|values| {
+            values
+                .iter()
+                .any(|value| value.as_str() == requirement["location"]["id"].as_str())
+        }));
+        assert_eq!(
+            object_keys(visible),
+            ["id", "allowed_values", "recorded_value"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        );
+    }
+    let own_groups = view["own"]["fixed_groups"]
+        .as_array()
+        .expect("side view includes own validated groups");
+    assert_eq!(own_groups.len(), own_contract_groups.len());
+    for group in own_contract_groups {
+        let id = group["id"].as_str().expect("own fixed group ID");
+        let visible = own_groups
+            .iter()
+            .find(|visible| visible["id"].as_str() == Some(id))
+            .expect("own fixed group is visible to its side");
+        assert_eq!(visible["location"], group["location"]["id"]);
+        assert_eq!(visible["unit_ids"], group["unit_ids"]);
+        assert_eq!(
+            object_keys(visible),
+            ["id", "location", "unit_ids"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        );
+    }
+    let serialized =
+        serde_json::to_string(&view).expect("serialize side view for redaction checks");
+    let own_group_locations = own_groups
+        .iter()
+        .filter_map(|group| group["location"].as_str())
+        .collect::<Vec<_>>();
+    let own_allowed_values = own_requirements
+        .iter()
+        .filter_map(|requirement| requirement["allowed_values"].as_array())
+        .flat_map(|values| values.iter().filter_map(Value::as_str))
+        .collect::<Vec<_>>();
+    for requirement in opponent_contract_requirements {
+        for secret in [
+            requirement["id"].as_str().expect("opponent requirement ID"),
+            requirement["unit_id"].as_str().expect("opponent unit ID"),
+        ] {
+            assert!(
+                !serialized.contains(secret),
+                "side-scoped view must not reveal opponent requirement or unit identity"
+            );
+        }
+        let location = requirement["location"]["id"]
+            .as_str()
+            .expect("opponent requirement location");
+        if !own_allowed_values.contains(&location) && !own_group_locations.contains(&location) {
+            assert!(
+                !serialized.contains(location),
+                "side-scoped view must not reveal an opponent-only requirement location"
+            );
+        }
+    }
+    for group in opponent_contract_groups {
+        assert!(
+            !serialized.contains(group["id"].as_str().expect("opponent group ID")),
+            "side-scoped view must not reveal opponent group identity"
+        );
+        let location = group["location"]["id"]
+            .as_str()
+            .expect("opponent group location");
+        if !own_group_locations.contains(&location) && !own_allowed_values.contains(&location) {
+            assert!(
+                !serialized.contains(location),
+                "side-scoped view must not reveal an opponent-only location"
+            );
+        }
+        for unit in group["unit_ids"]
+            .as_array()
+            .expect("opponent group members")
+        {
+            assert!(
+                !serialized.contains(unit.as_str().expect("opponent group member")),
+                "side-scoped view must not reveal opponent group members"
+            );
+        }
+    }
+    let expected_own_units = persisted_initial_units
+        .iter()
+        .filter(|unit| unit["state"]["side"].as_str() == Some(viewer_side))
+        .collect::<Vec<_>>();
+    let visible_own_units = view["own"]["initial_units"]
+        .as_array()
+        .expect("side view includes typed own initial units");
+    assert_eq!(visible_own_units.len(), expected_own_units.len());
+    let expected_opponent_units = persisted_initial_units
+        .iter()
+        .filter(|unit| unit["state"]["side"].as_str() == Some(other))
+        .collect::<Vec<_>>();
+    for unit in &expected_own_units {
+        let unit_id = unit["state"]["runtime_id"]
+            .as_str()
+            .expect("own typed unit ID");
+        let visible = visible_own_units
+            .iter()
+            .find(|visible| visible["unit_id"].as_str() == Some(unit_id))
+            .expect("own typed unit is visible after reopen");
+        assert_eq!(
+            visible["location"],
+            unit["state"]["location"]["location"]["id"]
+        );
+        assert_eq!(visible["side"], unit["state"]["side"]);
+        assert_eq!(visible["nation"], unit["state"]["nation"]);
+        assert_eq!(
+            visible["current_toe_points"],
+            unit["strength"]["current_toe_points"]
+        );
+        assert_eq!(
+            visible["maximum_toe_points"],
+            unit["characteristics"]["maximum_toe_points"]
+        );
+        assert_eq!(
+            object_keys(visible),
+            [
+                "unit_id",
+                "side",
+                "nation",
+                "location",
+                "unit_type",
+                "current_toe_points",
+                "maximum_toe_points",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+        );
+    }
+    for unit in expected_opponent_units {
+        let unit_id = unit["state"]["runtime_id"]
+            .as_str()
+            .expect("opponent typed unit ID");
+        assert!(
+            !serialized.contains(unit_id),
+            "side-scoped view must not reveal opponent unit identity, location, or strength"
+        );
+    }
+    assert!(view["opponent_readiness"]["required"].as_u64().is_some());
+    assert!(view["opponent_readiness"]["recorded"].as_u64().is_some());
+    assert_eq!(
+        view["opponent_readiness"]["complete"].as_bool(),
+        Some(false)
+    );
+    view
 }
 
 struct MultiSelection {
@@ -1668,6 +1956,10 @@ fn start_arguments(request: &str, version: u64) -> Vec<String> {
         version.to_string(),
     ]
     .into()
+}
+
+fn viewer_side_arguments(side: &str) -> Vec<String> {
+    ["--viewer-side".to_owned(), side.to_owned()].into()
 }
 
 fn other_side(side: &str) -> &'static str {
