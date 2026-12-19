@@ -226,12 +226,6 @@ impl SessionPolicy {
         &self.requirements
     }
 
-    /// Source-verified typed initial units available to the private setup
-    /// runtime. These are intentionally not included in hotseat status output.
-    pub(crate) fn initial_units(&self) -> &[VerifiedInitialUnit] {
-        &self.initial_units
-    }
-
     pub fn fingerprint(&self) -> Result<String, EventLogError> {
         canonical_state_hash(self)
     }
@@ -1089,7 +1083,7 @@ fn validate_partial_setup_contract(
     }
     if matches!(
         object.get("schema_version").and_then(Value::as_u64),
-        Some(3 | 4 | 5)
+        Some(3..=5)
     ) {
         return validate_hotseat_setup_contract(contract, object, requirements);
     }
