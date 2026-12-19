@@ -42,7 +42,7 @@ fn compiled_source_bound_record_reverifies_pins_replays_and_never_starts_partial
         &contract_path,
         &selection,
         "source-record",
-        &record_arguments("wrong-owner", 0, &wrong_owner, &selection.value),
+        &record_arguments("wrong-owner", 0, wrong_owner, &selection.value),
     );
     assert_failure_contains(&invalid_owner, "does not own setup requirement");
     assert_eq!(
