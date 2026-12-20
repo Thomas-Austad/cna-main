@@ -270,7 +270,7 @@ test("v10 offers only verified own-side together-supply locations and prepares a
   }, "cw"), /inventory count is inconsistent/);
 });
 
-test("v10 accepts only an offered complete Cairo distribution and prepares a typed command", () => {
+test("v10 accepts only an offered complete city distribution and prepares a typed command", () => {
   const requirementId = "synthetic-cairo-supply";
   const locationOptions = ["E1730", "E1829", "E1830", "E1930", "E1931"];
   const distributionOptions = ["E1730x3", "E1730x2.E1829x1"];

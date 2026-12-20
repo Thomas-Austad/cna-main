@@ -3496,12 +3496,18 @@ fn validate_player_supply_groups(
         return Err("player supply group coverage is malformed or Start-eligible".to_owned());
     }
     let is_target = scenario_id == "scenario:grazianis-offensive" && mode == "land-only";
+    let previous_city_groups = current_groups && document.groups.len() == 2;
+    let complete_current_groups = current_groups && document.groups.len() == 3;
     let expected_count = if !is_target {
         0
     } else if legacy_together {
         1
-    } else {
+    } else if previous_city_groups {
         2
+    } else if complete_current_groups {
+        3
+    } else {
+        usize::MAX
     };
     if document.groups.len() != expected_count {
         return Err("player supply groups do not match the verified selection".to_owned());
@@ -3545,11 +3551,23 @@ fn validate_player_supply_groups(
                     "setup.cw.supply.adds.1.cairo-distribution",
                     "/abstractions/air_and_logistics/adds/cw/supply/1",
                     vec!["CNA1979:60.92", "CNA1979:59.2", "CNA1979:32.11", "R-189"],
-                    current_groups
-                        && index == 1
+                    (previous_city_groups || complete_current_groups)
+                        && index == if previous_city_groups { 1 } else { 2 }
                         && group.placement == serde_json::json!({"place": "cairo"})
                         && group.location_options == cairo_cells.map(str::to_owned).to_vec()
                         && group.distribution_options == cairo_supply_distribution_options(),
+                )
+            } else if group.source_pointer == "/abstractions/air_and_logistics/adds/cw/supply/0" {
+                let alexandria_cells = ["E3613", "E3714"];
+                (
+                    "setup.cw.supply.adds.0.alexandria-distribution",
+                    "/abstractions/air_and_logistics/adds/cw/supply/0",
+                    vec!["CNA1979:60.92", "CNA1979:59.2", "CNA1979:32.11", "R-189"],
+                    complete_current_groups
+                        && index == 1
+                        && group.placement == serde_json::json!({"hexes": ["E3613", "E3714"]})
+                        && group.location_options == alexandria_cells.map(str::to_owned).to_vec()
+                        && group.distribution_options == alexandria_supply_distribution_options(),
                 )
             } else {
                 return Err("player supply group has an unsupported source pointer".to_owned());
@@ -3560,7 +3578,8 @@ fn validate_player_supply_groups(
             || group.count != 3
             || group.ammo_points != 40
             || (group.fuel_points != 30
-                && !(expected_pointer == "/abstractions/air_and_logistics/adds/cw/supply/1"
+                && !(expected_pointer
+                    .starts_with("/abstractions/air_and_logistics/adds/cw/supply/")
                     && group.fuel_points == 60))
             || !options_valid
             || group.source.scenario_path != scenario_source.path
@@ -3597,6 +3616,14 @@ fn validate_player_supply_groups(
 }
 
 pub(crate) fn cairo_supply_distribution_options() -> Vec<String> {
+    city_supply_distribution_options(&["E1730", "E1829", "E1830", "E1930", "E1931"], 3)
+}
+
+pub(crate) fn alexandria_supply_distribution_options() -> Vec<String> {
+    city_supply_distribution_options(&["E3613", "E3714"], 3)
+}
+
+fn city_supply_distribution_options(cells: &[&str], count: u32) -> Vec<String> {
     fn append(
         cells: &[&str],
         index: usize,
@@ -3625,9 +3652,8 @@ pub(crate) fn cairo_supply_distribution_options() -> Vec<String> {
         }
     }
 
-    let cells = ["E1730", "E1829", "E1830", "E1930", "E1931"];
     let mut options = Vec::new();
-    append(&cells, 0, 3, &mut Vec::new(), &mut options);
+    append(cells, 0, count, &mut Vec::new(), &mut options);
     options.sort();
     options
 }

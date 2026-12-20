@@ -1397,7 +1397,7 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     )
     contract, bundle = setup_contract._produce_hotseat_from_project(selection)
     groups = contract["player_supply_groups"]["groups"]
-    assert len(groups) == 2
+    assert len(groups) == 3
     group = next(
         item
         for item in groups
@@ -1475,6 +1475,28 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     assert "D3813" in expected
     assert "D3814" not in expected
 
+    alexandria = next(
+        item
+        for item in groups
+        if item["requirement_id"] == "setup.cw.supply.adds.0.alexandria-distribution"
+    )
+    alexandria_cells = ["E3613", "E3714"]
+    assert (
+        alexandria["source_pointer"]
+        == "/abstractions/air_and_logistics/adds/cw/supply/0"
+    )
+    assert alexandria["placement"] == {"hexes": alexandria_cells}
+    assert alexandria["location_options"] == alexandria_cells
+    assert alexandria["distribution_options"] == [
+        "E3613x1.E3714x2",
+        "E3613x2.E3714x1",
+        "E3613x3",
+        "E3714x3",
+    ]
+    assert alexandria["count"] == 3
+    assert alexandria["ammo_points"] == 40
+    assert alexandria["fuel_points"] == 60
+
     cairo = next(
         item
         for item in groups
@@ -1493,6 +1515,30 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
         for choice in cairo["distribution_options"]
     )
     assert cairo["fuel_points"] == 60
+
+    prior_current = (
+        setup_contract._legacy_hotseat_v10_before_alexandria_supply_group_contract(
+            contract
+        )
+    )
+    assert prior_current["player_supply_groups"]["schema_version"] == 2
+    assert len(prior_current["player_supply_groups"]["groups"]) == 2
+    prior_path = tmp_path / "prior-cairo-hotseat-player-supply-contract.json"
+    prior_path.write_text(json.dumps(prior_current), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(prior_path),
+            ]
+        )
+        == 0
+    )
 
     legacy = setup_contract._legacy_hotseat_v10_player_supply_groups_contract(contract)
     assert legacy["player_supply_groups"]["schema_version"] == 1
@@ -1518,6 +1564,27 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     edited["player_supply_groups"]["groups"][0]["location_options"].append("D3714")
     _reseal(edited)
     path = tmp_path / "test-hotseat-player-supply-tamper.json"
+    path.write_text(json.dumps(edited), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(path),
+            ]
+        )
+        == 1
+    )
+    edited = copy.deepcopy(contract)
+    edited["player_supply_groups"]["groups"][1]["distribution_options"].append(
+        "E3613x4"
+    )
+    _reseal(edited)
+    path = tmp_path / "test-hotseat-alexandria-distribution-tamper.json"
     path.write_text(json.dumps(edited), encoding="utf-8")
     assert (
         setup_contract.main(
@@ -1820,9 +1887,12 @@ def test_hotseat_player_supply_group_options_exclude_fixed_capacity_conflicts(
                     "cw": {
                         "supply": [
                             {
+                                "placement": {"hexes": ["E3613", "E3714"]},
                                 "kind": "supply-unit",
-                                "count": 1,
-                                "placement": {"hexes": ["C0001"]},
+                                "count": 3,
+                                "ammo": 40,
+                                "fuel": 60,
+                                "notes": ["Alexandria."],
                             },
                             {
                                 "placement": {"place": "cairo"},
@@ -1831,6 +1901,11 @@ def test_hotseat_player_supply_group_options_exclude_fixed_capacity_conflicts(
                                 "ammo": 40,
                                 "fuel": 60,
                                 "notes": ["Cairo."],
+                            },
+                            {
+                                "kind": "supply-unit",
+                                "count": 1,
+                                "placement": {"hexes": ["C0001"]},
                             },
                         ]
                     }
@@ -1864,7 +1939,15 @@ def test_hotseat_player_supply_group_options_exclude_fixed_capacity_conflicts(
                 "terrain": "major-city",
                 "settlement": "major-city",
             }
-            for location in ("E1730", "E1829", "E1830", "E1930", "E1931")
+            for location in (
+                "E1730",
+                "E1829",
+                "E1830",
+                "E1930",
+                "E1931",
+                "E3613",
+                "E3714",
+            )
         ]
     }
     places_document = {
@@ -1875,7 +1958,19 @@ def test_hotseat_player_supply_group_options_exclude_fixed_capacity_conflicts(
                 "kind": "major-city",
                 "hex": "E1730",
                 "hexes": ["E1730", "E1829", "E1830", "E1930", "E1931"],
-            }
+            },
+            {
+                "id": "alexandria-west",
+                "name": "Alexandria (west hex)",
+                "kind": "major-city",
+                "hex": "E3613",
+            },
+            {
+                "id": "alexandria-east",
+                "name": "Alexandria (east hex)",
+                "kind": "major-city",
+                "hex": "E3714",
+            },
         ]
     }
     inputs = {

@@ -2718,7 +2718,7 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
     let groups = contract["player_supply_groups"]["groups"]
         .as_array()
         .expect("verified player supply groups");
-    assert_eq!(groups.len(), 2);
+    assert_eq!(groups.len(), 3);
     let group = groups
         .iter()
         .find(|group| group["requirement_id"] == "setup.cw.supply.replaces.2.together-location")
@@ -2785,8 +2785,8 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
     assert_eq!(initial_view["schema"], "cna-local-hotseat-view/v10");
     let visible_groups = initial_view["own"]["player_supply_groups"]
         .as_array()
-        .expect("owner view contains both source-backed choices");
-    assert_eq!(visible_groups.len(), 2);
+        .expect("owner view contains all source-backed choices");
+    assert_eq!(visible_groups.len(), 3);
     let together_view = visible_groups
         .iter()
         .find(|candidate| candidate["requirement_id"] == requirement.id)
@@ -3184,6 +3184,15 @@ fn compiled_hotseat_records_and_reopens_cairo_supply_distribution() {
     let groups = contract["player_supply_groups"]["groups"]
         .as_array()
         .expect("verified player supply groups");
+    assert_eq!(groups.len(), 3, "Alexandria is a separate source row");
+    let alexandria = groups
+        .iter()
+        .find(|group| group["requirement_id"] == "setup.cw.supply.adds.0.alexandria-distribution")
+        .expect("Alexandria source row has a separate player distribution requirement");
+    assert_eq!(
+        alexandria["distribution_options"],
+        json!(["E3613x1.E3714x2", "E3613x2.E3714x1", "E3613x3", "E3714x3"])
+    );
     let cairo = groups
         .iter()
         .find(|group| group["requirement_id"] == "setup.cw.supply.adds.1.cairo-distribution")
@@ -3489,6 +3498,437 @@ fn compiled_hotseat_records_and_reopens_cairo_supply_distribution() {
         "partial source-bound setup contract is not Start-eligible",
     );
     assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+}
+
+#[test]
+fn compiled_hotseat_records_and_reopens_alexandria_and_cairo_in_either_order() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary.path().join("verified-hotseat.json");
+    let selection = produce_first_public_hotseat(root, &contract_path);
+    let contract: Value = serde_json::from_slice(
+        &fs::read(&contract_path).expect("read source-verified city supply contract"),
+    )
+    .expect("parse source-verified city supply contract");
+    let groups = contract["player_supply_groups"]["groups"]
+        .as_array()
+        .expect("verified player supply groups");
+    let find_group = |id: &str| {
+        groups
+            .iter()
+            .find(|group| group["requirement_id"] == id)
+            .unwrap_or_else(|| panic!("source contract contains {id}"))
+    };
+    let alexandria = find_group("setup.cw.supply.adds.0.alexandria-distribution");
+    let cairo = find_group("setup.cw.supply.adds.1.cairo-distribution");
+    let alexandria_choice = "E3613x2.E3714x1";
+    let cairo_choice = "E1730x1.E1829x2";
+    assert_eq!(
+        alexandria["source_pointer"],
+        "/abstractions/air_and_logistics/adds/cw/supply/0"
+    );
+    assert_eq!(alexandria["count"], 3);
+    assert_eq!(alexandria["ammo_points"], 40);
+    assert_eq!(alexandria["fuel_points"], 60);
+    assert!(
+        alexandria["distribution_options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|option| option == alexandria_choice)
+    );
+    assert!(
+        cairo["distribution_options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|option| option == cairo_choice)
+    );
+
+    for (save_name, order) in [
+        (
+            "alexandria-then-cairo",
+            [
+                (
+                    "setup.cw.supply.adds.0.alexandria-distribution",
+                    alexandria_choice,
+                ),
+                ("setup.cw.supply.adds.1.cairo-distribution", cairo_choice),
+            ],
+        ),
+        (
+            "cairo-then-alexandria",
+            [
+                ("setup.cw.supply.adds.1.cairo-distribution", cairo_choice),
+                (
+                    "setup.cw.supply.adds.0.alexandria-distribution",
+                    alexandria_choice,
+                ),
+            ],
+        ),
+    ] {
+        let save_dir = temporary.path().join(save_name);
+        let initialized = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-init",
+            &[],
+        );
+        assert_success(&initialized, "initialize two-city supply setup");
+        let initial_bytes = capture_tree(&save_dir).expect("capture unmodified setup");
+        let initial_snapshot: Value = serde_json::from_slice(
+            initial_bytes
+                .iter()
+                .find(|(path, _)| path.file_name().is_some_and(|name| name == "snapshot.json"))
+                .map(|(_, bytes)| bytes.as_slice())
+                .expect("initial save has a snapshot"),
+        )
+        .expect("parse initial snapshot");
+        let initial_stock = initial_snapshot["initial_state"]["policy"]["initial_supplies"].clone();
+
+        let before_choice = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-view",
+            &viewer_side_arguments("cw"),
+        );
+        assert_success(
+            &before_choice,
+            "show both pending city choices to Commonwealth",
+        );
+        let before_view: Value = serde_json::from_slice(&before_choice.stdout).unwrap();
+        assert_eq!(
+            before_view["own"]["player_supply_groups"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(before_view["start_eligible"], false);
+
+        for (index, (requirement_id, choice)) in order.into_iter().enumerate() {
+            let current_view = if index == 0 {
+                before_view.clone()
+            } else {
+                let output = invoke_hotseat(
+                    &save_dir,
+                    &contract_path,
+                    &selection,
+                    "source-hotseat-view",
+                    &viewer_side_arguments("cw"),
+                );
+                assert_success(&output, "refresh binding after the first city allocation");
+                serde_json::from_slice::<Value>(&output.stdout).unwrap()
+            };
+            let visible = current_view["own"]["player_supply_groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|group| group["requirement_id"] == requirement_id)
+                .expect("selected city group remains independently visible");
+            assert_eq!(visible["recorded_value"], Value::Null);
+            assert!(
+                visible["distribution_options"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|option| option == choice)
+            );
+
+            if index == 0 {
+                let mut invalid = json!({
+                    "schema": "cna-local-hotseat-command/v3",
+                    "operation": "player-supply-group-distribution",
+                    "session": current_view["session_binding"].clone(),
+                    "actor": "cw",
+                    "requirement_id": requirement_id,
+                    "request_id": format!("{save_name}-over-capacity"),
+                    "distribution": "E3613x4",
+                });
+                if requirement_id == "setup.cw.supply.adds.1.cairo-distribution" {
+                    invalid["distribution"] = json!("E1730x4");
+                }
+                let command_path = temporary.path().join(format!("{save_name}-invalid.json"));
+                fs::write(&command_path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+                let rejected = invoke_hotseat(
+                    &save_dir,
+                    &contract_path,
+                    &selection,
+                    "source-hotseat-apply-command",
+                    &[
+                        "--command-file".to_owned(),
+                        command_path.display().to_string(),
+                    ],
+                );
+                assert_failure_contains(&rejected, "not offered for its owner");
+                assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
+            }
+
+            let command_path = temporary.path().join(format!("{save_name}-{index}.json"));
+            let command = json!({
+                "schema": "cna-local-hotseat-command/v3",
+                "operation": "player-supply-group-distribution",
+                "session": current_view["session_binding"].clone(),
+                "actor": "cw",
+                "requirement_id": requirement_id,
+                "request_id": format!("{save_name}-{index}-choice"),
+                "distribution": choice,
+            });
+            fs::write(&command_path, serde_json::to_vec(&command).unwrap()).unwrap();
+            let accepted = invoke_hotseat(
+                &save_dir,
+                &contract_path,
+                &selection,
+                "source-hotseat-apply-command",
+                &[
+                    "--command-file".to_owned(),
+                    command_path.display().to_string(),
+                ],
+            );
+            assert_success(&accepted, "apply one offered city distribution");
+        }
+
+        let reopened = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-open",
+            &[],
+        );
+        assert_success(&reopened, "reopen both city allocations in a new process");
+        let owner_view = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-view",
+            &viewer_side_arguments("cw"),
+        );
+        assert_success(&owner_view, "show both recorded city groups to their owner");
+        let owner_view =
+            validate_client_hotseat_view(root, &String::from_utf8_lossy(&owner_view.stdout), "cw");
+        assert_eq!(owner_view["start_eligible"], false);
+        let supplies = owner_view["own"]["initial_supplies"]
+            .as_array()
+            .expect("owner view contains typed starting supplies");
+        for (requirement_id, choice, expected_locations) in [
+            (
+                "setup.cw.supply.adds.0.alexandria-distribution",
+                alexandria_choice,
+                [("E3613", 2), ("E3714", 1)],
+            ),
+            (
+                "setup.cw.supply.adds.1.cairo-distribution",
+                cairo_choice,
+                [("E1730", 1), ("E1829", 2)],
+            ),
+        ] {
+            let visible = owner_view["own"]["player_supply_groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|group| group["requirement_id"] == requirement_id)
+                .expect("group remains visible after replay");
+            assert_eq!(visible["recorded_value"], choice);
+            let group_stock = supplies
+                .iter()
+                .filter(|supply| {
+                    supply["inventory_id"]
+                        .as_str()
+                        .is_some_and(|id| id.starts_with(&format!("{requirement_id}:counter:")))
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(group_stock.len(), 3);
+            assert!(group_stock.iter().all(|supply| {
+                supply["kind"] == "regular-supply-unit"
+                    && supply["ammo_points"] == 40
+                    && supply["fuel_points"] == 60
+            }));
+            for (location, count) in expected_locations {
+                assert_eq!(
+                    group_stock
+                        .iter()
+                        .filter(|supply| supply["location"] == location)
+                        .count(),
+                    count,
+                    "the reopened group preserves its exact player-selected hex allocation"
+                );
+            }
+        }
+        let current_bytes = capture_tree(&save_dir).expect("capture reopened two-city save");
+        let current_snapshot: Value = serde_json::from_slice(
+            current_bytes
+                .iter()
+                .find(|(path, _)| path.file_name().is_some_and(|name| name == "snapshot.json"))
+                .map(|(_, bytes)| bytes.as_slice())
+                .expect("reopened save has a snapshot"),
+        )
+        .expect("parse reopened two-city snapshot");
+        assert_eq!(
+            current_snapshot["state"]["policy"]["initial_supplies"], initial_stock,
+            "player-selected stocks do not overwrite source-fixed stocks"
+        );
+
+        let axis_view = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-view",
+            &viewer_side_arguments("axis"),
+        );
+        assert_success(&axis_view, "hide Commonwealth city detail from Axis");
+        let axis_view: Value = serde_json::from_slice(&axis_view.stdout).unwrap();
+        assert_eq!(axis_view["own"]["player_supply_groups"], json!([]));
+        assert!(!axis_view.to_string().contains("alexandria-distribution"));
+        assert!(!axis_view.to_string().contains("cairo-distribution"));
+        assert_eq!(axis_view["start_eligible"], false);
+        let blocked_start = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-start",
+            &start_arguments(&format!("{save_name}-premature-start"), 1),
+        );
+        assert_failure_contains(
+            &blocked_start,
+            "partial source-bound setup contract is not Start-eligible",
+        );
+        assert_eq!(capture_tree(&save_dir).unwrap(), current_bytes);
+    }
+
+    let mut prior_contract = contract.clone();
+    prior_contract["player_supply_groups"]["groups"] = json!(
+        groups
+            .iter()
+            .filter(|group| {
+                group["requirement_id"] != "setup.cw.supply.adds.0.alexandria-distribution"
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    );
+    refresh_hotseat_contract_digest(&mut prior_contract);
+    let prior_contract_path = temporary.path().join("prior-cairo-hotseat-contract.json");
+    fs::write(
+        &prior_contract_path,
+        serde_json::to_vec(&prior_contract).unwrap(),
+    )
+    .unwrap();
+    let prior_save = temporary.path().join("prior-cairo-save");
+    let prior_init = invoke_hotseat(
+        &prior_save,
+        &prior_contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(&prior_init, "initialize a preserved earlier Cairo contract");
+    let prior_initial_view = invoke_hotseat(
+        &prior_save,
+        &prior_contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(&prior_initial_view, "show the earlier Cairo-only offer");
+    let prior_initial_view: Value = serde_json::from_slice(&prior_initial_view.stdout).unwrap();
+    let prior_cairo = prior_initial_view["own"]["player_supply_groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["requirement_id"] == "setup.cw.supply.adds.1.cairo-distribution")
+        .expect("the earlier Cairo group remains offered");
+    let prior_choice = prior_cairo["distribution_options"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let prior_command_path = temporary.path().join("prior-cairo-choice.json");
+    let prior_command = json!({
+        "schema": "cna-local-hotseat-command/v3",
+        "operation": "player-supply-group-distribution",
+        "session": prior_initial_view["session_binding"].clone(),
+        "actor": "cw",
+        "requirement_id": "setup.cw.supply.adds.1.cairo-distribution",
+        "request_id": "prior-cairo-choice",
+        "distribution": prior_choice,
+    });
+    fs::write(
+        &prior_command_path,
+        serde_json::to_vec(&prior_command).unwrap(),
+    )
+    .unwrap();
+    let prior_recorded = invoke_hotseat(
+        &prior_save,
+        &prior_contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            prior_command_path.display().to_string(),
+        ],
+    );
+    assert_success(
+        &prior_recorded,
+        "record the existing Cairo choice in the prior format",
+    );
+    let prior_recorded_bytes = capture_tree(&prior_save).expect("capture earlier Cairo choice");
+    let prior_open = invoke_hotseat(
+        &prior_save,
+        &prior_contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(&prior_open, "reopen the earlier Cairo-only contract");
+    assert_eq!(
+        capture_tree(&prior_save).unwrap(),
+        prior_recorded_bytes,
+        "reopening an earlier contract must not rewrite its saved Cairo choice"
+    );
+    let prior_view = invoke_hotseat(
+        &prior_save,
+        &prior_contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(&prior_view, "show the preserved earlier city setup");
+    let prior_view: Value = serde_json::from_slice(&prior_view.stdout).unwrap();
+    assert_eq!(
+        prior_view["own"]["player_supply_groups"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        prior_view["own"]["player_supply_groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|group| {
+                group["requirement_id"] == "setup.cw.supply.adds.1.cairo-distribution"
+            })
+            .unwrap()["recorded_value"],
+        prior_choice
+    );
+    assert!(!prior_view.to_string().contains("alexandria-distribution"));
+    assert_eq!(
+        prior_view["own"]["initial_supplies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|supply| {
+                supply["inventory_id"].as_str().is_some_and(|id| {
+                    id.starts_with("setup.cw.supply.adds.0.alexandria-distribution:counter:")
+                })
+            })
+            .count(),
+        0
+    );
+    assert_eq!(prior_view["start_eligible"], false);
 }
 
 #[test]

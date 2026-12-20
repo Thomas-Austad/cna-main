@@ -422,12 +422,12 @@ export function HotseatSideView() {
                           <>
                             <span>
                               {group.distribution_options.length > 0
-                                ? "Not recorded. Choose how the full group is divided among the Cairo cells offered by the current compiled snapshot."
+                                ? "Not recorded. Choose how the full group is divided among the city cells offered by the current compiled snapshot."
                                 : "Not recorded. Choose one of the locations offered by the current compiled snapshot."}
                             </span>
                             <label>
                               {group.distribution_options.length > 0
-                                ? "Cairo distribution"
+                                ? "City distribution"
                                 : `Location for all ${group.count} counters`}
                               <select
                                 value={selectedSupplyLocations[group.requirement_id] ?? ""}
@@ -456,7 +456,7 @@ export function HotseatSideView() {
                           </>
                         ) : (
                           <span>
-                            Recorded in the reopened snapshot {group.distribution_options.length > 0 ? "across Cairo" : "at"} {group.recorded_value.replaceAll(".", " · ").replaceAll("x", " × ")}: {group.count} supply counters. A prepared file alone does not record a choice.
+                            Recorded in the reopened snapshot {group.distribution_options.length > 0 ? "across the selected city cells" : "at"} {group.recorded_value.replaceAll(".", " · ").replaceAll("x", " × ")}: {group.count} supply counters. A prepared file alone does not record a choice.
                           </span>
                         )}
                       </li>

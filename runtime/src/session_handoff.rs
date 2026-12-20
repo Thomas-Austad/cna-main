@@ -25,7 +25,7 @@ use crate::phase_command::{
 use crate::source_setup_contract::{
     PrintedCell, VerifiedConditionalOpeningReserveCandidate, VerifiedInitialSupply,
     VerifiedInitialUnit, VerifiedSetupContract, VerifiedSetupHotseat, VerifiedSetupSelection,
-    cairo_supply_distribution_options,
+    alexandria_supply_distribution_options, cairo_supply_distribution_options,
 };
 use crate::{DurableCommandError, DurableEventStore, DurableTransactionReceipt};
 
@@ -2587,7 +2587,7 @@ fn expected_player_supply_group_promotion(
             return Ok(None);
         }
         allocations = parse_player_supply_distribution(choice.as_str(), location_options, count)?;
-        ensure_cairo_supply_distribution_capacity(policy, state, &requirement, &allocations)?;
+        ensure_city_supply_distribution_capacity(policy, state, &requirement, &allocations)?;
     }
     let source = group
         .get("source")
@@ -2620,21 +2620,21 @@ fn parse_player_supply_distribution(
     for item in choice.split('.') {
         let (location, count_text) = item
             .split_once('x')
-            .ok_or_else(|| "Cairo supply distribution is malformed".to_owned())?;
+            .ok_or_else(|| "city supply distribution is malformed".to_owned())?;
         let count = count_text
             .parse::<u32>()
-            .map_err(|_| "Cairo supply distribution count is malformed".to_owned())?;
+            .map_err(|_| "city supply distribution count is malformed".to_owned())?;
         if !is_valid_hex_token(location)
             || !allowed.contains(location)
             || count == 0
             || previous.is_some_and(|prior| prior >= location)
             || count.to_string() != count_text
         {
-            return Err("Cairo supply distribution contains an invalid or repeated hex".to_owned());
+            return Err("city supply distribution contains an invalid or repeated hex".to_owned());
         }
         total = total
             .checked_add(count)
-            .ok_or_else(|| "Cairo supply distribution count overflows".to_owned())?;
+            .ok_or_else(|| "city supply distribution count overflows".to_owned())?;
         allocations.push(PlayerSupplyGroupAllocation {
             location: location.to_owned(),
             count,
@@ -2647,7 +2647,7 @@ fn parse_player_supply_distribution(
         .collect::<Vec<_>>()
         .join(".");
     if allocations.is_empty() || total != expected_count || canonical != choice {
-        return Err("Cairo supply distribution must place exactly three counters".to_owned());
+        return Err("city supply distribution must place exactly three counters".to_owned());
     }
     Ok(allocations)
 }
@@ -2658,7 +2658,7 @@ fn is_valid_hex_token(value: &str) -> bool {
         && value[1..].bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn ensure_cairo_supply_distribution_capacity(
+fn ensure_city_supply_distribution_capacity(
     policy: &SessionPolicy,
     state: &SessionState,
     current_requirement: &SessionToken,
@@ -2696,7 +2696,7 @@ fn ensure_cairo_supply_distribution_capacity(
         }
         if !supply_capacity_allows(occupied, allocation.count, 5) {
             return Err(format!(
-                "Cairo supply distribution exceeds the current five-counter major-city limit at {}",
+                "major-city supply distribution exceeds the current five-counter limit at {}",
                 allocation.location
             ));
         }
@@ -4124,10 +4124,18 @@ fn validate_hotseat_setup_contract(
         let current_groups = group_schema == Some(2)
             && projection.get("kind").and_then(Value::as_str)
                 == Some("direct-player-supply-group-placements");
+        let previous_city_groups = current_groups && groups.len() == 2;
+        let complete_current_groups = current_groups && groups.len() == 3;
         let expected_count = if !is_target {
             0
         } else if current_groups {
-            2
+            if previous_city_groups {
+                2
+            } else if complete_current_groups {
+                3
+            } else {
+                usize::MAX
+            }
         } else if legacy_groups {
             1
         } else {
@@ -4241,14 +4249,27 @@ fn validate_hotseat_setup_contract(
                 (options.clone(), valid)
             } else if pointer == "/abstractions/air_and_logistics/adds/cw/supply/1" {
                 let cairo_cells = ["E1730", "E1829", "E1830", "E1930", "E1931"];
-                let valid = current_groups
+                let valid = (previous_city_groups || complete_current_groups)
                     && group.as_object().map(serde_json::Map::len) == Some(10)
-                    && index == 1
+                    && index == if previous_city_groups { 1 } else { 2 }
                     && id == "setup.cw.supply.adds.1.cairo-distribution"
                     && group.get("fuel_points").and_then(Value::as_u64) == Some(60)
                     && placement == &serde_json::json!({"place": "cairo"})
                     && options == cairo_cells.map(str::to_owned).to_vec()
                     && distribution_options == cairo_supply_distribution_options()
+                    && rules.iter().filter_map(Value::as_str).collect::<Vec<_>>()
+                        == ["CNA1979:60.92", "CNA1979:59.2", "CNA1979:32.11", "R-189"];
+                (distribution_options, valid)
+            } else if pointer == "/abstractions/air_and_logistics/adds/cw/supply/0" {
+                let alexandria_cells = ["E3613", "E3714"];
+                let valid = complete_current_groups
+                    && group.as_object().map(serde_json::Map::len) == Some(10)
+                    && index == 1
+                    && id == "setup.cw.supply.adds.0.alexandria-distribution"
+                    && group.get("fuel_points").and_then(Value::as_u64) == Some(60)
+                    && placement == &serde_json::json!({"hexes": ["E3613", "E3714"]})
+                    && options == alexandria_cells.map(str::to_owned).to_vec()
+                    && distribution_options == alexandria_supply_distribution_options()
                     && rules.iter().filter_map(Value::as_str).collect::<Vec<_>>()
                         == ["CNA1979:60.92", "CNA1979:59.2", "CNA1979:32.11", "R-189"];
                 (distribution_options, valid)
@@ -4374,13 +4395,13 @@ mod player_supply_distribution_tests {
     use serde_json::Value;
 
     #[test]
-    fn cairo_distribution_requires_exact_count_and_known_distinct_cells() {
+    fn city_distribution_requires_exact_count_and_known_distinct_cells() {
         let allowed = ["E1730", "E1829", "E1830", "E1930", "E1931"]
             .into_iter()
             .map(Value::from)
             .collect::<Vec<_>>();
         let distribution = parse_player_supply_distribution("E1730x2.E1829x1", &allowed, 3)
-            .expect("canonical distribution uses two verified Cairo cells");
+            .expect("canonical distribution uses two verified city cells");
         assert_eq!(distribution.len(), 2);
         assert!(parse_player_supply_distribution("E1730x4", &allowed, 3).is_err());
         assert!(parse_player_supply_distribution("E1730x2.E1730x1", &allowed, 3).is_err());
@@ -4389,7 +4410,7 @@ mod player_supply_distribution_tests {
     }
 
     #[test]
-    fn cairo_distribution_obeys_the_five_counter_major_city_cap() {
+    fn city_distribution_obeys_the_five_counter_major_city_cap() {
         assert!(supply_capacity_allows(2, 3, 5));
         assert!(!supply_capacity_allows(3, 3, 5));
         assert!(!supply_capacity_allows(u32::MAX, 1, 5));

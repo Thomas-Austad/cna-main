@@ -1371,13 +1371,26 @@ def _derive_player_supply_group_placements(
             "source placement has fewer than two legal map choices"
         )
 
+    alexandria_target_pointer = "/abstractions/air_and_logistics/adds/cw/supply/0"
     cairo_target_pointer = "/abstractions/air_and_logistics/adds/cw/supply/1"
     cw_additions = additions.get("cw") if isinstance(additions, dict) else None
     added_supply_rows = (
         cw_additions.get("supply") if isinstance(cw_additions, dict) else None
     )
     if not isinstance(added_supply_rows, list) or len(added_supply_rows) <= 1:
-        raise SetupContractError("Cairo opening supply row is absent")
+        raise SetupContractError("Alexandria and Cairo opening supply rows are absent")
+    alexandria_row = added_supply_rows[0]
+    if alexandria_row != {
+        "placement": {"hexes": ["E3613", "E3714"]},
+        "kind": "supply-unit",
+        "count": 3,
+        "ammo": 40,
+        "fuel": 60,
+        "notes": ["Alexandria."],
+    }:
+        raise SetupContractError(
+            "Alexandria opening supply row differs from its pinned form"
+        )
     cairo_row = added_supply_rows[1]
     if cairo_row != {
         "placement": {"place": "cairo"},
@@ -1391,10 +1404,43 @@ def _derive_player_supply_group_placements(
             "Cairo opening supply row differs from its pinned form"
         )
     if (
-        sum(pointer == cairo_target_pointer for pointer, _source_row in source_rows)
+        sum(
+            pointer == alexandria_target_pointer for pointer, _source_row in source_rows
+        )
+        != 1
+        or sum(pointer == cairo_target_pointer for pointer, _source_row in source_rows)
         != 1
     ):
-        raise SetupContractError("Cairo opening supply pointer is not unique")
+        raise SetupContractError(
+            "Alexandria or Cairo opening supply pointer is not unique"
+        )
+
+    alexandria_cells = ["E3613", "E3714"]
+    expected_alexandria_places = {
+        "alexandria-west": ("Alexandria (west hex)", "E3613"),
+        "alexandria-east": ("Alexandria (east hex)", "E3714"),
+    }
+    for place_id, (name, location_id) in expected_alexandria_places.items():
+        place = places.get(place_id)
+        if (
+            not isinstance(place, dict)
+            or place.get("id") != place_id
+            or place.get("name") != name
+            or place.get("kind") != "major-city"
+            or place.get("hex") != location_id
+        ):
+            raise SetupContractError(
+                "Alexandria named-place mapping differs from its pinned cells"
+            )
+    alexandria_distribution_options = _city_supply_distribution_options(
+        source_rows,
+        places,
+        hexes,
+        target_pointer=alexandria_target_pointer,
+        cells=alexandria_cells,
+        count=alexandria_row["count"],
+        city_name="Alexandria",
+    )
 
     cairo_place = places.get("cairo")
     cairo_cells = ["E1730", "E1829", "E1830", "E1930", "E1931"]
@@ -1409,107 +1455,15 @@ def _derive_player_supply_group_placements(
         raise SetupContractError(
             "Cairo named-place mapping differs from its pinned cells"
         )
-    cairo_occupancy = dict.fromkeys(cairo_cells, 0)
-    for pointer, source_row in source_rows:
-        if pointer == cairo_target_pointer or source_row.get("kind") not in {
-            "supply-unit",
-            "dummy-supply-unit",
-        }:
-            continue
-        source_placement = source_row.get("placement")
-        if not isinstance(source_placement, dict):
-            raise SetupContractError("Cairo supply occupancy has malformed placement")
-        possible_cells: list[str] = []
-        if set(source_placement) == {"place"}:
-            other_place = places.get(source_placement["place"])
-            if not isinstance(other_place, dict):
-                raise SetupContractError(
-                    "Cairo supply occupancy names an unknown place"
-                )
-            other_cells = other_place.get("hexes", [other_place.get("hex")])
-            if not isinstance(other_cells, list) or any(
-                not isinstance(cell, str) or cell not in hexes for cell in other_cells
-            ):
-                raise SetupContractError(
-                    "Cairo supply occupancy has invalid place cells"
-                )
-            overlap = sorted(set(other_cells) & set(cairo_cells))
-            if overlap:
-                if source_row.get("kind") != "supply-unit" or len(other_cells) != 1:
-                    raise SetupContractError(
-                        "another source place can choose Cairo cells; capacity is unresolved"
-                    )
-                possible_cells = other_cells
-        elif set(source_placement) == {"hexes"}:
-            other_cells = source_placement["hexes"]
-            if not isinstance(other_cells, list) or any(
-                not isinstance(cell, str) or cell not in hexes for cell in other_cells
-            ):
-                raise SetupContractError("Cairo supply occupancy has invalid hexes")
-            overlap = sorted(set(other_cells) & set(cairo_cells))
-            if overlap:
-                if source_row.get("kind") != "supply-unit" or len(other_cells) != 1:
-                    raise SetupContractError(
-                        "another source row can choose Cairo cells; capacity is unresolved"
-                    )
-                possible_cells = other_cells
-        elif set(source_placement) in ({"box"}, {"air_facility"}):
-            continue
-        elif isinstance(source_placement.get("sheets"), list):
-            if "E" in source_placement["sheets"]:
-                raise SetupContractError(
-                    "an unresolved map-range supply row can overlap Cairo"
-                )
-            continue
-        else:
-            raise SetupContractError(
-                "Cairo supply occupancy uses an unsupported locator"
-            )
-
-        for location_id in possible_cells:
-            count = source_row.get("count", 1)
-            if type(count) is not int or count < 1:
-                raise SetupContractError("Cairo supply occupancy count is malformed")
-            cairo_occupancy[location_id] += count
-
-    for location_id in cairo_cells:
-        cell = hexes.get(location_id)
-        if (
-            not isinstance(cell, dict)
-            or cell.get("id") != location_id
-            or cell.get("sheet") != "E"
-            or cell.get("terrain") != "major-city"
-            or cell.get("settlement") != "major-city"
-        ):
-            raise SetupContractError("Cairo map cell is not a verified major-city hex")
-
-    distribution_options: list[str] = []
-    allocation: list[tuple[str, int]] = []
-
-    def enumerate_distributions(index: int, remaining: int) -> None:
-        if index == len(cairo_cells):
-            if remaining == 0:
-                distribution_options.append(
-                    ".".join(
-                        f"{location_id}x{count}"
-                        for location_id, count in allocation
-                        if count
-                    )
-                )
-            return
-        location_id = cairo_cells[index]
-        remaining_capacity = 5 - cairo_occupancy[location_id]
-        if remaining_capacity < 0:
-            return
-        for count in range(min(remaining, remaining_capacity) + 1):
-            allocation.append((location_id, count))
-            enumerate_distributions(index + 1, remaining - count)
-            allocation.pop()
-
-    enumerate_distributions(0, cairo_row["count"])
-    distribution_options.sort()
-    if not distribution_options:
-        raise SetupContractError("Cairo has no source-legal supply distribution")
+    distribution_options = _city_supply_distribution_options(
+        source_rows,
+        places,
+        hexes,
+        target_pointer=cairo_target_pointer,
+        cells=cairo_cells,
+        count=cairo_row["count"],
+        city_name="Cairo",
+    )
 
     return {
         "schema_version": HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION,
@@ -1535,6 +1489,29 @@ def _derive_player_supply_group_placements(
                     "map_path": MAP_HEXES_PATH,
                     "map_sha256": map_record["sha256"],
                     "rule_references": ["CNA1979:59.2", "CNA1979:32.11", "R-189"],
+                },
+            },
+            {
+                "requirement_id": "setup.cw.supply.adds.0.alexandria-distribution",
+                "owner": "cw",
+                "source_pointer": alexandria_target_pointer,
+                "count": alexandria_row["count"],
+                "ammo_points": alexandria_row["ammo"],
+                "fuel_points": alexandria_row["fuel"],
+                "placement": {"hexes": alexandria_cells},
+                "location_options": alexandria_cells,
+                "distribution_options": alexandria_distribution_options,
+                "source": {
+                    "scenario_path": scenario_path,
+                    "scenario_sha256": scenario_record["sha256"],
+                    "map_path": MAP_HEXES_PATH,
+                    "map_sha256": map_record["sha256"],
+                    "rule_references": [
+                        "CNA1979:60.92",
+                        "CNA1979:59.2",
+                        "CNA1979:32.11",
+                        "R-189",
+                    ],
                 },
             },
             {
@@ -1564,6 +1541,136 @@ def _derive_player_supply_group_placements(
         "complete": False,
         "start_eligible": False,
     }
+
+
+def _city_supply_distribution_options(
+    source_rows: list[tuple[str, dict[str, Any]]],
+    places: dict[str, dict[str, Any]],
+    hexes: dict[str, dict[str, Any]],
+    *,
+    target_pointer: str,
+    cells: list[str],
+    count: int,
+    city_name: str,
+) -> list[str]:
+    """Derive whole-group distributions from pinned source rows and city cells."""
+    if (
+        not cells
+        or len(cells) != len(set(cells))
+        or type(count) is not int
+        or count < 1
+    ):
+        raise SetupContractError(f"{city_name} distribution inputs are malformed")
+    occupancy = dict.fromkeys(cells, 0)
+    for pointer, source_row in source_rows:
+        if pointer == target_pointer or source_row.get("kind") not in {
+            "supply-unit",
+            "dummy-supply-unit",
+        }:
+            continue
+        source_placement = source_row.get("placement")
+        if not isinstance(source_placement, dict):
+            raise SetupContractError(
+                f"{city_name} supply occupancy has malformed placement"
+            )
+        possible_cells: list[str] = []
+        if set(source_placement) == {"place"}:
+            other_place = places.get(source_placement["place"])
+            if not isinstance(other_place, dict):
+                raise SetupContractError(
+                    f"{city_name} supply occupancy names an unknown place"
+                )
+            other_cells = other_place.get("hexes", [other_place.get("hex")])
+            if not isinstance(other_cells, list) or any(
+                not isinstance(cell, str) or cell not in hexes for cell in other_cells
+            ):
+                raise SetupContractError(
+                    f"{city_name} supply occupancy has invalid place cells"
+                )
+            overlap = sorted(set(other_cells) & set(cells))
+            if overlap:
+                if source_row.get("kind") != "supply-unit" or len(other_cells) != 1:
+                    raise SetupContractError(
+                        f"another source place can choose {city_name} cells; capacity is unresolved"
+                    )
+                possible_cells = other_cells
+        elif set(source_placement) == {"hexes"}:
+            other_cells = source_placement["hexes"]
+            if not isinstance(other_cells, list) or any(
+                not isinstance(cell, str) or cell not in hexes for cell in other_cells
+            ):
+                raise SetupContractError(
+                    f"{city_name} supply occupancy has invalid hexes"
+                )
+            overlap = sorted(set(other_cells) & set(cells))
+            if overlap:
+                if source_row.get("kind") != "supply-unit" or len(other_cells) != 1:
+                    raise SetupContractError(
+                        f"another source row can choose {city_name} cells; capacity is unresolved"
+                    )
+                possible_cells = other_cells
+        elif set(source_placement) in ({"box"}, {"air_facility"}):
+            continue
+        elif isinstance(source_placement.get("sheets"), list):
+            if any(cell[0] in source_placement["sheets"] for cell in cells):
+                raise SetupContractError(
+                    f"an unresolved map-range supply row can overlap {city_name}"
+                )
+            continue
+        else:
+            raise SetupContractError(
+                f"{city_name} supply occupancy uses an unsupported locator"
+            )
+
+        for location_id in possible_cells:
+            fixed_count = source_row.get("count", 1)
+            if type(fixed_count) is not int or fixed_count < 1:
+                raise SetupContractError(
+                    f"{city_name} supply occupancy count is malformed"
+                )
+            occupancy[location_id] += fixed_count
+
+    for location_id in cells:
+        cell = hexes.get(location_id)
+        if (
+            not isinstance(cell, dict)
+            or cell.get("id") != location_id
+            or cell.get("sheet") != location_id[0]
+            or cell.get("terrain") != "major-city"
+            or cell.get("settlement") != "major-city"
+        ):
+            raise SetupContractError(
+                f"{city_name} map cell is not a verified major-city hex"
+            )
+
+    options: list[str] = []
+    allocation: list[tuple[str, int]] = []
+
+    def enumerate_distributions(index: int, remaining: int) -> None:
+        if index == len(cells):
+            if remaining == 0:
+                options.append(
+                    ".".join(
+                        f"{location_id}x{quantity}"
+                        for location_id, quantity in allocation
+                        if quantity
+                    )
+                )
+            return
+        location_id = cells[index]
+        remaining_capacity = 5 - occupancy[location_id]
+        if remaining_capacity < 0:
+            return
+        for quantity in range(min(remaining, remaining_capacity) + 1):
+            allocation.append((location_id, quantity))
+            enumerate_distributions(index + 1, remaining - quantity)
+            allocation.pop()
+
+    enumerate_distributions(0, count)
+    options.sort()
+    if not options:
+        raise SetupContractError(f"{city_name} has no source-legal supply distribution")
+    return options
 
 
 def verify_selection_contract(
@@ -1884,6 +1991,26 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    legacy_before_alexandria = (
+        _legacy_hotseat_v10_before_alexandria_supply_group_contract(expected)
+    )
+    if contract == legacy_before_alexandria:
+        return legacy_before_alexandria["contract_sha256"]
+    legacy_before_alexandria_named = _legacy_hotseat_v10_named_supply_contract(
+        legacy_before_alexandria
+    )
+    if contract == legacy_before_alexandria_named:
+        return legacy_before_alexandria_named["contract_sha256"]
+    legacy_before_alexandria_tripoli = _legacy_hotseat_v10_tripoli_supply_contract(
+        legacy_before_alexandria
+    )
+    if contract == legacy_before_alexandria_tripoli:
+        return legacy_before_alexandria_tripoli["contract_sha256"]
+    legacy_before_alexandria_player_supply = _legacy_hotseat_v10_player_supply_contract(
+        legacy_before_alexandria
+    )
+    if contract == legacy_before_alexandria_player_supply:
+        return legacy_before_alexandria_player_supply["contract_sha256"]
     legacy_v10_player_groups = _legacy_hotseat_v10_player_supply_groups_contract(
         expected
     )
@@ -2001,6 +2128,48 @@ def _legacy_hotseat_v10_player_supply_groups_contract(
         "complete": False,
         "start_eligible": False,
     }
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
+def _legacy_hotseat_v10_before_alexandria_supply_group_contract(
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """Reconstruct the v10 group contract before Alexandria was selectable."""
+    if (
+        current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v10")
+    legacy = copy.deepcopy(
+        {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    group_projection = legacy.get("player_supply_groups")
+    if not isinstance(group_projection, dict):
+        raise SetupContractError("current player supply group projection is absent")
+    groups = group_projection.get("groups")
+    previous_groups = (
+        [
+            group
+            for group in groups
+            if isinstance(group, dict)
+            and group.get("source_pointer")
+            != "/abstractions/air_and_logistics/adds/cw/supply/0"
+        ]
+        if isinstance(groups, list)
+        else []
+    )
+    selection = legacy.get("selection", {})
+    is_target = (
+        isinstance(selection, dict)
+        and selection.get("scenario_id") == "scenario:grazianis-offensive"
+        and selection.get("mode") == "land-only"
+    )
+    if len(previous_groups) != (2 if is_target else 0):
+        raise SetupContractError("prior v10 player supply group count differs")
+    group_projection["groups"] = previous_groups
     legacy["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(legacy)
     )
@@ -5234,6 +5403,22 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
+                legacy_before_alexandria = (
+                    _legacy_hotseat_v10_before_alexandria_supply_group_contract(
+                        computed
+                    )
+                )
+                legacy_before_alexandria_named = (
+                    _legacy_hotseat_v10_named_supply_contract(legacy_before_alexandria)
+                )
+                legacy_before_alexandria_tripoli = (
+                    _legacy_hotseat_v10_tripoli_supply_contract(
+                        legacy_before_alexandria
+                    )
+                )
+                legacy_before_alexandria_player_supply = (
+                    _legacy_hotseat_v10_player_supply_contract(legacy_before_alexandria)
+                )
                 legacy_v10_player_groups = (
                     _legacy_hotseat_v10_player_supply_groups_contract(computed)
                 )
@@ -5265,7 +5450,15 @@ def main(argv: list[str] | None = None) -> int:
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_v10_player_groups:
+                if submitted == legacy_before_alexandria:
+                    verified = legacy_before_alexandria
+                elif submitted == legacy_before_alexandria_named:
+                    verified = legacy_before_alexandria_named
+                elif submitted == legacy_before_alexandria_tripoli:
+                    verified = legacy_before_alexandria_tripoli
+                elif submitted == legacy_before_alexandria_player_supply:
+                    verified = legacy_before_alexandria_player_supply
+                elif submitted == legacy_v10_player_groups:
                     verified = legacy_v10_player_groups
                 elif submitted == legacy_v10_named_player_groups:
                     verified = legacy_v10_named_player_groups
