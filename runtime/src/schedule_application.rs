@@ -84,6 +84,20 @@ impl ScheduledEffect {
         })
     }
 
+    /// Build a durable receipt-only event with no entity delta.
+    ///
+    /// The event still uses the canonical schedule ID and exact due position,
+    /// so a repeat after reload is recognized as the same transaction. A
+    /// caller must establish the source-backed reason for a no-op before
+    /// constructing it.
+    pub fn no_op(
+        schedule_id: impl Into<String>,
+        due_at: SchedulePosition,
+        entity_id: impl Into<String>,
+    ) -> Result<Self, EventLogError> {
+        Self::new(schedule_id, due_at, entity_id, 0)
+    }
+
     pub fn schedule_id(&self) -> &str {
         &self.schedule_id
     }

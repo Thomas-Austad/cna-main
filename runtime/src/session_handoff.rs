@@ -1177,6 +1177,84 @@ impl SessionState {
         self.records.get(requirement).map(|record| &record.value)
     }
 
+    /// Confirm that a source-verified later-arrival row is already represented
+    /// by its exact fixed opening placement in this persisted session.
+    pub(crate) fn confirmed_scheduled_opening_arrival<'a>(
+        &self,
+        contract: &'a VerifiedSetupHotseat,
+        event_id: &str,
+    ) -> Result<&'a crate::source_setup_contract::VerifiedScheduledOpeningArrival, String> {
+        if self.started {
+            return Err("an opening no-repeat receipt cannot advance a started session".to_owned());
+        }
+        if self.policy.setup_contract.as_ref() != Some(contract.document())
+            || self
+                .policy
+                .bundle_identity()
+                .map_err(|error| error.to_string())?
+                != *contract.bundle_identity()
+        {
+            return Err(
+                "saved setup policy does not match the verified arrival contract".to_owned(),
+            );
+        }
+        if event_id.trim().is_empty() || event_id.trim() != event_id {
+            return Err("scheduled opening arrival identity is not canonical".to_owned());
+        }
+
+        let mut arrivals = contract
+            .scheduled_opening_arrivals()
+            .iter()
+            .filter(|arrival| arrival.event_id == event_id);
+        let arrival = arrivals
+            .next()
+            .ok_or_else(|| "event is not a verified scheduled opening arrival".to_owned())?;
+        if arrivals.next().is_some() {
+            return Err("verified scheduled opening arrival identity is ambiguous".to_owned());
+        }
+
+        let mut requirements = contract
+            .selections()
+            .iter()
+            .filter(|selection| selection.side().as_str() == arrival.side)
+            .flat_map(|selection| selection.requirements())
+            .filter(|requirement| requirement.id() == arrival.setup_requirement_id);
+        let source_requirement = requirements.next().ok_or_else(|| {
+            "arrival has no matching source-verified setup requirement".to_owned()
+        })?;
+        if requirements.next().is_some()
+            || source_requirement.unit_id() != arrival.unit_id
+            || source_requirement.location_id() != arrival.opening_location
+        {
+            return Err("arrival and fixed opening requirement do not match".to_owned());
+        }
+
+        let policy_requirement = self
+            .policy
+            .requirements
+            .iter()
+            .find(|requirement| requirement.id.as_str() == arrival.setup_requirement_id)
+            .ok_or_else(|| {
+                "arrival requirement is absent from the saved session policy".to_owned()
+            })?;
+        if policy_requirement.owner.as_str() != arrival.side
+            || policy_requirement.allowed_values.len() != 1
+            || policy_requirement.allowed_values[0].as_str() != arrival.opening_location
+        {
+            return Err("saved policy does not authorize the exact opening placement".to_owned());
+        }
+        let requirement_id = SessionToken::new(arrival.setup_requirement_id.clone())
+            .map_err(|error| error.to_string())?;
+        if self
+            .recorded_value(&requirement_id)
+            .is_none_or(|value| value.as_str() != arrival.opening_location)
+        {
+            return Err("the exact source-verified opening placement is not recorded".to_owned());
+        }
+
+        Ok(arrival)
+    }
+
     pub fn first_order_choice(&self) -> Option<&FirstOrderChoice> {
         self.first_order.as_ref().map(|result| &result.choice)
     }

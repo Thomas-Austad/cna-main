@@ -5,8 +5,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cna_clock::event_log::canonical_state_hash;
+use cna_clock::event_log::{BundleIdentity, EventStore, canonical_state_hash};
+use cna_runtime::schedule_application::{SchedulePosition, ScheduledState, load_scheduled_state};
+use cna_runtime::session_handoff::{
+    SessionPolicy, SessionState, SessionToken, SetupRequirement, load_session_store,
+};
+use cna_runtime::source_scheduled_arrival::apply_confirmed_r096_no_repeat_arrival;
 use cna_runtime::source_setup_contract::verify_setup_hotseat_contract;
+use cna_runtime::{CommandPublication, DurableEventStore, FileSaveRepository};
 use serde_json::{Value, json};
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
@@ -1231,6 +1237,44 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         "read-only schedule projection must not advance or rewrite the save"
     );
 
+    let wrong_cw_value = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            cw_requirement,
+            "hotseat-cw-wrong-location",
+            1,
+            "cw",
+            "Z9999",
+        ),
+    );
+    assert_failure_contains(&wrong_cw_value, "is not allowed for setup requirement");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after wrong opening location"),
+        axis_recorded_bytes
+    );
+
+    let wrong_cw_owner = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            cw_requirement,
+            "hotseat-cw-wrong-owner",
+            1,
+            "axis",
+            &cw_requirement.value,
+        ),
+    );
+    assert_failure_contains(&wrong_cw_owner, "does not own setup requirement");
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after wrong opening owner"),
+        axis_recorded_bytes
+    );
+
     let cw_record = invoke_hotseat(
         &save_dir,
         &contract_path,
@@ -1271,6 +1315,316 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     assert_eq!(
         capture_tree(&save_dir).expect("capture after paired-side reopen"),
         accepted_bytes
+    );
+
+    let session_repository = FileSaveRepository::new(&save_dir).expect("open scenario setup save");
+    let session_policy =
+        SessionPolicy::from_verified_setup_hotseat(&verified_contract).expect("verified policy");
+    let (replayed_session, replayed_session_snapshot) =
+        load_session_store(&session_repository, &session_policy)
+            .expect("replay the compiled scenario setup save");
+    assert!(
+        accepted_bytes
+            .values()
+            .any(|bytes| bytes.as_slice() == replayed_session_snapshot.json().as_bytes())
+    );
+    assert!(!replayed_session.store().state().is_started());
+    let recorded_arrival = cw_arrival["event_id"]
+        .as_str()
+        .expect("verified arrival event ID");
+    let arrival_unit = cw_arrival["unit_id"]
+        .as_str()
+        .expect("verified arrival unit ID");
+    let due_position = SchedulePosition::new(
+        cw_arrival["game_turn"].as_u64().expect("verified due turn"),
+        cw_arrival["opstage"].as_u64().expect("verified due stage"),
+    )
+    .expect("verified scheduled position");
+    let unchanged_resource = "test-resource:unchanged";
+    let due_entities = BTreeMap::from([
+        (arrival_unit.to_owned(), 1),
+        (unchanged_resource.to_owned(), 73),
+    ]);
+
+    let due_stage_path = temporary.path().join("r096-due-stage");
+    fs::create_dir(&due_stage_path).expect("create isolated due-stage save");
+    let due_stage_repository =
+        FileSaveRepository::new(&due_stage_path).expect("open isolated due-stage save");
+    let due_stage_state =
+        ScheduledState::new(due_position, due_entities.clone()).expect("valid due-state entry");
+    let mut due_stage = DurableEventStore::new(
+        due_stage_repository.clone(),
+        EventStore::new(due_stage_state, verified_contract.bundle_identity().clone())
+            .expect("bind due-stage save to the verified bundle"),
+    )
+    .expect("initialize empty due-stage store");
+    let receipt = apply_confirmed_r096_no_repeat_arrival(
+        &mut due_stage,
+        replayed_session.store().state(),
+        &verified_contract,
+        recorded_arrival,
+        0,
+    )
+    .expect("record source-backed no-repeat receipt");
+    assert!(!receipt.receipt.duplicate);
+    assert!(matches!(
+        receipt.publication,
+        CommandPublication::Published(_)
+    ));
+    assert_eq!(due_stage.store().version(), 1);
+    assert_eq!(due_stage.store().transactions().len(), 1);
+    assert!(due_stage.store().state().was_applied(recorded_arrival));
+    assert_eq!(
+        due_stage.store().state().entity_value(arrival_unit),
+        Some(1)
+    );
+    assert_eq!(
+        due_stage.store().state().entity_value(unchanged_resource),
+        Some(73)
+    );
+    let no_repeat_json = due_stage
+        .store()
+        .save_json()
+        .expect("serialize no-op receipt");
+    let reopened_due = load_scheduled_state(&no_repeat_json, verified_contract.bundle_identity())
+        .expect("replay the durable due-stage receipt");
+    assert_eq!(reopened_due.state(), due_stage.store().state());
+    assert_eq!(reopened_due.version(), 1);
+    let mut reopened_due = DurableEventStore::new(due_stage_repository.clone(), reopened_due)
+        .expect("open due-stage save in a fresh runtime store");
+    let bytes_before_duplicate = due_stage_repository
+        .load_latest_json()
+        .expect("read no-op receipt snapshot")
+        .json()
+        .to_owned();
+    let duplicate_receipt = apply_confirmed_r096_no_repeat_arrival(
+        &mut reopened_due,
+        replayed_session.store().state(),
+        &verified_contract,
+        recorded_arrival,
+        1,
+    )
+    .expect("repeated receipt is idempotent after reopen");
+    assert!(duplicate_receipt.receipt.duplicate);
+    assert_eq!(duplicate_receipt.publication, CommandPublication::Duplicate);
+    assert_eq!(reopened_due.store().version(), 1);
+    assert_eq!(reopened_due.store().transactions().len(), 1);
+    assert_eq!(
+        reopened_due.store().state().entity_value(arrival_unit),
+        Some(1)
+    );
+    assert_eq!(
+        reopened_due
+            .store()
+            .state()
+            .entity_value(unchanged_resource),
+        Some(73)
+    );
+    assert_eq!(
+        due_stage_repository
+            .load_latest_json()
+            .expect("read snapshot after duplicate")
+            .json(),
+        bytes_before_duplicate
+    );
+
+    let forged_event_path = temporary.path().join("r096-forged-event");
+    fs::create_dir(&forged_event_path).expect("create forged-event rejection save");
+    let forged_event_repository =
+        FileSaveRepository::new(&forged_event_path).expect("open forged-event rejection save");
+    let forged_event_state =
+        ScheduledState::new(due_position, due_entities.clone()).expect("valid rejection state");
+    let mut forged_event_store = DurableEventStore::new(
+        forged_event_repository.clone(),
+        EventStore::new(
+            forged_event_state,
+            verified_contract.bundle_identity().clone(),
+        )
+        .expect("bind rejection save to bundle"),
+    )
+    .expect("initialize forged-event rejection store");
+    let forged_event_error = apply_confirmed_r096_no_repeat_arrival(
+        &mut forged_event_store,
+        replayed_session.store().state(),
+        &verified_contract,
+        "reinforcement-schedule:forged",
+        0,
+    )
+    .expect_err("forged event identity must fail closed");
+    assert!(
+        forged_event_error
+            .to_string()
+            .contains("event is not a verified scheduled opening arrival")
+    );
+    assert!(
+        capture_tree(&forged_event_path)
+            .expect("capture after forged event")
+            .is_empty()
+    );
+
+    let wrong_clock_path = temporary.path().join("r096-wrong-clock");
+    fs::create_dir(&wrong_clock_path).expect("create wrong-clock rejection save");
+    let wrong_clock_repository =
+        FileSaveRepository::new(&wrong_clock_path).expect("open wrong-clock rejection save");
+    let wrong_position = SchedulePosition::new(
+        due_position.game_turn().saturating_sub(1),
+        due_position.opstage(),
+    )
+    .expect("valid but early test position");
+    let wrong_clock_state =
+        ScheduledState::new(wrong_position, due_entities.clone()).expect("valid early state");
+    let mut wrong_clock_store = DurableEventStore::new(
+        wrong_clock_repository.clone(),
+        EventStore::new(
+            wrong_clock_state,
+            verified_contract.bundle_identity().clone(),
+        )
+        .expect("bind early save to bundle"),
+    )
+    .expect("initialize wrong-clock rejection store");
+    let wrong_clock_error = apply_confirmed_r096_no_repeat_arrival(
+        &mut wrong_clock_store,
+        replayed_session.store().state(),
+        &verified_contract,
+        recorded_arrival,
+        0,
+    )
+    .expect_err("wrong scheduled clock must fail closed");
+    assert!(
+        wrong_clock_error
+            .to_string()
+            .contains("not due at the current turn and stage")
+    );
+    assert!(
+        capture_tree(&wrong_clock_path)
+            .expect("capture after wrong clock")
+            .is_empty()
+    );
+
+    let unrecorded_session = SessionState::new(
+        SessionPolicy::from_verified_setup_hotseat(&verified_contract)
+            .expect("build the same verified policy before recording the placement"),
+    )
+    .expect("initialize unrecorded source session");
+    let unrecorded_path = temporary.path().join("r096-unrecorded-placement");
+    fs::create_dir(&unrecorded_path).expect("create unrecorded-placement rejection save");
+    let unrecorded_repository =
+        FileSaveRepository::new(&unrecorded_path).expect("open unrecorded-placement save");
+    let unrecorded_state =
+        ScheduledState::new(due_position, due_entities.clone()).expect("valid rejection state");
+    let mut unrecorded_store = DurableEventStore::new(
+        unrecorded_repository,
+        EventStore::new(
+            unrecorded_state,
+            verified_contract.bundle_identity().clone(),
+        )
+        .expect("bind unrecorded save to bundle"),
+    )
+    .expect("initialize unrecorded-placement store");
+    let unrecorded_error = apply_confirmed_r096_no_repeat_arrival(
+        &mut unrecorded_store,
+        &unrecorded_session,
+        &verified_contract,
+        recorded_arrival,
+        0,
+    )
+    .expect_err("missing opening placement must fail closed");
+    assert!(
+        unrecorded_error
+            .to_string()
+            .contains("opening placement is not recorded")
+    );
+    assert!(
+        capture_tree(&unrecorded_path)
+            .expect("capture after unrecorded placement")
+            .is_empty()
+    );
+
+    let synthetic_policy = SessionPolicy::new(
+        [
+            SessionToken::new("axis").expect("Axis policy token"),
+            SessionToken::new("cw").expect("Commonwealth policy token"),
+        ],
+        SessionToken::new("axis").expect("first-choice policy token"),
+        vec![SetupRequirement::new(
+            SessionToken::new("test-requirement").expect("synthetic requirement token"),
+            SessionToken::new("axis").expect("synthetic owner token"),
+            vec![SessionToken::new("test-value").expect("synthetic value token")],
+        )],
+    )
+    .expect("valid but unbound policy");
+    let wrong_policy_session = SessionState::new(synthetic_policy).expect("unbound session");
+    let wrong_policy_path = temporary.path().join("r096-wrong-policy");
+    fs::create_dir(&wrong_policy_path).expect("create wrong-policy rejection save");
+    let wrong_policy_repository =
+        FileSaveRepository::new(&wrong_policy_path).expect("open wrong-policy rejection save");
+    let wrong_policy_state =
+        ScheduledState::new(due_position, due_entities.clone()).expect("valid rejection state");
+    let mut wrong_policy_store = DurableEventStore::new(
+        wrong_policy_repository,
+        EventStore::new(
+            wrong_policy_state,
+            verified_contract.bundle_identity().clone(),
+        )
+        .expect("bind wrong-policy save to bundle"),
+    )
+    .expect("initialize wrong-policy rejection store");
+    let wrong_policy_error = apply_confirmed_r096_no_repeat_arrival(
+        &mut wrong_policy_store,
+        &wrong_policy_session,
+        &verified_contract,
+        recorded_arrival,
+        0,
+    )
+    .expect_err("unbound policy must fail closed");
+    assert!(
+        wrong_policy_error
+            .to_string()
+            .contains("saved setup policy does not match")
+    );
+    assert!(
+        capture_tree(&wrong_policy_path)
+            .expect("capture after wrong policy")
+            .is_empty()
+    );
+
+    let wrong_bundle_path = temporary.path().join("r096-wrong-bundle");
+    fs::create_dir(&wrong_bundle_path).expect("create wrong-bundle rejection save");
+    let wrong_bundle_repository =
+        FileSaveRepository::new(&wrong_bundle_path).expect("open wrong-bundle rejection save");
+    let wrong_bundle_state =
+        ScheduledState::new(due_position, due_entities).expect("valid rejection state");
+    let wrong_bundle =
+        BundleIdentity::from_components(1, "a".repeat(64), "b".repeat(40), "c".repeat(40))
+            .expect("distinct test bundle");
+    let mut wrong_bundle_store = DurableEventStore::new(
+        wrong_bundle_repository,
+        EventStore::new(wrong_bundle_state, wrong_bundle)
+            .expect("bind wrong-bundle save to distinct identity"),
+    )
+    .expect("initialize wrong-bundle rejection store");
+    let wrong_bundle_error = apply_confirmed_r096_no_repeat_arrival(
+        &mut wrong_bundle_store,
+        replayed_session.store().state(),
+        &verified_contract,
+        recorded_arrival,
+        0,
+    )
+    .expect_err("mismatched bundle must fail closed");
+    assert!(
+        wrong_bundle_error
+            .to_string()
+            .contains("does not match the verified setup bundle")
+    );
+    assert!(
+        capture_tree(&wrong_bundle_path)
+            .expect("capture after wrong bundle")
+            .is_empty()
+    );
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture setup save after due-stage checks"),
+        accepted_bytes,
+        "the isolated due stage must never advance or rewrite the scenario setup save"
     );
 
     let missing_viewer = invoke_hotseat(
