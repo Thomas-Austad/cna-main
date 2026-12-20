@@ -210,7 +210,9 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     by_case = {row["case"]: row for row in rows}
 
     assert len(rows) == 1736
-    partially_implemented = {"5.1", "5.2"}
+    clock_cases = {"5.1", "5.2"}
+    opening_initiative_cases = {"7.11", "60.6"}
+    partially_implemented = clock_cases | opening_initiative_cases
     assert {
         case
         for case, row in by_case.items()
@@ -221,12 +223,27 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         == ("partial" if case in partially_implemented else "unassessed")
         for case, row in by_case.items()
     )
-    for case in partially_implemented:
+    for case in clock_cases:
         row = by_case[case]
         assert row["owner_or_issue"] == "P02-05 (#22)"
         assert row["code_path"] == "engine/src/lib.rs"
         assert row["tests"] == "engine/tests/clock.rs"
         assert row["review_evidence"] == "docs/evidence/P02-05-turn-clock-2026-12-04.md"
+    for case in opening_initiative_cases:
+        row = by_case[case]
+        assert row["owner_or_issue"].startswith("P02-06 (#23;")
+        expected_code_tokens = {
+            "7.11": ("apply_first_order_choice", "hotseat_choose_order"),
+            "60.6": (
+                "_resolve_hotseat_opening_initiative",
+                "verify_setup_hotseat_contract",
+            ),
+        }
+        assert all(token in row["code_path"] for token in expected_code_tokens[case])
+        assert "source_bound_session.rs" in row["tests"]
+        assert row["review_evidence"] == (
+            "docs/evidence/P02-06-source-bound-opening-order-2026-12-20.md"
+        )
     assert len(references) == 119
     overlay_cases = {
         "4.43": "reinforcement-schedule",
