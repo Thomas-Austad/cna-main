@@ -2390,7 +2390,7 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
     );
     assert_failure_contains(
         &tampered_open,
-        "saved state hash differs from deterministic replay",
+        "invalid save: saved state differs from deterministic replay",
     );
     assert_eq!(capture_tree(&tampered_dir).unwrap(), tampered);
 
