@@ -2366,9 +2366,7 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
         .iter()
         .filter(|(path, _)| path.file_name().is_some_and(|name| name == "snapshot.json"))
         .max_by_key(|(_, bytes)| {
-            serde_json::from_slice::<Value>(bytes)
-                .expect("parse save snapshot")
-                ["version"]
+            serde_json::from_slice::<Value>(bytes).expect("parse save snapshot")["version"]
                 .as_u64()
                 .unwrap_or_default()
         })
@@ -2380,8 +2378,7 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
         &latest_snapshot_relative,
         &tampered_dir,
         |snapshot| {
-            snapshot["state"]["promoted_player_supply_groups"][&requirement.id]["count"] =
-                json!(4);
+            snapshot["state"]["promoted_player_supply_groups"][&requirement.id]["count"] = json!(4);
         },
     );
     let tampered_open = invoke_hotseat(
@@ -2391,7 +2388,10 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
         "source-hotseat-open",
         &[],
     );
-    assert_failure_contains(&tampered_open, "saved state hash differs from deterministic replay");
+    assert_failure_contains(
+        &tampered_open,
+        "saved state hash differs from deterministic replay",
+    );
     assert_eq!(capture_tree(&tampered_dir).unwrap(), tampered);
 
     let duplicate = invoke_hotseat(
