@@ -1,5 +1,12 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-20 (P07-01/#86 activate the selected Commonwealth supply group)
+
+- Starting public `main` was `527efd07531b48f1128d1608908d188901e120ea`, matched to `origin/main` before edits. The already verified `source-hotseat-record` action now atomically records the explicit Map D destination and a typed supply-group promotion event. The reducer binds the promotion to the recomputed group owner, selected location, source pointer, scenario/map hashes, count and load; the owner view then exposes three distinct regular-supply starting counters at that hex. Fixed stock is unchanged.
+- Old record-only setup saves deserialize with an empty promotion map. Replaying the old setup-record event does not promote stock, and opening such a save does not automatically add inventory. Start remains blocked.
+- Final runtime acceptance: `compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice` passed with real compiled commands, separate-process reopen, owner-only inventory, unchanged fixed stock, rejected duplicate/stale/wrong-side/out-of-scope choices, rejected tampered promotion count without changing save bytes, and blocked Start. `cargo +1.100.1 test --manifest-path runtime/Cargo.toml --locked --offline` passed **35 tests**. `cargo +1.100.1 fmt --manifest-path runtime/Cargo.toml -- --check` and `cargo +1.100.1 clippy --manifest-path runtime/Cargo.toml --locked --offline --all-targets -- -D warnings` passed.
+- Evidence: `docs/evidence/P07-01-commonwealth-together-supply-choice-2026-12-20.md`; trace rows 32.11, 59.2 and 59.65 remain partial. No broader logistics, legality, Start, turn or playability claim is made. The code has not yet been committed or pushed; exact-SHA Windows/Ubuntu CI remains to be run after reviewed fast-forward.
+
 ## Current checkpoint — 2026-12-20 (P07-01/#86 together-placed Commonwealth supply choice)
 
 - Baseline public `main`: `49add8ff9939367e23c63a200e0fccefdfc152de`; origin matched before edits. The compiled Graziani's Offensive Land-only setup contract now derives one directly authored together-placement choice for the first movable Commonwealth regular supply group from the verified scenario row and bundle-bound Map D / place data. It offers only mapped Map D hexes strictly west of D3714 where the three-counter group fits the §32.11 limit after known fixed supply occupancy. The group remains separate from the following supply row and all dummy supply.

@@ -33,6 +33,7 @@ const FIRST_CHOICE_PHASE: &str = "session.first-choice";
 const ACTIVE_PHASE: &str = "session.active";
 
 const SETUP_RECORDED_EVENT: &str = "session.setup-recorded";
+const PLAYER_SUPPLY_GROUP_PROMOTED_EVENT: &str = "session.player-supply-group-promoted";
 const SESSION_STARTED_EVENT: &str = "session.started";
 const FIRST_ORDER_CHOSEN_EVENT: &str = "session.first-order-chosen";
 const MODE_MATRIX_PATH: &str = "docs/planning/Product_Scope_Matrix.md";
@@ -917,8 +918,30 @@ pub struct SessionState {
     policy: SessionPolicy,
     phase: PhaseState,
     records: BTreeMap<SessionToken, RecordedSetupChoice>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    promoted_player_supply_groups: BTreeMap<SessionToken, PlayerSupplyGroupPromotion>,
     started: bool,
     first_order: Option<FirstOrderResult>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlayerSupplyGroupPromotion {
+    actor: SessionToken,
+    location: SessionToken,
+    source_pointer: String,
+    scenario_sha256: String,
+    map_sha256: String,
+    count: u32,
+    ammo_points: u32,
+    fuel_points: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlayerSupplyGroupPromotionPayload {
+    requirement: SessionToken,
+    promotion: PlayerSupplyGroupPromotion,
 }
 
 /// A read-only local hotseat view. The caller explicitly selects the side;
@@ -1232,6 +1255,7 @@ impl SessionState {
             policy,
             phase: PhaseState::new(&machine, phase_id(SETUP_PHASE)?)?,
             records: BTreeMap::new(),
+            promoted_player_supply_groups: BTreeMap::new(),
             started: false,
             first_order: None,
         };
@@ -1407,7 +1431,7 @@ impl SessionState {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let initial_supplies = self
+        let mut initial_supplies = self
             .policy
             .initial_supplies
             .iter()
@@ -1419,7 +1443,20 @@ impl SessionState {
                 ammo_points: supply.ammo_points(),
                 fuel_points: supply.fuel_points(),
             })
-            .collect();
+            .collect::<Vec<_>>();
+        for (requirement, promotion) in &self.promoted_player_supply_groups {
+            if &promotion.actor == viewer_side {
+                for counter in 1..=promotion.count {
+                    initial_supplies.push(LocalHotseatInitialSupply {
+                        inventory_id: format!("{}:counter:{counter}", requirement.as_str()),
+                        kind: "regular-supply-unit".to_owned(),
+                        location: promotion.location.as_str().to_owned(),
+                        ammo_points: promotion.ammo_points,
+                        fuel_points: promotion.fuel_points,
+                    });
+                }
+            }
+        }
         let conditional_opening_reserve_candidates = self
             .policy
             .conditional_opening_reserve_candidates
@@ -1809,8 +1846,15 @@ pub fn apply_setup_record(
 ) -> Result<DurableTransactionReceipt, SessionCommandError> {
     ensure_policy(store.store().state(), policy)?;
     ensure_unused_request_id(store, request_id)?;
-    let event = setup_record_event(actor, requirement, value)?;
-    transact_session(store, policy, request_id, expected_version, vec![event])
+    let mut events = vec![setup_record_event(
+        actor.clone(),
+        requirement.clone(),
+        value.clone(),
+    )?];
+    if let Some(event) = player_supply_group_promotion_event(policy, actor, requirement, value)? {
+        events.push(event);
+    }
+    transact_session(store, policy, request_id, expected_version, events)
 }
 
 /// Record multiple independent setup choices in one durable transaction.
@@ -1832,7 +1876,7 @@ pub fn apply_setup_records(
         ));
     }
     let mut requirements = BTreeSet::new();
-    let mut events = Vec::with_capacity(records.len());
+    let mut events = Vec::with_capacity(records.len() * 2);
     for (requirement, value) in records {
         if !requirements.insert(requirement.clone()) {
             return Err(SessionCommandError::Rejected(
@@ -1844,6 +1888,14 @@ pub fn apply_setup_records(
             requirement.clone(),
             value.clone(),
         )?);
+        if let Some(event) = player_supply_group_promotion_event(
+            policy,
+            actor.clone(),
+            requirement.clone(),
+            value.clone(),
+        )? {
+            events.push(event);
+        }
     }
     transact_session(store, policy, request_id, expected_version, events)
 }
@@ -2036,6 +2088,44 @@ fn reduce_session_event(
             );
             Ok(())
         }
+        PLAYER_SUPPLY_GROUP_PROMOTED_EVENT => {
+            if state.phase.current().as_str() != SETUP_PHASE || state.started {
+                return Err("opening supply groups can be promoted only during setup".to_owned());
+            }
+            let payload: PlayerSupplyGroupPromotionPayload =
+                serde_json::from_value(event.payload.clone()).map_err(|error| {
+                    format!("invalid opening supply promotion payload: {error}")
+                })?;
+            if state
+                .promoted_player_supply_groups
+                .contains_key(&payload.requirement)
+            {
+                return Err("opening supply group has already been promoted".to_owned());
+            }
+            let record = state.records.get(&payload.requirement).ok_or_else(|| {
+                "opening supply group promotion requires a recorded location".to_owned()
+            })?;
+            if record.actor != payload.promotion.actor || record.value != payload.promotion.location
+            {
+                return Err(
+                    "opening supply promotion differs from its saved setup choice".to_owned(),
+                );
+            }
+            let expected = expected_player_supply_group_promotion(
+                policy,
+                payload.promotion.actor.clone(),
+                payload.requirement.clone(),
+                payload.promotion.location.clone(),
+            )?
+            .ok_or_else(|| "setup record is not an opening player supply group".to_owned())?;
+            if payload.promotion != expected {
+                return Err("opening supply promotion differs from verified source data".to_owned());
+            }
+            state
+                .promoted_player_supply_groups
+                .insert(payload.requirement, payload.promotion);
+            Ok(())
+        }
         SESSION_STARTED_EVENT => {
             if state.phase.current().as_str() != SETUP_PHASE || state.started {
                 return Err("session cannot Start again".to_owned());
@@ -2140,6 +2230,29 @@ fn validate_session_state(
         if !requirement.allowed_values.contains(&record.value) {
             return Err(format!(
                 "record for {requirement_id} has a disallowed value"
+            ));
+        }
+    }
+
+    for (requirement_id, promotion) in &state.promoted_player_supply_groups {
+        let record = state.records.get(requirement_id).ok_or_else(|| {
+            format!("opening supply promotion {requirement_id} has no setup record")
+        })?;
+        if record.actor != promotion.actor || record.value != promotion.location {
+            return Err(format!(
+                "opening supply promotion {requirement_id} differs from its setup record"
+            ));
+        }
+        let expected = expected_player_supply_group_promotion(
+            policy,
+            promotion.actor.clone(),
+            requirement_id.clone(),
+            promotion.location.clone(),
+        )?
+        .ok_or_else(|| format!("unknown opening supply group {requirement_id}"))?;
+        if *promotion != expected {
+            return Err(format!(
+                "opening supply promotion {requirement_id} differs from verified source data"
             ));
         }
     }
@@ -2275,6 +2388,101 @@ fn setup_record_event(
     })
     .map_err(|error| SessionCommandError::Rejected(error.to_string()))?;
     Ok(GameEvent::new(SETUP_RECORDED_EVENT, payload))
+}
+
+fn player_supply_group_promotion_event(
+    policy: &SessionPolicy,
+    actor: SessionToken,
+    requirement: SessionToken,
+    location: SessionToken,
+) -> Result<Option<GameEvent>, SessionCommandError> {
+    let Some(promotion) =
+        expected_player_supply_group_promotion(policy, actor, requirement.clone(), location)
+            .map_err(SessionCommandError::Rejected)?
+    else {
+        return Ok(None);
+    };
+    let payload = serde_json::to_value(PlayerSupplyGroupPromotionPayload {
+        requirement,
+        promotion,
+    })
+    .map_err(|error| SessionCommandError::Rejected(error.to_string()))?;
+    Ok(Some(GameEvent::new(
+        PLAYER_SUPPLY_GROUP_PROMOTED_EVENT,
+        payload,
+    )))
+}
+
+fn expected_player_supply_group_promotion(
+    policy: &SessionPolicy,
+    actor: SessionToken,
+    requirement: SessionToken,
+    location: SessionToken,
+) -> Result<Option<PlayerSupplyGroupPromotion>, String> {
+    let Some(contract) = policy.setup_contract.as_ref() else {
+        return Ok(None);
+    };
+    let Some(groups) = contract
+        .get("player_supply_groups")
+        .and_then(|document| document.get("groups"))
+        .and_then(Value::as_array)
+    else {
+        if contract.get("player_supply_groups").is_some() {
+            return Err("verified player supply group list is malformed".to_owned());
+        }
+        return Ok(None);
+    };
+    let matching = groups
+        .iter()
+        .filter(|group| {
+            group.get("requirement_id").and_then(Value::as_str) == Some(requirement.as_str())
+        })
+        .collect::<Vec<_>>();
+    let Some(group) = matching.first() else {
+        return Ok(None);
+    };
+    if matching.len() != 1 {
+        return Err("verified player supply group identity is duplicated".to_owned());
+    }
+    let string_field = |value: &Value, name: &str| {
+        value
+            .get(name)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("verified player supply group {name} is malformed"))
+    };
+    let number_field = |value: &Value, name: &str| {
+        value
+            .get(name)
+            .and_then(Value::as_u64)
+            .and_then(|number| u32::try_from(number).ok())
+            .ok_or_else(|| format!("verified player supply group {name} is malformed"))
+    };
+    let owner = string_field(group, "owner")?;
+    let location_options = group
+        .get("location_options")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "verified player supply group locations are malformed".to_owned())?;
+    if owner != actor.as_str()
+        || !location_options
+            .iter()
+            .any(|candidate| candidate.as_str() == Some(location.as_str()))
+    {
+        return Ok(None);
+    }
+    let source = group
+        .get("source")
+        .ok_or_else(|| "verified player supply group source is missing".to_owned())?;
+    Ok(Some(PlayerSupplyGroupPromotion {
+        actor,
+        location,
+        source_pointer: string_field(group, "source_pointer")?,
+        scenario_sha256: string_field(source, "scenario_sha256")?,
+        map_sha256: string_field(source, "map_sha256")?,
+        count: number_field(group, "count")?,
+        ammo_points: number_field(group, "ammo_points")?,
+        fuel_points: number_field(group, "fuel_points")?,
+    }))
 }
 
 fn first_line_truck_split_prerequisite<'a>(

@@ -31,11 +31,18 @@ was changed.
 The producer derives the candidate list from the source row and verified
 scenario, map, place and bundle bytes. The runtime rechecks the typed contract,
 map membership, settlement and capacity before adding the location to the
-existing setup requirement policy. A player records one offered value through
-`source-hotseat-record`; replay and the side-scoped view expose it only to the
-Commonwealth owner. This stores the choice against the complete source group;
-it does not instantiate a playable board or alter the separate fixed supply
-stock.
+existing setup requirement policy. `source-hotseat-record` now writes the
+setup choice and a separate typed `session.player-supply-group-promoted` event
+in one durable transaction. The promotion is checked against the verified
+requirement owner, selected location, source pointer and scenario/map hashes,
+count, and per-counter load. It creates three distinct regular-supply
+inventory identities at the selected hex. The side-scoped view exposes these
+only to the Commonwealth owner; fixed opening stock remains unchanged.
+
+The new state field defaults to empty when reading older saves. Replaying an
+older `session.setup-recorded` event alone does not promote the group, and
+opening an old record-only save does not add inventory automatically. The
+session remains partial and Start remains blocked.
 
 - `scripts/test_setup_contract.py::test_hotseat_player_supply_group_options_are_source_complete_and_atomic`
   independently reconstructs the candidate set from the row, fixed supply
@@ -49,8 +56,10 @@ stock.
   runs the compiled producer and setup commands. It checks an offered Map D
   location, rejects wrong-side, wrong-sheet, equal-boundary, east-of-boundary,
   repeated and stale commands without changing saved bytes, reopens in a fresh
-  process, checks owner-only visibility, confirms fixed stock is unchanged,
-  and confirms Start remains rejected.
+  process, checks the three distinct counters at the chosen hex with 40 ammo
+  and 30 fuel each in the owner's view, checks the opposing view does not show
+  them, confirms fixed stock is unchanged, rejects a tampered promotion count
+  without changing the save, and confirms Start remains rejected.
 - `runtime/tests/source_bound_session.rs::compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle`
   verifies the new requirement through the existing two-side contract, view,
   replay and redaction path.
@@ -58,24 +67,48 @@ stock.
   the actual large candidate-list size; removing the required pending reason
   is rejected.
 
-Local results: locked offline runtime suite **35 passed**; source-contract
-pytest **31 passed**; CI-selected repository pytest **96 passed**; client view
-tests **15 passed**. Ruff and Rust formatting, Clippy with warnings denied,
-headless self-test, source verification, traceability, frozen SPI audit, rights
-inventory, content-bundle checks and `git diff --check` passed. The first
-complete runtime run found one neighboring fixed-group test whose expected
-requirement count omitted the new choice. Its count was corrected, its focused
-test passed, and the complete runtime suite then passed.
+At the earlier choice-only increment, the locked offline runtime suite passed
+**35 tests**, source-contract pytest passed **31**, the CI-selected repository
+pytest passed **96**, and client view tests passed **15**. Ruff and Rust
+formatting, Clippy with warnings denied, headless self-test, source
+verification, traceability, frozen SPI audit, rights inventory, content-bundle
+checks and `git diff --check` passed. Those results predate the follow-up below;
+follow-up Rust checks are recorded there.
 
 ## Limits
 
-This is a CLI-recorded choice, not a browser selection control or rendered
-board. Candidate derivation accounts for fixed supply already occupying a
-cell, but this slice does not enforce cumulative capacity between this choice
-and another future discretionary group. The command records the choice; it
-does not yet create active supply units on a playable board. Other setup rows,
-full terrain/stacking legality, complete setup coverage, Start and turn entry
-remain blocked or unverified. Exact-SHA Windows/Ubuntu CI is pending for the
-implementation commit and must be checked before claiming completion. The
-local Node/npm versions are below the versions pinned by `client/package.json`,
-so the production client build was not run locally; its parser tests passed.
+This remains a CLI-recorded setup choice, not a browser selection control or
+playable board. The three counters are typed initial inventory in the partial
+setup projection; no supply spending, movement, turn entry or other runtime
+logistics is introduced. Candidate derivation accounts for fixed supply
+already occupying a cell. Other setup rows, any future discretionary-group
+interaction, full terrain/stacking legality, complete setup coverage, Start
+and turn entry remain blocked or unverified. Exact-SHA Windows/Ubuntu CI must
+still pass before claiming the public delivery complete.
+
+## Follow-up — active starting inventory from the recorded choice
+
+Baseline: public `main` `527efd07531b48f1128d1608908d188901e120ea`, matching
+`origin/main` before this follow-up.
+
+`source-hotseat-record` now commits the source-verified choice and a separate
+promotion event atomically. Replayed promotions are compared with the verified
+contract and saved setup record. The side view derives three distinct
+regular-supply counters from that durable promotion; their values remain
+40 ammo and 30 fuel each at the selected hex. Existing fixed stock is not
+rewritten. A serde-defaulted empty promotion map preserves older states, and
+an old choice-only event is not promoted during open or replay.
+
+The updated compiled test above also verifies the three counters after
+fresh-process reopen, verifies that the opposing side does not receive their
+IDs or location, reseals a snapshot with a forged count and confirms open
+rejects it without changing save files, and checks duplicate/stale and early
+Start rejection. Exact local commands and results:
+
+- `cargo +1.100.1 test --manifest-path runtime/Cargo.toml --locked --offline --test source_bound_session compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice -- --exact` — **1 passed**.
+- `cargo +1.100.1 test --manifest-path runtime/Cargo.toml --locked --offline` — **35 passed** across runtime unit, compiled entry, migration, schedule, session and source-bound integration tests; doc tests had none.
+- `cargo +1.100.1 fmt --manifest-path runtime/Cargo.toml -- --check` — passed.
+- `cargo +1.100.1 clippy --manifest-path runtime/Cargo.toml --locked --offline --all-targets -- -D warnings` — passed.
+
+Hosted Windows/Ubuntu CI is still required for the final pushed commit. The
+session remains partial; other setup, full legality and Start remain blocked.

@@ -2274,6 +2274,24 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
     let initial_snapshot: Value =
         serde_json::from_slice(&before[snapshot_path]).expect("parse initial snapshot");
     let initial_stock = initial_snapshot["initial_state"]["policy"]["initial_supplies"].clone();
+    let initial_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(&initial_view, "show initial supply before player choice");
+    let initial_view: Value = serde_json::from_slice(&initial_view.stdout).unwrap();
+    assert!(
+        initial_view["own"]["initial_supplies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|supply| !supply["inventory_id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with(&format!("{}:counter:", requirement.id))))
+    );
 
     let wrong_owner = invoke_hotseat(
         &save_dir,
@@ -2322,16 +2340,59 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
     );
     assert_success(&accepted, "record one legal whole-group destination");
     let accepted_bytes = capture_tree(&save_dir).expect("capture accepted placement");
-    let accepted_snapshot_path = accepted_bytes
-        .keys()
-        .find(|path| path.file_name().is_some_and(|name| name == "snapshot.json"))
-        .unwrap();
-    let accepted_snapshot: Value = serde_json::from_slice(&accepted_bytes[accepted_snapshot_path])
-        .expect("parse accepted snapshot");
+    let accepted_snapshot = accepted_bytes
+        .iter()
+        .filter(|(path, _)| path.file_name().is_some_and(|name| name == "snapshot.json"))
+        .map(|(_, bytes)| serde_json::from_slice::<Value>(bytes).expect("parse accepted snapshot"))
+        .max_by_key(|snapshot| snapshot["version"].as_u64().unwrap_or_default())
+        .expect("accepted save has a snapshot");
     assert_eq!(
         accepted_snapshot["state"]["policy"]["initial_supplies"], initial_stock,
-        "a player choice is separate from and does not duplicate fixed opening stock"
+        "the player choice does not rewrite or duplicate fixed opening stock"
     );
+    let promoted = accepted_snapshot["state"]["promoted_player_supply_groups"][&requirement.id]
+        .as_object()
+        .expect("the choice atomically promotes a typed supply group");
+    assert_eq!(promoted["actor"], "cw");
+    assert_eq!(promoted["location"], requirement.value);
+    assert_eq!(promoted["count"], 3);
+    assert_eq!(promoted["ammo_points"], 40);
+    assert_eq!(promoted["fuel_points"], 30);
+    assert_eq!(
+        promoted["source_pointer"],
+        "/abstractions/air_and_logistics/replaces/cw/supply/2"
+    );
+    let latest_snapshot_relative = accepted_bytes
+        .iter()
+        .filter(|(path, _)| path.file_name().is_some_and(|name| name == "snapshot.json"))
+        .max_by_key(|(_, bytes)| {
+            serde_json::from_slice::<Value>(bytes)
+                .expect("parse save snapshot")
+                ["version"]
+                .as_u64()
+                .unwrap_or_default()
+        })
+        .map(|(path, _)| path.clone())
+        .expect("accepted save has a snapshot path");
+    let tampered_dir = temporary.path().join("commonwealth-supply-tampered");
+    let tampered = copy_with_snapshot_mutation(
+        &accepted_bytes,
+        &latest_snapshot_relative,
+        &tampered_dir,
+        |snapshot| {
+            snapshot["state"]["promoted_player_supply_groups"][&requirement.id]["count"] =
+                json!(4);
+        },
+    );
+    let tampered_open = invoke_hotseat(
+        &tampered_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_failure_contains(&tampered_open, "saved state hash differs from deterministic replay");
+    assert_eq!(capture_tree(&tampered_dir).unwrap(), tampered);
 
     let duplicate = invoke_hotseat(
         &save_dir,
@@ -2386,6 +2447,29 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
         .find(|item| item["id"] == requirement.id)
         .expect("owner view contains the recorded source requirement");
     assert_eq!(visible_requirement["recorded_value"], requirement.value);
+    let visible_supply_group = parsed["own"]["initial_supplies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|supply| {
+            supply["inventory_id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with(&format!("{}:counter:", requirement.id)))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(visible_supply_group.len(), 3);
+    assert_eq!(
+        visible_supply_group
+            .iter()
+            .map(|supply| supply["location"].as_str().unwrap())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([requirement.value.as_str()])
+    );
+    assert!(visible_supply_group.iter().all(|supply| {
+        supply["kind"] == "regular-supply-unit"
+            && supply["ammo_points"] == 40
+            && supply["fuel_points"] == 30
+    }));
     assert_eq!(parsed["start_eligible"], false);
     let axis_view = invoke_hotseat(
         &save_dir,
@@ -2405,6 +2489,15 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
             .unwrap()
             .iter()
             .all(|item| item["id"] != requirement.id)
+    );
+    assert!(
+        axis_view["own"]["initial_supplies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|supply| !supply["inventory_id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with(&format!("{}:counter:", requirement.id))))
     );
     assert!(!axis_view.to_string().contains(&requirement.value));
     assert_eq!(axis_view["start_eligible"], false);
