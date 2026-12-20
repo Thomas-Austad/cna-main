@@ -417,6 +417,99 @@ fn compiled_multi_row_selection_records_replay_and_remain_partial_v2() {
 }
 
 #[test]
+fn compiled_source_hotseat_binds_opening_initiative_but_keeps_order_choice_dormant() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary.path().join("verified-hotseat.json");
+    let selection =
+        produce_public_hotseat(root, &contract_path, Some("scenario:grazianis-offensive"));
+    assert_eq!(selection.mode, "land-only");
+
+    let save_dir = temporary.path().join("initiative-session");
+    let initialized = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(&initialized, "initialize source-bound initiative session");
+    let initialized_text = String::from_utf8_lossy(&initialized.stdout);
+    assert!(initialized_text.contains("choice_side=axis"));
+    assert!(initialized_text.contains(
+        "opening_order_authority=source-verified holder=axis opening_stage=GT1/OS1 fixed_through=GT1/OS3 decision=holder-chooses-first-or-second start_eligible=false"
+    ));
+    assert!(initialized_text.contains("started=false"));
+    let initial_bytes = capture_tree(&save_dir).expect("capture source-bound session");
+
+    for (request, actor, order) in [
+        ("order-too-early-first", "axis", "first"),
+        ("order-too-early-second", "axis", "second"),
+        ("order-too-early-wrong-side", "cw", "first"),
+    ] {
+        let command_args = [
+            "--request-id",
+            request,
+            "--expected-version",
+            "0",
+            "--actor",
+            actor,
+            "--order",
+            order,
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+        let rejected = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-choose-order",
+            &command_args,
+        );
+        assert_failure_contains(
+            &rejected,
+            "first-order choice is available only after Start",
+        );
+        assert_eq!(
+            capture_tree(&save_dir).expect("capture after early order rejection"),
+            initial_bytes,
+            "no first/second declaration may be recorded before real Start"
+        );
+    }
+
+    let blocked_start = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-start",
+        &start_arguments("initiative-partial-start", 0),
+    );
+    assert_failure_contains(
+        &blocked_start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
+
+    let reopened = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(&reopened, "reopen source-bound initiative in a new process");
+    let reopened_text = String::from_utf8_lossy(&reopened.stdout);
+    assert!(reopened_text.contains("choice_side=axis"));
+    assert!(reopened_text.contains("order_choice=none"));
+    assert!(reopened_text.contains("started=false"));
+    assert_eq!(state_hash(&initialized_text), state_hash(&reopened_text));
+    assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
+}
+
+#[test]
 fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

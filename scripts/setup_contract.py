@@ -3375,6 +3375,91 @@ def _resolve_hotseat_scheduled_opening_arrivals(
     return result
 
 
+def _resolve_hotseat_opening_initiative(
+    contract: dict[str, Any], bundle: dict[str, Any], root: Path
+) -> dict[str, Any]:
+    """Resolve a directly authored fixed opening initiative holder.
+
+    This is authority for the first stage's later first/second choice only. It
+    does not start the session or select an order for either player.
+    """
+    selection = contract["selection"]
+    scenario_path = contract["source"]["path"]
+    scenario_bytes, ledger = _verified_bundle_bytes(
+        bundle, root, scenario_path, "selected scenario source"
+    )
+    if ledger["sha256"] != contract["source"]["sha256"]:
+        raise SetupContractError(
+            "opening-initiative scenario pin differs from setup contract"
+        )
+    scenario = _strict_json_bytes(scenario_bytes, "selected scenario source")
+    if not isinstance(scenario, dict):
+        raise SetupContractError("opening-initiative scenario source is malformed")
+
+    result: dict[str, Any] = {
+        "schema_version": 1,
+        "scenario_id": selection["scenario_id"],
+        "mode": selection["mode"],
+        "contract_sha256": contract["contract_sha256"],
+        "bundle_id": bundle["bundle_id"],
+        "supported": False,
+        "holder_side": None,
+        "opening_stage": None,
+        "fixed_through": None,
+        "source": None,
+    }
+    initiative = scenario.get("initiative")
+    if initiative is None:
+        return result
+    if not isinstance(initiative, dict) or set(initiative) != {"side", "through"}:
+        raise SetupContractError("opening-initiative declaration has an unsupported shape")
+    start = scenario.get("start")
+    through = initiative.get("through")
+    holder_side = initiative.get("side")
+    if (
+        not isinstance(start, dict)
+        or set(start) != {"game_turn", "opstage"}
+        or type(start.get("game_turn")) is not int
+        or type(start.get("opstage")) is not int
+        or not isinstance(through, dict)
+        or set(through) != {"game_turn", "opstage"}
+        or type(through.get("game_turn")) is not int
+        or type(through.get("opstage")) is not int
+        or not isinstance(holder_side, str)
+        or holder_side not in SIDES
+        or start["game_turn"] < 1
+        or through["game_turn"] < 1
+        or start["opstage"] not in (1, 2, 3)
+        or through["opstage"] not in (1, 2, 3)
+    ):
+        raise SetupContractError("opening-initiative declaration is malformed")
+    opening_position = (start["game_turn"], start["opstage"])
+    through_position = (through["game_turn"], through["opstage"])
+    if through_position < opening_position:
+        raise SetupContractError("opening initiative ends before the scenario starts")
+
+    result.update(
+        {
+            "supported": True,
+            "holder_side": holder_side,
+            "opening_stage": {
+                "game_turn": opening_position[0],
+                "opstage": opening_position[1],
+            },
+            "fixed_through": {
+                "game_turn": through_position[0],
+                "opstage": through_position[1],
+            },
+            "source": {
+                "path": scenario_path,
+                "sha256": ledger["sha256"],
+                "pointer": "/initiative",
+            },
+        }
+    )
+    return result
+
+
 def _legacy_hotseat_v6_contract(contract_v7: dict[str, Any]) -> dict[str, Any]:
     """Reconstruct the exact v6 contract for read-only legacy sessions."""
     if (
@@ -3979,6 +4064,9 @@ def main(argv: list[str] | None = None) -> int:
                 scheduled_opening_arrivals = (
                     _resolve_hotseat_scheduled_opening_arrivals(verified, bundle, ROOT)
                 )
+                opening_initiative = _resolve_hotseat_opening_initiative(
+                    verified, bundle, ROOT
+                )
                 result = {
                     "contract": verified,
                     "map": {
@@ -3993,6 +4081,7 @@ def main(argv: list[str] | None = None) -> int:
                     "initial_units": initial_units,
                     "initial_supplies": initial_supplies,
                     "scheduled_opening_arrivals": scheduled_opening_arrivals,
+                    "opening_initiative": opening_initiative,
                 }
                 if args.json:
                     print(json.dumps(result, sort_keys=True, separators=(",", ":")))

@@ -505,6 +505,7 @@ struct HotseatSessionArguments {
     request_id: Option<String>,
     expected_version: Option<u64>,
     actor: Option<SessionToken>,
+    order: Option<FirstOrderChoice>,
     value: Option<SessionToken>,
     command_file: Option<PathBuf>,
 }
@@ -575,6 +576,7 @@ fn run_source_hotseat_bound(arguments: &[String]) -> Result<(), Box<dyn std::err
         "source-hotseat-record" => hotseat_record(&options, &policy, &contract),
         "source-hotseat-apply-command" => hotseat_apply_command(&options, &policy, &contract),
         "source-hotseat-start" => hotseat_start(&options, &policy),
+        "source-hotseat-choose-order" => hotseat_choose_order(&options, &policy, &contract),
         _ => unreachable!("source-hotseat action was validated"),
     }
 }
@@ -593,6 +595,7 @@ fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArgumen
     let mut request_id = None;
     let mut expected_version = None;
     let mut actor = None;
+    let mut order = None;
     let mut value = None;
     let mut command_file = None;
     let mut index = 1;
@@ -646,6 +649,14 @@ fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArgumen
                 parse_token(next_value(arguments, &mut index, flag)?)?,
                 flag,
             )?,
+            "--order" => {
+                let choice = match next_value(arguments, &mut index, flag)?.as_str() {
+                    "first" => FirstOrderChoice::First,
+                    "second" => FirstOrderChoice::Second,
+                    _ => return Err(invalid_input("--order must be first or second")),
+                };
+                set_once(&mut order, choice, flag)?;
+            }
             "--value" => set_once(
                 &mut value,
                 parse_token(next_value(arguments, &mut index, flag)?)?,
@@ -674,6 +685,7 @@ fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArgumen
         request_id,
         expected_version,
         actor,
+        order,
         value,
         command_file,
     })
@@ -684,6 +696,7 @@ fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::
         || options.request_id.is_some()
         || options.expected_version.is_some()
         || options.actor.is_some()
+        || options.order.is_some()
         || options.value.is_some()
         || options.command_file.is_some();
     match options.action.as_str() {
@@ -709,6 +722,7 @@ fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::
                 || options.request_id.is_some()
                 || options.expected_version.is_some()
                 || options.actor.is_some()
+                || options.order.is_some()
                 || options.value.is_some() =>
         {
             Err(invalid_input(
@@ -723,6 +737,7 @@ fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::
                 || options.request_id.is_none()
                 || options.expected_version.is_none()
                 || options.actor.is_none()
+                || options.order.is_some()
                 || options.value.is_none()
             {
                 return Err(invalid_input(
@@ -738,6 +753,7 @@ fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::
                 || options.request_id.is_none()
                 || options.expected_version.is_none()
                 || options.actor.is_some()
+                || options.order.is_some()
                 || options.value.is_some()
             {
                 return Err(invalid_input(
@@ -746,8 +762,24 @@ fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::
             }
             Ok(())
         }
+        "source-hotseat-choose-order" => {
+            if options.viewer_side.is_some()
+                || options.command_file.is_some()
+                || options.requirement_id.is_some()
+                || options.request_id.is_none()
+                || options.expected_version.is_none()
+                || options.actor.is_none()
+                || options.order.is_none()
+                || options.value.is_some()
+            {
+                return Err(invalid_input(
+                    "source-hotseat-choose-order requires only --request-id, --expected-version, --actor, and --order",
+                ));
+            }
+            Ok(())
+        }
         _ => Err(invalid_input(
-            "unsupported source-hotseat action; expected source-hotseat-init/open/view/record/apply-command/start",
+            "unsupported source-hotseat action; expected source-hotseat-init/open/view/record/apply-command/start/choose-order",
         )),
     }
 }
@@ -1253,6 +1285,46 @@ fn hotseat_start(
     Ok(())
 }
 
+fn hotseat_choose_order(
+    options: &HotseatSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupHotseat,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let initiative = contract.opening_initiative().ok_or_else(|| {
+        invalid_input("source-bound opening initiative authority is not verified")
+    })?;
+    if policy.first_choice_side().as_str() != initiative.holder_side {
+        return Err(invalid_input(
+            "source-bound opening initiative holder differs from the durable policy",
+        )
+        .into());
+    }
+    let mut store = load_hotseat_durable(options, policy)?;
+    let receipt = apply_first_order_choice(
+        &mut store,
+        policy,
+        required(&options.request_id, "--request-id")?,
+        options
+            .expected_version
+            .expect("validated expected version"),
+        options.actor.clone().expect("validated actor"),
+        options.order.clone().expect("validated order"),
+    )
+    .map_err(command_error)?;
+    match receipt.publication {
+        CommandPublication::Published(commit) => print_hotseat_status(
+            "accepted",
+            store.store(),
+            commit.snapshot().digest(),
+            contract,
+        )?,
+        CommandPublication::Duplicate => {
+            return Err(invalid_input("duplicate order-choice request ID is rejected").into());
+        }
+    }
+    Ok(())
+}
+
 fn load_hotseat_durable(
     options: &HotseatSessionArguments,
     policy: &SessionPolicy,
@@ -1268,7 +1340,26 @@ fn print_hotseat_status(
     save_digest: &str,
     contract: &VerifiedSetupHotseat,
 ) -> Result<(), io::Error> {
-    print_hotseat_progress_status(label, store, save_digest)?;
+    print_hotseat_progress_status(
+        label,
+        store,
+        save_digest,
+        contract
+            .opening_initiative()
+            .map(|initiative| initiative.holder_side.as_str()),
+    )?;
+    if let Some(initiative) = contract.opening_initiative() {
+        println!(
+            "opening_order_authority=source-verified holder={} opening_stage=GT{}/OS{} fixed_through=GT{}/OS{} decision=holder-chooses-first-or-second start_eligible=false",
+            initiative.holder_side,
+            initiative.opening_stage.game_turn,
+            initiative.opening_stage.opstage,
+            initiative.fixed_through.game_turn,
+            initiative.fixed_through.opstage,
+        );
+    } else {
+        println!("opening_order_authority=not-source-verified");
+    }
     println!(
         "map_lookup=verified typed_cells={}",
         contract.map_cells().len()
@@ -1316,6 +1407,7 @@ fn print_hotseat_progress_status(
     label: &str,
     store: &EventStore<SessionState>,
     save_digest: &str,
+    opening_choice_side: Option<&str>,
 ) -> Result<(), io::Error> {
     let state = store.state();
     let choice = state
@@ -1328,13 +1420,15 @@ fn print_hotseat_progress_status(
         .unwrap_or_else(|| "none".to_owned());
     let state_hash =
         canonical_state_hash(state).map_err(|error| invalid_input(error.to_string()))?;
+    let choice_side =
+        opening_choice_side.unwrap_or_else(|| state.policy().first_choice_side_label());
     println!(
         "{label} version={} phase={} started={} missing_count={} choice_side={} order_choice={} acting_order={} state_sha256={state_hash} save_sha256={save_digest}",
         store.version(),
         state.phase().as_str(),
         state.is_started(),
         state.missing_requirements().len(),
-        state.policy().first_choice_side_label(),
+        choice_side,
         choice,
         acting_order,
     );
@@ -1503,6 +1597,6 @@ pub(super) fn print_usage() {
         "source-bound selection: session source-selection-init|source-selection-open --save-dir DIR --contract FILE --scenario ID --side axis|cw; source-selection-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX; source-selection-start adds --request-id ID --expected-version N and is refused for partial contract v2."
     );
     eprintln!(
-        "source-bound hotseat: session source-hotseat-init|source-hotseat-open --save-dir DIR --contract FILE --scenario ID --mode land-only|land-air|land-logistics|land-air-logistics; source-hotseat-view requires --viewer-side axis|cw; source-hotseat-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX_OR_VERIFIED_SPLIT; source-hotseat-apply-command adds --command-file FILE for one strict current-session-bound local command; source-hotseat-start adds --request-id ID --expected-version N and is refused for partial contracts."
+        "source-bound hotseat: session source-hotseat-init|source-hotseat-open --save-dir DIR --contract FILE --scenario ID --mode land-only|land-air|land-logistics|land-air-logistics; source-hotseat-view requires --viewer-side axis|cw; source-hotseat-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX_OR_VERIFIED_SPLIT; source-hotseat-apply-command adds --command-file FILE for one strict current-session-bound local command; source-hotseat-start adds --request-id ID --expected-version N; source-hotseat-choose-order adds --request-id ID --expected-version N --actor SIDE --order first|second and is available only after Start."
     );
 }

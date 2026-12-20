@@ -1,5 +1,12 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-20 (P02-06 source-bound opening order)
+
+- Baseline public `main`: `e56a46b19c0e5c97d0b61ee36cfa5c43942d1b9d`; exact Windows/Ubuntu run `50565853816` was green. The compiled Graziani's Offensive Land-only contract now derives the opening initiative holder and stage interval from the directly authored scenario declaration, bound to the verified scenario digest, bundle, mode and setup contract. It identifies Axis as holder from GT1/OS1 through GT1/OS3; the choice of first or second remains the holder's explicit future decision.
+- `source-hotseat-choose-order` uses the existing durable order-choice command and is available only after Start. The source-bound contract is still partial and Start-ineligible, so this run does not advance the real scenario or record a player choice. A compiled real-source regression verifies the authority projection, attempts both choices early plus a wrong-side command, checks every rejection leaves save bytes unchanged, then reopens in a separate process with the decision unmade and the same state hash. Existing save policy serialization is unchanged.
+- Local checks: full locked/offline runtime suite **33 passed**; focused compiled real-source integration **1 passed**; `cargo fmt --check`, Clippy with warnings denied, compiled headless self-test, Python syntax compilation, traceability, SPI trace audit, rights inventory and `git diff --check` passed. Standalone pytest and Ruff could not start because those packages are not installed; the compiled integration exercised the actual Python resolver. No hosted run has yet been triggered for this uncommitted change.
+- Evidence: `docs/evidence/P02-06-source-bound-opening-order-2026-12-20.md`. Rules 7.11–7.16 and scenario 60.6 are traced as partial for opening authority only. No full sequence-of-play support, Start eligibility, turn advancement or playability is claimed. #23/#27/#88 remain open.
+
 ## Current checkpoint — 2026-12-20 (P04-20 R-096 no-repeat due-event receipt)
 
 - Baseline public `main`: `dbe8c5bc604c268648744bcea7eb097ee9a33725`; exact Windows/Ubuntu run `50560465926` was green. The source-bound hotseat save still remains partial and Start-ineligible.

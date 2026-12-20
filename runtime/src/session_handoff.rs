@@ -221,7 +221,12 @@ impl SessionPolicy {
                 })
                 .collect::<Result<Vec<_>, EventLogError>>()?,
         );
-        let mut policy = Self::new([axis.clone(), cw], axis, requirements)?;
+        let first_choice_side = contract
+            .opening_initiative()
+            .map(|initiative| SessionToken::new(initiative.holder_side.clone()))
+            .transpose()?
+            .unwrap_or(axis.clone());
+        let mut policy = Self::new([axis.clone(), cw], first_choice_side, requirements)?;
         policy.setup_contract = Some(contract.document().clone());
         policy.initial_units = contract.initial_units().to_vec();
         policy.initial_supplies = contract.initial_supplies().to_vec();

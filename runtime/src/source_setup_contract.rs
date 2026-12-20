@@ -139,6 +139,7 @@ pub struct VerifiedSetupHotseat {
     first_line_truck_splits: Vec<VerifiedFirstLineTruckSplit>,
     opening_headquarters: Vec<VerifiedOpeningHeadquarters>,
     scheduled_opening_arrivals: Vec<VerifiedScheduledOpeningArrival>,
+    opening_initiative: Option<VerifiedOpeningInitiative>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,6 +152,30 @@ pub(crate) struct VerifiedScheduledOpeningArrival {
     pub(crate) setup_requirement_id: String,
     pub(crate) opening_location: String,
     pub(crate) ruling_reference: String,
+}
+
+/// Source-derived authority for the initial stage's first/second declaration.
+/// It identifies the initiative holder but never preselects the declaration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedOpeningInitiative {
+    pub scenario_id: String,
+    pub mode: String,
+    pub holder_side: String,
+    pub opening_stage: OpeningInitiativePosition,
+    pub fixed_through: OpeningInitiativePosition,
+    pub source_path: String,
+    pub source_sha256: String,
+    pub source_pointer: String,
+    pub contract_sha256: String,
+    pub bundle_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpeningInitiativePosition {
+    pub game_turn: u32,
+    pub opstage: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -636,6 +661,10 @@ impl VerifiedSetupHotseat {
         &self.scheduled_opening_arrivals
     }
 
+    pub fn opening_initiative(&self) -> Option<&VerifiedOpeningInitiative> {
+        self.opening_initiative.as_ref()
+    }
+
     pub(crate) fn document(&self) -> &Value {
         &self.document
     }
@@ -1017,6 +1046,30 @@ struct HotseatVerificationEnvelope {
     initial_units: HotseatInitialUnitsResolution,
     initial_supplies: HotseatInitialSuppliesResolution,
     scheduled_opening_arrivals: HotseatScheduledOpeningArrivalsResolution,
+    opening_initiative: HotseatOpeningInitiativeResolution,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningInitiativeResolution {
+    schema_version: u64,
+    scenario_id: String,
+    mode: String,
+    contract_sha256: String,
+    bundle_id: String,
+    supported: bool,
+    holder_side: Option<String>,
+    opening_stage: Option<HotseatScheduleTime>,
+    fixed_through: Option<HotseatScheduleTime>,
+    source: Option<HotseatOpeningInitiativeSource>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningInitiativeSource {
+    path: String,
+    sha256: String,
+    pointer: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1458,7 +1511,99 @@ pub fn verify_setup_hotseat_contract(
         &verified.map_cells,
     )?;
     verified.scheduled_opening_arrivals = scheduled_opening_arrivals;
+    verified.opening_initiative =
+        validate_hotseat_opening_initiative(envelope.opening_initiative, &verified)?;
     Ok(verified)
+}
+
+fn validate_hotseat_opening_initiative(
+    resolution: HotseatOpeningInitiativeResolution,
+    contract: &VerifiedSetupHotseat,
+) -> Result<Option<VerifiedOpeningInitiative>, String> {
+    if resolution.schema_version != 1
+        || resolution.scenario_id != contract.scenario_id
+        || resolution.mode != contract.mode
+        || resolution.contract_sha256 != contract.contract_sha256
+        || resolution.bundle_id != contract.bundle_identity.bundle_id()
+    {
+        return Err(
+            "opening initiative is bound to a different scenario, mode, or bundle".to_owned(),
+        );
+    }
+    if !resolution.supported {
+        if resolution.holder_side.is_some()
+            || resolution.opening_stage.is_some()
+            || resolution.fixed_through.is_some()
+            || resolution.source.is_some()
+        {
+            return Err("unsupported opening initiative carries an authority".to_owned());
+        }
+        return Ok(None);
+    }
+
+    let holder_side = resolution
+        .holder_side
+        .ok_or_else(|| "opening initiative has no holder side".to_owned())?;
+    if !matches!(holder_side.as_str(), "axis" | "cw") {
+        return Err("opening initiative holder side is unsupported".to_owned());
+    }
+    let opening_stage = resolution
+        .opening_stage
+        .ok_or_else(|| "opening initiative has no scenario start stage".to_owned())?;
+    let fixed_through = resolution
+        .fixed_through
+        .ok_or_else(|| "opening initiative has no fixed-through stage".to_owned())?;
+    if opening_stage.game_turn == 0
+        || !(1..=3).contains(&opening_stage.opstage)
+        || fixed_through.game_turn == 0
+        || !(1..=3).contains(&fixed_through.opstage)
+        || (fixed_through.game_turn, fixed_through.opstage)
+            < (opening_stage.game_turn, opening_stage.opstage)
+    {
+        return Err("opening initiative stage interval is invalid".to_owned());
+    }
+    let source = resolution
+        .source
+        .ok_or_else(|| "opening initiative has no source pointer".to_owned())?;
+    let contract_source = contract
+        .document
+        .get("source")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "opening initiative contract has no scenario source".to_owned())?;
+    let source_path = contract_source
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "opening initiative contract source path is absent".to_owned())?;
+    let source_sha256 = contract_source
+        .get("sha256")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "opening initiative contract source digest is absent".to_owned())?;
+    if source.path != source_path
+        || source.sha256 != source_sha256
+        || !is_lower_hex(&source.sha256, 64)
+        || source.pointer != "/initiative"
+    {
+        return Err("opening initiative source binding is inconsistent".to_owned());
+    }
+
+    Ok(Some(VerifiedOpeningInitiative {
+        scenario_id: resolution.scenario_id,
+        mode: resolution.mode,
+        holder_side,
+        opening_stage: OpeningInitiativePosition {
+            game_turn: opening_stage.game_turn,
+            opstage: opening_stage.opstage,
+        },
+        fixed_through: OpeningInitiativePosition {
+            game_turn: fixed_through.game_turn,
+            opstage: fixed_through.opstage,
+        },
+        source_path: source.path,
+        source_sha256: source.sha256,
+        source_pointer: source.pointer,
+        contract_sha256: contract.contract_sha256.clone(),
+        bundle_id: contract.bundle_identity.bundle_id().to_owned(),
+    }))
 }
 
 fn validate_hotseat_scheduled_opening_arrivals(
@@ -2669,6 +2814,7 @@ fn validate_hotseat_contract_document(
         first_line_truck_splits,
         opening_headquarters,
         scheduled_opening_arrivals: Vec::new(),
+        opening_initiative: None,
     })
 }
 

@@ -1255,6 +1255,23 @@ def test_hotseat_verifier_resolves_pinned_later_arrival_against_fixed_opening(
     assert projection["events"], (
         "the pinned selected scenario has a verified direct opening match"
     )
+    initiative = output["opening_initiative"]
+    assert initiative == {
+        "schema_version": 1,
+        "scenario_id": selection.scenario_id,
+        "mode": selection.mode,
+        "contract_sha256": contract["contract_sha256"],
+        "bundle_id": bundle["bundle_id"],
+        "supported": True,
+        "holder_side": "axis",
+        "opening_stage": {"game_turn": 1, "opstage": 1},
+        "fixed_through": {"game_turn": 1, "opstage": 3},
+        "source": {
+            "path": contract["source"]["path"],
+            "sha256": contract["source"]["sha256"],
+            "pointer": "/initiative",
+        },
+    }
     requirements = {
         requirement["id"]: (side, requirement)
         for side, side_input in contract["side_inputs"].items()
@@ -1642,6 +1659,18 @@ def test_hotseat_verifier_can_return_ephemeral_map_resolution(
     assert output["initial_supplies"]["units"] == []
     assert output["scheduled_opening_arrivals"]["supported"] is True
     assert output["scheduled_opening_arrivals"]["events"] == []
+    assert output["opening_initiative"] == {
+        "schema_version": 1,
+        "scenario_id": "scenario:fixture-a",
+        "mode": "land-only",
+        "contract_sha256": expected["contract_sha256"],
+        "bundle_id": bundle["bundle_id"],
+        "supported": False,
+        "holder_side": None,
+        "opening_stage": None,
+        "fixed_through": None,
+        "source": None,
+    }
 
 
 def test_initial_unit_projection_uses_explicit_understrength_and_never_maximum() -> (
