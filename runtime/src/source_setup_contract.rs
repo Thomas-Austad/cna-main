@@ -747,6 +747,32 @@ impl VerifiedSetupHotseat {
         &self.conditional_opening_reserve_candidates
     }
 
+    /// Whether this verified selection offers the explicit Tobruk reserve branch
+    /// for the named owner and candidate. This does not activate the points.
+    pub fn allows_tobruk_replacement_reserve(&self, candidate_id: &str, owner: &str) -> bool {
+        self.conditional_opening_reserve_candidates
+            .iter()
+            .any(|candidate| {
+                candidate.candidate_id == candidate_id
+                    && candidate.owner == owner
+                    && candidate.state == "conditional"
+                    && candidate.allocation_status == "unresolved"
+                    && candidate.selected_alternative.is_none()
+                    && !candidate.active
+                    && candidate.points == 2
+                    && candidate.equipment_model == "Autoblinda 40"
+                    && candidate.equipment_id_code == "WW"
+                    && candidate.location.place_id == "tobruk"
+                    && candidate.location.hex_id == "C4807"
+                    && candidate.trained
+                    && candidate.fuelled
+                    && candidate
+                        .alternatives
+                        .iter()
+                        .any(|alternative| alternative.kind == "tobruk-replacement-reserve")
+            })
+    }
+
     pub fn first_line_truck_splits(&self) -> &[VerifiedFirstLineTruckSplit] {
         &self.first_line_truck_splits
     }

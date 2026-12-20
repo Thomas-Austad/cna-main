@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   createHotseatReadGate,
   parseHotseatSideView,
+  prepareConditionalOpeningReserveCommand,
   prepareFirstLineTruckBatchCommand,
   prepareFirstLineTruckCommand,
   preparePlayerSupplyGroupCommand,
@@ -231,6 +232,82 @@ test("v10 offers only verified own-side together-supply locations and prepares a
     request_id: "synthetic-request",
     location: locationOptions[1],
   });
+  const reserveView = structuredClone(v10);
+  reserveView.own.conditional_opening_reserve_candidates = [{
+    candidate_id: "synthetic-reserve-candidate",
+    owner: "cw",
+    state: "conditional",
+    allocation_status: "unresolved",
+    unresolved_reason: "the other branch remains unverified",
+    selected_alternative: null,
+    rule_reference: "synthetic-rule:60.31",
+    source_pointer: "/sides/cw/special/0",
+    replacement_class: "recce",
+    equipment_model: "Synthetic armoured car",
+    equipment_id_code: "SY",
+    points: 2,
+    location: { kind: "named-place", place_id: "synthetic-place", hex_id: "C0001", terrain: "city" },
+    trained: true,
+    fuelled: true,
+    active: false,
+    alternatives: [
+      { kind: "attach-to-distinct-units", points: 2, points_per_recipient: 1, recipient_count: 2, composition_limits_ignored: true },
+      { kind: "tobruk-replacement-reserve", points: 2, replacement_class: "recce", trained: true, fuelled: true },
+    ],
+    source: {
+      scenario_path: "data/scenarios/synthetic.json",
+      scenario_sha256: "a".repeat(64),
+      places_path: "data/map/synthetic-places.json",
+      places_sha256: "b".repeat(64),
+      map_path: "data/map/synthetic-map.json",
+      map_sha256: "c".repeat(64),
+    },
+  }];
+  reserveView.own.readiness_reasons.splice(1, 0, {
+    code: "known_source_choice_unresolved",
+    reference_id: "synthetic-reserve-candidate",
+  });
+  const parsedReserveView = parseHotseatSideView(reserveView, "cw");
+  assert.deepEqual(
+    prepareConditionalOpeningReserveCommand(
+      parsedReserveView,
+      "cw",
+      "synthetic-reserve-candidate",
+      "synthetic-reserve-request",
+    ),
+    {
+      schema: "cna-local-hotseat-command/v1",
+      operation: "conditional-opening-reserve-choice",
+      session: binding,
+      actor: "cw",
+      requirement_id: "synthetic-reserve-candidate",
+      request_id: "synthetic-reserve-request",
+      value: "tobruk-replacement-reserve",
+    },
+  );
+  assert.throws(
+    () => prepareConditionalOpeningReserveCommand(parsedReserveView, "axis", "synthetic-reserve-candidate", "wrong-side"),
+    /does not match/,
+  );
+  assert.throws(
+    () => prepareConditionalOpeningReserveCommand(parsedReserveView, "cw", "unoffered-reserve", "unknown"),
+    /unresolved Tobruk reserve alternative offered/,
+  );
+  const recordedReserveView = structuredClone(reserveView);
+  recordedReserveView.own.conditional_opening_reserve_candidates[0].allocation_status = "choice-recorded-unspent";
+  recordedReserveView.own.conditional_opening_reserve_candidates[0].unresolved_reason =
+    "Tobruk reserve alternative recorded; replacement points remain unspent and inactive";
+  recordedReserveView.own.conditional_opening_reserve_candidates[0].selected_alternative =
+    "tobruk-replacement-reserve";
+  recordedReserveView.own.readiness_reasons.splice(1, 1);
+  assert.equal(
+    parseHotseatSideView(recordedReserveView, "cw").own.conditional_opening_reserve_candidates[0].selected_alternative,
+    "tobruk-replacement-reserve",
+  );
+  assert.throws(
+    () => prepareConditionalOpeningReserveCommand(recordedReserveView, "cw", "synthetic-reserve-candidate", "repeat"),
+    /unresolved Tobruk reserve alternative offered/,
+  );
   assert.throws(() => parseHotseatSideView(v10, "axis"), /does not match/);
   assert.throws(() => preparePlayerSupplyGroupCommand(parsed, "axis", requirementId, locationOptions[0], "wrong-side"), /does not match/);
   assert.throws(() => preparePlayerSupplyGroupCommand(parsed, "cw", requirementId, "synthetic-hex-three", "unoffered"), /offered by the current/);

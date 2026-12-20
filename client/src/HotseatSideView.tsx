@@ -3,6 +3,7 @@ import {
   MAX_HOTSEAT_VIEW_BYTES,
   createHotseatReadGate,
   parseHotseatSideView,
+  prepareConditionalOpeningReserveCommand,
   prepareFirstLineTruckBatchCommand,
   prepareFirstLineTruckCommand,
   preparePlayerSupplyGroupCommand,
@@ -23,6 +24,7 @@ export function HotseatSideView() {
   const [selectedSupplyLocations, setSelectedSupplyLocations] = useState<Record<string, string>>({});
   const [preparedCommand, setPreparedCommand] = useState<string | null>(null);
   const [preparedSupplyCommand, setPreparedSupplyCommand] = useState<string | null>(null);
+  const [preparedReserveCommand, setPreparedReserveCommand] = useState<string | null>(null);
   const readGate = useRef(createHotseatReadGate());
 
   function selectSide(event: ChangeEvent<HTMLSelectElement>) {
@@ -34,6 +36,7 @@ export function HotseatSideView() {
     setPreparedCommand(null);
     setSelectedSupplyLocations({});
     setPreparedSupplyCommand(null);
+    setPreparedReserveCommand(null);
     setRequestedSide(nextSide);
   }
 
@@ -48,6 +51,7 @@ export function HotseatSideView() {
     setPreparedCommand(null);
     setSelectedSupplyLocations({});
     setPreparedSupplyCommand(null);
+    setPreparedReserveCommand(null);
     input.value = "";
     if (!file) return;
     if (!side) {
@@ -102,6 +106,30 @@ export function HotseatSideView() {
     } catch (cause) {
       setPreparedSupplyCommand(null);
       setError(cause instanceof Error ? cause.message : "The local supply command could not be prepared.");
+    }
+  }
+
+  function prepareReserveCommand(candidateId: string) {
+    if (!snapshot || !requestedSide) return;
+    try {
+      const command = prepareConditionalOpeningReserveCommand(
+        snapshot,
+        requestedSide,
+        candidateId,
+        crypto.randomUUID(),
+      );
+      const blob = new Blob([`${JSON.stringify(command, null, 2)}\n`], { type: "application/json" });
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = "cna-hotseat-command.json";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      setPreparedReserveCommand(candidateId);
+      setError(null);
+    } catch (cause) {
+      setPreparedReserveCommand(null);
+      setError(cause instanceof Error ? cause.message : "The Tobruk reserve command could not be prepared.");
     }
   }
 
@@ -466,7 +494,7 @@ export function HotseatSideView() {
               )}
               {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9" || hasV10View) && snapshot.own.conditional_opening_reserve_candidates.length > 0 && (
                 <>
-                  <h4>Conditional opening reserve · unresolved</h4>
+                  <h4>Conditional opening reserve</h4>
                   <ul className="hotseat-view-list">
                     {snapshot.own.conditional_opening_reserve_candidates.map((candidate) => (
                       <li key={candidate.candidate_id}>
@@ -474,7 +502,27 @@ export function HotseatSideView() {
                         <span>
                           {candidate.replacement_class} · trained {String(candidate.trained)} · fuelled {String(candidate.fuelled)} · inactive
                         </span>
-                        <span>Not allocated: {candidate.unresolved_reason}</span>
+                        {candidate.selected_alternative === "tobruk-replacement-reserve" ? (
+                          <span>
+                            Tobruk reserve selected and saved. The two recce replacement points remain unspent and inactive; no unit attachment or regular supply stock was created.
+                          </span>
+                        ) : (
+                          <>
+                            <span>Unresolved: {candidate.unresolved_reason}</span>
+                            <span>The separate attachment alternative remains unselected and unverified. You may defer this choice.</span>
+                            {hasV10View && candidate.alternatives.some((alternative) => alternative.kind === "tobruk-replacement-reserve") && (
+                              <button
+                                type="button"
+                                onClick={() => prepareReserveCommand(candidate.candidate_id)}
+                              >
+                                Choose Tobruk reserve · prepare local command file
+                              </button>
+                            )}
+                            {preparedReserveCommand === candidate.candidate_id && (
+                              <p role="status">Command file prepared only. It has not been applied or saved; apply it through the compiled local session command, then reopen and refresh this view.</p>
+                            )}
+                          </>
+                        )}
                         <span>
                           Source {candidate.rule_reference} · {candidate.source_pointer} · map {candidate.location.hex_id}
                         </span>

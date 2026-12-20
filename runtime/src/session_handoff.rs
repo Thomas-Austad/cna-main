@@ -35,6 +35,10 @@ const ACTIVE_PHASE: &str = "session.active";
 
 const SETUP_RECORDED_EVENT: &str = "session.setup-recorded";
 const PLAYER_SUPPLY_GROUP_PROMOTED_EVENT: &str = "session.player-supply-group-promoted";
+const TOBRUK_RESERVE_ALTERNATIVE: &str = "tobruk-replacement-reserve";
+const TOBRUK_RESERVE_SELECTED_STATUS: &str = "choice-recorded-unspent";
+const TOBRUK_RESERVE_SELECTED_REASON: &str =
+    "Tobruk reserve alternative recorded; replacement points remain unspent and inactive";
 const SESSION_STARTED_EVENT: &str = "session.started";
 const FIRST_ORDER_CHOSEN_EVENT: &str = "session.first-order-chosen";
 const MODE_MATRIX_PATH: &str = "docs/planning/Product_Scope_Matrix.md";
@@ -1531,71 +1535,89 @@ impl SessionState {
             .conditional_opening_reserve_candidates
             .iter()
             .filter(|candidate| candidate.owner == viewer_side.as_str())
-            .map(|candidate| LocalHotseatConditionalReserveCandidate {
-                candidate_id: candidate.candidate_id.clone(),
-                owner: candidate.owner.clone(),
-                state: candidate.state.clone(),
-                allocation_status: candidate.allocation_status.clone(),
-                unresolved_reason: candidate.unresolved_reason.clone(),
-                selected_alternative: candidate.selected_alternative.clone(),
-                rule_reference: candidate.rule_reference.clone(),
-                source_pointer: candidate.source_pointer.clone(),
-                replacement_class: candidate.replacement_class.clone(),
-                equipment_model: candidate.equipment_model.clone(),
-                equipment_id_code: candidate.equipment_id_code.clone(),
-                points: candidate.points,
-                location: LocalHotseatReserveLocation {
-                    kind: candidate.location.kind.clone(),
-                    place_id: candidate.location.place_id.clone(),
-                    hex_id: candidate.location.hex_id.clone(),
-                    terrain: candidate.location.terrain.clone(),
-                },
-                trained: candidate.trained,
-                fuelled: candidate.fuelled,
-                active: candidate.active,
-                alternatives: candidate
-                    .alternatives
-                    .iter()
-                    .map(|alternative| LocalHotseatReserveAlternative {
-                        kind: alternative.kind.clone(),
-                        points: alternative.points,
-                        points_per_recipient: alternative.points_per_recipient,
-                        recipient_count: alternative.recipient_count,
-                        composition_limits_ignored: alternative.composition_limits_ignored,
-                        replacement_class: alternative.replacement_class.clone(),
-                        trained: alternative.trained,
-                        fuelled: alternative.fuelled,
-                    })
-                    .collect(),
-                recipient_identities: candidate
-                    .recipient_identities
-                    .iter()
-                    .map(|identity| LocalHotseatReserveRecipientIdentity {
-                        unit_id: identity.unit_id.clone(),
-                        side: identity.side.clone(),
-                        owner: identity.owner.clone(),
-                        id_code: identity.id_code.clone(),
-                        identity_status: identity.identity_status.clone(),
-                        opening_status: identity.opening_status.clone(),
-                        assigned_parent: identity.assigned_parent.clone(),
-                        current_strength_status: identity.current_strength_status.clone(),
-                        location_id: identity.location_id.clone(),
-                        source_pointer: identity.source_pointer.clone(),
-                        oa_formation_id: identity.oa_formation_id.clone(),
-                    })
-                    .collect(),
-                source: LocalHotseatReserveSource {
-                    scenario_path: candidate.source.scenario_path.clone(),
-                    scenario_sha256: candidate.source.scenario_sha256.clone(),
-                    rule_path: candidate.source.rule_path.clone(),
-                    rule_sha256: candidate.source.rule_sha256.clone(),
-                    oa_path: candidate.source.oa_path.clone(),
-                    oa_sha256: candidate.source.oa_sha256.clone(),
-                    places_path: candidate.source.places_path.clone(),
-                    places_sha256: candidate.source.places_sha256.clone(),
-                    map_path: candidate.source.map_path.clone(),
-                    map_sha256: candidate.source.map_sha256.clone(),
-                },
+            .map(|candidate| {
+                let selected_reserve = SessionToken::new(candidate.candidate_id.clone())
+                    .ok()
+                    .and_then(|id| self.records.get(&id))
+                    .is_some_and(|record| {
+                        record.actor.as_str() == candidate.owner
+                            && record.value.as_str() == TOBRUK_RESERVE_ALTERNATIVE
+                    });
+                LocalHotseatConditionalReserveCandidate {
+                    candidate_id: candidate.candidate_id.clone(),
+                    owner: candidate.owner.clone(),
+                    state: candidate.state.clone(),
+                    allocation_status: if selected_reserve {
+                        TOBRUK_RESERVE_SELECTED_STATUS.to_owned()
+                    } else {
+                        candidate.allocation_status.clone()
+                    },
+                    unresolved_reason: if selected_reserve {
+                        TOBRUK_RESERVE_SELECTED_REASON.to_owned()
+                    } else {
+                        candidate.unresolved_reason.clone()
+                    },
+                    selected_alternative: selected_reserve
+                        .then(|| TOBRUK_RESERVE_ALTERNATIVE.to_owned()),
+                    rule_reference: candidate.rule_reference.clone(),
+                    source_pointer: candidate.source_pointer.clone(),
+                    replacement_class: candidate.replacement_class.clone(),
+                    equipment_model: candidate.equipment_model.clone(),
+                    equipment_id_code: candidate.equipment_id_code.clone(),
+                    points: candidate.points,
+                    location: LocalHotseatReserveLocation {
+                        kind: candidate.location.kind.clone(),
+                        place_id: candidate.location.place_id.clone(),
+                        hex_id: candidate.location.hex_id.clone(),
+                        terrain: candidate.location.terrain.clone(),
+                    },
+                    trained: candidate.trained,
+                    fuelled: candidate.fuelled,
+                    active: candidate.active,
+                    alternatives: candidate
+                        .alternatives
+                        .iter()
+                        .map(|alternative| LocalHotseatReserveAlternative {
+                            kind: alternative.kind.clone(),
+                            points: alternative.points,
+                            points_per_recipient: alternative.points_per_recipient,
+                            recipient_count: alternative.recipient_count,
+                            composition_limits_ignored: alternative.composition_limits_ignored,
+                            replacement_class: alternative.replacement_class.clone(),
+                            trained: alternative.trained,
+                            fuelled: alternative.fuelled,
+                        })
+                        .collect(),
+                    recipient_identities: candidate
+                        .recipient_identities
+                        .iter()
+                        .map(|identity| LocalHotseatReserveRecipientIdentity {
+                            unit_id: identity.unit_id.clone(),
+                            side: identity.side.clone(),
+                            owner: identity.owner.clone(),
+                            id_code: identity.id_code.clone(),
+                            identity_status: identity.identity_status.clone(),
+                            opening_status: identity.opening_status.clone(),
+                            assigned_parent: identity.assigned_parent.clone(),
+                            current_strength_status: identity.current_strength_status.clone(),
+                            location_id: identity.location_id.clone(),
+                            source_pointer: identity.source_pointer.clone(),
+                            oa_formation_id: identity.oa_formation_id.clone(),
+                        })
+                        .collect(),
+                    source: LocalHotseatReserveSource {
+                        scenario_path: candidate.source.scenario_path.clone(),
+                        scenario_sha256: candidate.source.scenario_sha256.clone(),
+                        rule_path: candidate.source.rule_path.clone(),
+                        rule_sha256: candidate.source.rule_sha256.clone(),
+                        oa_path: candidate.source.oa_path.clone(),
+                        oa_sha256: candidate.source.oa_sha256.clone(),
+                        places_path: candidate.source.places_path.clone(),
+                        places_sha256: candidate.source.places_sha256.clone(),
+                        map_path: candidate.source.map_path.clone(),
+                        map_sha256: candidate.source.map_sha256.clone(),
+                    },
+                }
             })
             .collect();
         let readiness_reasons = contract
@@ -1636,6 +1658,10 @@ impl SessionState {
                         candidate.owner == viewer_side.as_str()
                             && candidate.state == "conditional"
                             && candidate.allocation_status == "unresolved"
+                            && !self
+                                .records
+                                .keys()
+                                .any(|requirement| requirement.as_str() == candidate.candidate_id)
                     })
                     .map(|candidate| LocalHotseatReadinessReason {
                         code: LocalHotseatReadinessCode::KnownSourceChoiceUnresolved,
@@ -2137,25 +2163,46 @@ fn reduce_session_event(
             let requirement = policy
                 .requirements
                 .iter()
-                .find(|candidate| candidate.id == payload.requirement)
-                .ok_or_else(|| format!("unknown setup requirement {}", payload.requirement))?;
-            if payload.actor != requirement.owner {
-                return Err(format!(
-                    "side {} does not own setup requirement {}",
-                    payload.actor, requirement.id
-                ));
-            }
-            if !requirement.allowed_values.contains(&payload.value) {
-                return Err(format!(
-                    "value {} is not allowed for setup requirement {}",
-                    payload.value, requirement.id
-                ));
+                .find(|candidate| candidate.id == payload.requirement);
+            let reserve_candidate = policy
+                .conditional_opening_reserve_candidates
+                .iter()
+                .find(|candidate| candidate.candidate_id == payload.requirement.as_str());
+            if requirement.is_none() && reserve_candidate.is_none() {
+                return Err(format!("unknown setup requirement {}", payload.requirement));
             }
             if state.records.contains_key(&payload.requirement) {
                 return Err(format!(
                     "setup requirement {} already has a record",
                     payload.requirement
                 ));
+            }
+            if let Some(requirement) = requirement {
+                if payload.actor != requirement.owner {
+                    return Err(format!(
+                        "side {} does not own setup requirement {}",
+                        payload.actor, requirement.id
+                    ));
+                }
+                if !requirement.allowed_values.contains(&payload.value) {
+                    return Err(format!(
+                        "value {} is not allowed for setup requirement {}",
+                        payload.value, requirement.id
+                    ));
+                }
+            } else if let Some(candidate) = reserve_candidate {
+                if payload.actor.as_str() != candidate.owner {
+                    return Err(format!(
+                        "side {} does not own conditional opening reserve {}",
+                        payload.actor, candidate.candidate_id
+                    ));
+                }
+                if payload.value.as_str() != TOBRUK_RESERVE_ALTERNATIVE {
+                    return Err(
+                        "conditional opening reserve accepts only the explicit Tobruk alternative"
+                            .to_owned(),
+                    );
+                }
             }
             if let Some((group_requirement_id, group_location)) =
                 first_line_truck_split_prerequisite(policy, payload.requirement.as_str())?
@@ -2316,16 +2363,35 @@ fn validate_session_state(
         let requirement = policy
             .requirements
             .iter()
-            .find(|candidate| &candidate.id == requirement_id)
-            .ok_or_else(|| {
-                format!("record references unknown setup requirement {requirement_id}")
-            })?;
-        if record.actor != requirement.owner {
-            return Err(format!("record for {requirement_id} has the wrong owner"));
-        }
-        if !requirement.allowed_values.contains(&record.value) {
+            .find(|candidate| &candidate.id == requirement_id);
+        if let Some(requirement) = requirement {
+            if record.actor != requirement.owner {
+                return Err(format!("record for {requirement_id} has the wrong owner"));
+            }
+            if !requirement.allowed_values.contains(&record.value) {
+                return Err(format!(
+                    "record for {requirement_id} has a disallowed value"
+                ));
+            }
+        } else if let Some(candidate) = policy
+            .conditional_opening_reserve_candidates
+            .iter()
+            .find(|candidate| candidate.candidate_id == requirement_id.as_str())
+        {
+            if record.actor.as_str() != candidate.owner
+                || record.value.as_str() != TOBRUK_RESERVE_ALTERNATIVE
+                || candidate.state != "conditional"
+                || candidate.allocation_status != "unresolved"
+                || candidate.selected_alternative.is_some()
+                || candidate.active
+            {
+                return Err(format!(
+                    "conditional reserve record {requirement_id} has an invalid owner or alternative"
+                ));
+            }
+        } else {
             return Err(format!(
-                "record for {requirement_id} has a disallowed value"
+                "record references unknown setup requirement {requirement_id}"
             ));
         }
     }

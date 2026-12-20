@@ -1214,7 +1214,10 @@ fn hotseat_apply_command(
     let command: HotseatPreparedCommand = serde_json::from_value(document)
         .map_err(|error| invalid_input(format!("prepared hotseat command is invalid: {error}")))?;
     if command.schema != "cna-local-hotseat-command/v1"
-        || command.operation != "first-line-truck-split"
+        || !matches!(
+            command.operation.as_str(),
+            "first-line-truck-split" | "conditional-opening-reserve-choice"
+        )
     {
         return Err(invalid_input("prepared command schema or operation is unsupported").into());
     }
@@ -1230,13 +1233,22 @@ fn hotseat_apply_command(
         )
         .into());
     }
-    if !contract
-        .first_line_truck_splits()
-        .iter()
-        .any(|split| split.requirement_id == command.requirement_id)
+    if command.operation == "first-line-truck-split" {
+        if !contract
+            .first_line_truck_splits()
+            .iter()
+            .any(|split| split.requirement_id == command.requirement_id)
+        {
+            return Err(invalid_input(
+                "prepared command requirement is not a verified first-line truck split",
+            )
+            .into());
+        }
+    } else if command.value != "tobruk-replacement-reserve"
+        || !contract.allows_tobruk_replacement_reserve(&command.requirement_id, &command.actor)
     {
         return Err(invalid_input(
-            "prepared command requirement is not a verified first-line truck split",
+            "prepared command is not the verified owner's explicit Tobruk reserve alternative",
         )
         .into());
     }

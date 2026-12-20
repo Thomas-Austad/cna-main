@@ -7367,3 +7367,312 @@ impl Drop for TestDirectory {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+
+#[test]
+fn compiled_hotseat_records_and_reopens_only_the_explicit_tobruk_reserve_alternative() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary
+        .path()
+        .join("verified-tobruk-reserve-contract.json");
+    let selection =
+        produce_public_hotseat(root, &contract_path, Some("scenario:grazianis-offensive"));
+    let save_dir = temporary.path().join("explicit-tobruk-reserve-session");
+    let initialized = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(&initialized, "initialize source-bound reserve session");
+    let initial_state = capture_tree(&save_dir).expect("capture initial reserve session");
+    let candidate = selection.conditional_reserve_candidates[0]
+        .as_object()
+        .expect("verified conditional reserve candidate");
+    let candidate_id = candidate["candidate_id"]
+        .as_str()
+        .expect("reserve candidate ID");
+    let view_arguments = ["--viewer-side", "axis"].map(str::to_owned);
+    let initial_view_output = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &view_arguments,
+    );
+    assert_success(&initial_view_output, "read pending Axis reserve choice");
+    let initial_view: Value = serde_json::from_slice(&initial_view_output.stdout)
+        .expect("parse pending Axis reserve view");
+    assert_eq!(
+        initial_view["own"]["conditional_opening_reserve_candidates"][0]["allocation_status"],
+        "unresolved"
+    );
+    assert_eq!(
+        initial_view["own"]["conditional_opening_reserve_candidates"][0]["selected_alternative"],
+        Value::Null
+    );
+    let binding = initial_view["session_binding"].clone();
+
+    let command_path = temporary.path().join("tobruk-reserve-command.json");
+    let mut command = json!({
+        "schema": "cna-local-hotseat-command/v1",
+        "operation": "conditional-opening-reserve-choice",
+        "session": binding,
+        "actor": "axis",
+        "requirement_id": candidate_id,
+        "request_id": "choose-tobruk-reserve",
+        "value": "tobruk-replacement-reserve"
+    });
+    for (name, actor, value, extra) in [
+        ("wrong-owner", "cw", "tobruk-replacement-reserve", None),
+        ("wrong-branch", "axis", "attach-to-distinct-units", None),
+        (
+            "wrong-candidate",
+            "axis",
+            "tobruk-replacement-reserve",
+            Some(("equipment_model", "other")),
+        ),
+        (
+            "wrong-point-count",
+            "axis",
+            "tobruk-replacement-reserve",
+            Some(("points", "3")),
+        ),
+        (
+            "wrong-location",
+            "axis",
+            "tobruk-replacement-reserve",
+            Some(("location", "A0001")),
+        ),
+    ] {
+        command["actor"] = Value::String(actor.to_owned());
+        command["value"] = Value::String(value.to_owned());
+        command["requirement_id"] = Value::String(if name == "wrong-candidate" {
+            "setup.axis.rule.60.31.autoblinda-40.other-candidate".to_owned()
+        } else {
+            candidate_id.to_owned()
+        });
+        if let Some((field, field_value)) = extra {
+            command[field] = Value::String(field_value.to_owned());
+        }
+        fs::write(
+            &command_path,
+            serde_json::to_vec(&command).expect("encode rejected reserve command"),
+        )
+        .expect("write rejected reserve command");
+        let rejected = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-apply-command",
+            &[
+                "--command-file".to_owned(),
+                command_path.display().to_string(),
+            ],
+        );
+        assert!(
+            !rejected.status.success(),
+            "{name} reserve command must fail closed"
+        );
+        assert_eq!(
+            capture_tree(&save_dir).expect("capture after rejected reserve command"),
+            initial_state,
+            "{name} reserve command must not mutate the save"
+        );
+    }
+
+    command
+        .as_object_mut()
+        .expect("reserve command object")
+        .remove("equipment_model");
+    command
+        .as_object_mut()
+        .expect("reserve command object")
+        .remove("points");
+    command
+        .as_object_mut()
+        .expect("reserve command object")
+        .remove("location");
+    command["actor"] = Value::String("axis".to_owned());
+    command["requirement_id"] = Value::String(candidate_id.to_owned());
+    command["value"] = Value::String("tobruk-replacement-reserve".to_owned());
+    command["request_id"] = Value::String("choose-tobruk-reserve".to_owned());
+    fs::write(
+        &command_path,
+        serde_json::to_vec(&command).expect("encode valid reserve command"),
+    )
+    .expect("write valid reserve command");
+    let accepted = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_success(&accepted, "record explicit Tobruk reserve alternative");
+    let accepted_bytes = capture_tree(&save_dir).expect("capture accepted Tobruk reserve choice");
+    assert_ne!(accepted_bytes, initial_state);
+
+    let reopened = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(
+        &reopened,
+        "reopen explicit Tobruk reserve choice in a new process",
+    );
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after reserve reopen"),
+        accepted_bytes,
+        "reopen must not activate or rewrite the selected reserve"
+    );
+    let axis_view_output = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &view_arguments,
+    );
+    assert_success(&axis_view_output, "read recorded Axis reserve choice");
+    let axis_view: Value =
+        serde_json::from_slice(&axis_view_output.stdout).expect("parse recorded Axis reserve view");
+    let visible = &axis_view["own"]["conditional_opening_reserve_candidates"][0];
+    assert_eq!(visible["candidate_id"], candidate_id);
+    assert_eq!(visible["state"], "conditional");
+    assert_eq!(visible["allocation_status"], "choice-recorded-unspent");
+    assert_eq!(
+        visible["selected_alternative"],
+        "tobruk-replacement-reserve"
+    );
+    assert_eq!(visible["points"], 2);
+    assert_eq!(visible["location"]["hex_id"], "C4807");
+    assert_eq!(visible["trained"], true);
+    assert_eq!(visible["fuelled"], true);
+    assert_eq!(visible["active"], false);
+    assert!(
+        axis_view["own"]["readiness_reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(
+                |reason| !(reason["code"] == "known_source_choice_unresolved"
+                    && reason["reference_id"] == candidate_id)
+            )
+    );
+    assert_eq!(
+        axis_view["own"]["initial_supplies"], initial_view["own"]["initial_supplies"],
+        "reserve selection must not create or change regular supply stock"
+    );
+    assert!(
+        axis_view["own"]["initial_supplies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|supply| !supply["inventory_id"]
+                .as_str()
+                .unwrap()
+                .contains(candidate_id))
+    );
+    assert_eq!(axis_view["started"], false);
+    assert_eq!(axis_view["start_eligible"], false);
+
+    let cw_view_output = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &["--viewer-side".to_owned(), "cw".to_owned()],
+    );
+    assert_success(&cw_view_output, "read opposing side's redacted view");
+    let cw_view: Value = serde_json::from_slice(&cw_view_output.stdout)
+        .expect("parse opposing side's redacted view");
+    let cw_text = String::from_utf8_lossy(&cw_view_output.stdout);
+    assert!(
+        cw_view["own"]["conditional_opening_reserve_candidates"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!cw_text.contains(candidate_id));
+    assert!(!cw_text.contains("Autoblinda 40"));
+
+    let mut stale = command.clone();
+    stale["request_id"] = Value::String("stale-tobruk-reserve".to_owned());
+    fs::write(
+        &command_path,
+        serde_json::to_vec(&stale).expect("encode stale reserve command"),
+    )
+    .expect("write stale reserve command");
+    let rejected_stale = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert!(
+        !rejected_stale.status.success(),
+        "stale reserve command is rejected"
+    );
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after stale reserve command"),
+        accepted_bytes,
+        "stale reserve command must not mutate the saved choice"
+    );
+
+    let mut repeated = command.clone();
+    repeated["session"] = axis_view["session_binding"].clone();
+    repeated["request_id"] = Value::String("choose-tobruk-reserve-again".to_owned());
+    fs::write(
+        &command_path,
+        serde_json::to_vec(&repeated).expect("encode repeat reserve command"),
+    )
+    .expect("write repeat reserve command");
+    let rejected_repeat = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert!(
+        !rejected_repeat.status.success(),
+        "reserve choice cannot be repeated"
+    );
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after repeated reserve command"),
+        accepted_bytes,
+        "repeated reserve choice must not mutate the save"
+    );
+    let start = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-start",
+        &start_arguments("premature-reserve-start", 1),
+    );
+    assert!(
+        !start.status.success(),
+        "reserve selection must not enable Start"
+    );
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after rejected premature Start"),
+        accepted_bytes,
+        "premature Start must not mutate the save"
+    );
+}

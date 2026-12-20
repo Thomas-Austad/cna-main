@@ -44,9 +44,9 @@ type HotseatSideViewBase = {
     candidate_id: string;
     owner: HotseatSide;
     state: "conditional";
-    allocation_status: "unresolved";
+    allocation_status: "unresolved" | "choice-recorded-unspent";
     unresolved_reason: string;
-    selected_alternative: null;
+    selected_alternative: null | "tobruk-replacement-reserve";
     rule_reference: string;
     source_pointer: string;
     replacement_class: string;
@@ -369,6 +369,20 @@ export function preparePlayerSupplyGroupCommand(
   request_id: string;
   location?: string;
   distribution?: string;
+};
+export function prepareConditionalOpeningReserveCommand(
+  snapshot: HotseatSideView,
+  selectedSide: HotseatSide,
+  candidateId: string,
+  requestId: string,
+): {
+  schema: "cna-local-hotseat-command/v1";
+  operation: "conditional-opening-reserve-choice";
+  session: HotseatSessionBinding;
+  actor: HotseatSide;
+  requirement_id: string;
+  request_id: string;
+  value: "tobruk-replacement-reserve";
 };
 export function prepareFirstLineTruckBatchCommand(
   snapshot: HotseatSideView,

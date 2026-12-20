@@ -209,10 +209,12 @@ function validateOwnState(own, viewerSide, schema) {
         ...(legacyRecipientProjection ? [] : ["recipient_identities"]),
       ];
       if (!hasExactKeys(candidate, candidateKeys)) throw new Error("A conditional reserve candidate has an unsupported shape.");
+      const reserveUnresolved = candidate.allocation_status === "unresolved" && candidate.selected_alternative === null;
+      const reserveSelected = candidate.allocation_status === "choice-recorded-unspent" &&
+        candidate.selected_alternative === "tobruk-replacement-reserve";
       if (boundedText(candidate.owner, "reserve owner", 16) !== viewerSide ||
-          candidate.state !== "conditional" || candidate.allocation_status !== "unresolved" ||
-          boundedText(candidate.unresolved_reason, "reserve blocker") === "" ||
-          candidate.selected_alternative !== null || candidate.active !== false ||
+          candidate.state !== "conditional" || (!reserveUnresolved && !reserveSelected) ||
+          boundedText(candidate.unresolved_reason, "reserve blocker") === "" || candidate.active !== false ||
           candidate.trained !== true || candidate.fuelled !== true ||
           !Number.isSafeInteger(candidate.points) || candidate.points <= 0 || candidate.points > 1000000) {
         throw new Error("A conditional reserve is active, resolved, or owned by another side.");
@@ -332,7 +334,7 @@ function validateOwnState(own, viewerSide, schema) {
         state: candidate.state,
         allocation_status: candidate.allocation_status,
         unresolved_reason: boundedText(candidate.unresolved_reason, "reserve blocker"),
-        selected_alternative: null,
+        selected_alternative: reserveSelected ? candidate.selected_alternative : null,
         rule_reference: boundedText(candidate.rule_reference, "reserve rule reference"),
         source_pointer: sourcePointer,
         replacement_class: boundedText(candidate.replacement_class, "replacement class"),
@@ -1034,6 +1036,29 @@ export function preparePlayerSupplyGroupCommand(snapshot, selectedSide, requirem
   if (distribution) command.distribution = location;
   else command.location = location;
   return command;
+}
+
+/** Build an unapplied command that explicitly selects the verified Tobruk reserve branch. */
+export function prepareConditionalOpeningReserveCommand(snapshot, selectedSide, candidateId, requestId) {
+  if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
+  const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
+  if (verifiedShape.schema !== "cna-local-hotseat-view/v10" || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v10 snapshot for the selected side first.");
+  }
+  const candidate = verifiedShape.own.conditional_opening_reserve_candidates.find((item) => item.candidate_id === candidateId);
+  if (!candidate || candidate.allocation_status !== "unresolved" || candidate.selected_alternative !== null ||
+      !candidate.alternatives.some((alternative) => alternative.kind === "tobruk-replacement-reserve")) {
+    throw new Error("Choose the unresolved Tobruk reserve alternative offered by the current compiled snapshot.");
+  }
+  return {
+    schema: "cna-local-hotseat-command/v1",
+    operation: "conditional-opening-reserve-choice",
+    session: { ...verifiedShape.session_binding },
+    actor: selectedSide,
+    requirement_id: candidateId,
+    request_id: boundedText(requestId, "request ID", 128),
+    value: "tobruk-replacement-reserve",
+  };
 }
 
 /** Build one unapplied, source-ordered command for every pending split on this side. */
