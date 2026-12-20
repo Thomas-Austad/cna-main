@@ -48,7 +48,7 @@ v10 compatibility case also remains exercised.
 - `/tmp/cna-ci-venv/bin/pytest -q scripts/test_setup_contract.py` — 32 passed.
 - `/tmp/cna-ci-venv/bin/ruff check scripts/setup_contract.py scripts/test_setup_contract.py` and `ruff format --check` on both files — passed.
 - `python3 scripts/cna_backlog.py verify-source` — 1,587 pinned source files verified.
-- `python3 scripts/traceability.py validate` and `python3 scripts/rights_inventory.py validate` — passed.
+- `python3 scripts/traceability.py validate`, `python3 scripts/spi_trace_audit.py --check`, and `python3 scripts/rights_inventory.py validate` — passed after refreshing only the SPI golden's normalized trace-register digest; its 1,736-case summary, source badges and omissions were unchanged.
 - Hosted exact-SHA Windows/Ubuntu CI: to be recorded after publication and log inspection.
 
 This slice does not resolve all starting supply, other setup choices, full
