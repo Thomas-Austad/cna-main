@@ -3412,7 +3412,9 @@ def _resolve_hotseat_opening_initiative(
     if initiative is None:
         return result
     if not isinstance(initiative, dict) or set(initiative) != {"side", "through"}:
-        raise SetupContractError("opening-initiative declaration has an unsupported shape")
+        raise SetupContractError(
+            "opening-initiative declaration has an unsupported shape"
+        )
     start = scenario.get("start")
     through = initiative.get("through")
     holder_side = initiative.get("side")

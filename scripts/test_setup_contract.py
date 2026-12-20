@@ -1556,10 +1556,16 @@ def test_hotseat_verifier_can_return_ephemeral_map_resolution(
             },
         ]
     )
-    expected = _derive_hotseat(fixture, tmp_path / "project")
+    project_root = tmp_path / "project"
+    monkeypatch.setattr(setup_contract, "ROOT", project_root)
+    expected = _derive_hotseat(fixture, project_root)
+    scenario_path = project_root / "vendor" / "cna" / expected["source"]["path"]
+    scenario_path.parent.mkdir(parents=True)
+    scenario_path.write_bytes(fixture[3])
     bundle = {
         "bundle_id": expected["content_bundle"]["bundle_id"],
         "source_pin": expected["content_bundle"]["source_pin"],
+        "files": fixture[4]["files"],
     }
     fixed_hexes = {
         requirement["location"]["id"]
