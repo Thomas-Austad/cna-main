@@ -1719,6 +1719,41 @@ pub fn apply_setup_record(
     transact_session(store, policy, request_id, expected_version, vec![event])
 }
 
+/// Record multiple independent setup choices in one durable transaction.
+/// The caller must keep source ordering and ownership checks at its boundary;
+/// each event is still reduced through the same setup-record validation path.
+pub fn apply_setup_records(
+    store: &mut DurableEventStore<SessionState>,
+    policy: &SessionPolicy,
+    request_id: &str,
+    expected_version: u64,
+    actor: SessionToken,
+    records: &[(SessionToken, SessionToken)],
+) -> Result<DurableTransactionReceipt, SessionCommandError> {
+    ensure_policy(store.store().state(), policy)?;
+    ensure_unused_request_id(store, request_id)?;
+    if records.len() < 2 {
+        return Err(SessionCommandError::Rejected(
+            "a setup batch requires at least two records".to_owned(),
+        ));
+    }
+    let mut requirements = BTreeSet::new();
+    let mut events = Vec::with_capacity(records.len());
+    for (requirement, value) in records {
+        if !requirements.insert(requirement.clone()) {
+            return Err(SessionCommandError::Rejected(
+                "a setup batch cannot repeat a requirement".to_owned(),
+            ));
+        }
+        events.push(setup_record_event(
+            actor.clone(),
+            requirement.clone(),
+            value.clone(),
+        )?);
+    }
+    transact_session(store, policy, request_id, expected_version, events)
+}
+
 pub fn apply_start(
     store: &mut DurableEventStore<SessionState>,
     policy: &SessionPolicy,

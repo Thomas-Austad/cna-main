@@ -2814,6 +2814,287 @@ fn compiled_hotseat_keeps_two_source_derived_truck_splits_bound_to_their_groups(
 }
 
 #[test]
+fn compiled_hotseat_batches_same_side_source_ordered_truck_splits_atomically() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary.path().join("batched-truck-groups-hotseat.json");
+    let selection = produce_first_public_hotseat(root, &contract_path);
+    let contract: Value = serde_json::from_slice(
+        &fs::read(&contract_path).expect("read source-derived batch contract"),
+    )
+    .expect("parse source-derived batch contract");
+    let allocations = contract["first_line_truck_splits"]["allocations"]
+        .as_array()
+        .expect("source-derived allocation candidates");
+    let side = allocations[0]["side"].as_str().expect("allocation owner");
+    let side_allocations = allocations
+        .iter()
+        .filter(|allocation| allocation["side"].as_str() == Some(side))
+        .collect::<Vec<_>>();
+    assert!(side_allocations.len() >= 2);
+    assert_eq!(
+        side_allocations.len(),
+        allocations.len(),
+        "all currently authored first-line splits in this source are offered to the same side"
+    );
+    assert_eq!(
+        side_allocations
+            .iter()
+            .map(|allocation| allocation["group_id"].as_str().unwrap())
+            .collect::<BTreeSet<_>>()
+            .len(),
+        side_allocations.len(),
+        "each split belongs to a distinct source group"
+    );
+
+    let save_dir = temporary.path().join("batched-truck-groups-session");
+    let initialized = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(&initialized, "initialize source-derived batch session");
+    let first_group = side_allocations[0];
+    let first_group_choice = HotseatRequirement {
+        id: first_group["group_id"].as_str().unwrap().to_owned(),
+        side: side.to_owned(),
+        value: first_group["location"].as_str().unwrap().to_owned(),
+    };
+    let first_placement = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &first_group_choice,
+            "batch-place-first-group",
+            0,
+            side,
+            &first_group_choice.value,
+        ),
+    );
+    assert_success(
+        &first_placement,
+        "record first source-derived group placement",
+    );
+
+    let pending_view_output = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments(side),
+    );
+    assert_success(&pending_view_output, "read current owner-side batch offers");
+    let pending_view: Value = serde_json::from_slice(&pending_view_output.stdout)
+        .expect("parse current compiled owner-side view");
+    let pending_splits = pending_view["own"]["first_line_truck_splits"]
+        .as_array()
+        .expect("current same-side split offers");
+    assert_eq!(pending_splits.len(), side_allocations.len());
+    for (view_split, allocation) in pending_splits.iter().zip(&side_allocations) {
+        assert_eq!(view_split["requirement_id"], allocation["requirement_id"]);
+        assert_eq!(view_split["recorded_value"], Value::Null);
+    }
+    assert_eq!(pending_view["session_binding"]["store_version"], 1);
+
+    let make_batch = |view: &Value, request_id: &str| {
+        json!({
+            "schema": "cna-local-hotseat-command/v2",
+            "operation": "first-line-truck-splits",
+            "session": view["session_binding"].clone(),
+            "actor": side,
+            "request_id": request_id,
+            "splits": side_allocations.iter().map(|allocation| json!({
+                "requirement_id": allocation["requirement_id"].as_str().unwrap(),
+                "value": allocation["choices"][0]["value"].as_str().unwrap(),
+            })).collect::<Vec<_>>(),
+        })
+    };
+    let command_path = temporary.path().join("batched-truck-command.json");
+    let command = make_batch(&pending_view, "two-source-splits-one-transaction");
+    fs::write(&command_path, serde_json::to_vec(&command).unwrap()).unwrap();
+
+    // The second event is source-valid but must fail until its own group is placed.
+    // The transaction boundary must leave the first split unrecorded as well.
+    let before_rejected_batch = capture_tree(&save_dir).expect("capture pre-batch save");
+    let rejected_batch = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(
+        &rejected_batch,
+        "record the fixed group location before its truck split",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), before_rejected_batch);
+
+    let second_group = side_allocations[1];
+    let second_group_choice = HotseatRequirement {
+        id: second_group["group_id"].as_str().unwrap().to_owned(),
+        side: side.to_owned(),
+        value: second_group["location"].as_str().unwrap().to_owned(),
+    };
+    let second_placement = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &second_group_choice,
+            "batch-place-second-group",
+            1,
+            side,
+            &second_group_choice.value,
+        ),
+    );
+    assert_success(
+        &second_placement,
+        "record second source-derived group placement",
+    );
+    let ready_view_output = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments(side),
+    );
+    assert_success(&ready_view_output, "refresh same-side batch offers");
+    let ready_view: Value = serde_json::from_slice(&ready_view_output.stdout)
+        .expect("parse refreshed compiled owner-side view");
+    assert_eq!(ready_view["session_binding"]["store_version"], 2);
+    fs::write(
+        &command_path,
+        serde_json::to_vec(&make_batch(
+            &ready_view,
+            "two-source-splits-one-transaction",
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let before_batch = capture_tree(&save_dir).expect("capture save before atomic batch");
+    let accepted = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_success(
+        &accepted,
+        "apply all current source-ordered splits as one batch",
+    );
+    let accepted_output = String::from_utf8_lossy(&accepted.stdout);
+    assert!(
+        accepted_output.contains("accepted version=3 phase=session.setup started=false"),
+        "one batch transaction advances the save generation once while recording multiple events"
+    );
+    let accepted_bytes = capture_tree(&save_dir).expect("capture committed batch save");
+    assert_ne!(accepted_bytes, before_batch);
+
+    let stale_batch = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(
+        &stale_batch,
+        "different or stale verified session generation",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+
+    let reopened = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(&reopened, "reopen atomic batch in a separate process");
+    assert_eq!(
+        state_hash(&accepted_output),
+        state_hash(&String::from_utf8_lossy(&reopened.stdout))
+    );
+    let owner_view_output = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments(side),
+    );
+    assert_success(&owner_view_output, "verify reopened batch in owner view");
+    let owner_view: Value = serde_json::from_slice(&owner_view_output.stdout).unwrap();
+    for (view_split, allocation) in owner_view["own"]["first_line_truck_splits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(&side_allocations)
+    {
+        assert_eq!(view_split["requirement_id"], allocation["requirement_id"]);
+        assert_eq!(
+            view_split["recorded_value"],
+            allocation["choices"][0]["value"]
+        );
+    }
+    assert_eq!(owner_view["started"], false);
+    assert_eq!(owner_view["start_eligible"], false);
+
+    let opponent_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments(other_side(side)),
+    );
+    assert_success(
+        &opponent_view,
+        "read redacted opposite-side view after batch",
+    );
+    let opponent_text = String::from_utf8_lossy(&opponent_view.stdout);
+    for allocation in &side_allocations {
+        assert!(!opponent_text.contains(allocation["requirement_id"].as_str().unwrap()));
+        for recipient in allocation["recipients"].as_array().unwrap() {
+            assert!(!opponent_text.contains(recipient["unit_id"].as_str().unwrap()));
+        }
+    }
+
+    let premature_start = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-start",
+        &[
+            "--request-id".to_owned(),
+            "batch-start-stays-locked".to_owned(),
+            "--expected-version".to_owned(),
+            "3".to_owned(),
+        ],
+    );
+    assert_failure_contains(
+        &premature_start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+}
+
+#[test]
 fn compiled_hotseat_accepts_one_inherited_fixed_opening_row_and_reopens() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

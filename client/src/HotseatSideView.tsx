@@ -3,6 +3,7 @@ import {
   MAX_HOTSEAT_VIEW_BYTES,
   createHotseatReadGate,
   parseHotseatSideView,
+  prepareFirstLineTruckBatchCommand,
   prepareFirstLineTruckCommand,
   recordedFixedGroupExcerpts,
   type HotseatSide,
@@ -63,7 +64,7 @@ export function HotseatSideView() {
   }
 
   function selectSplit(requirementId: string, value: string) {
-    setSelectedSplits({ [requirementId]: value });
+    setSelectedSplits((current) => ({ ...current, [requirementId]: value }));
     setPreparedCommand(null);
   }
 
@@ -92,9 +93,36 @@ export function HotseatSideView() {
     }
   }
 
+  function prepareBatchCommand() {
+    if (!snapshot || !requestedSide) return;
+    try {
+      const command = prepareFirstLineTruckBatchCommand(
+        snapshot,
+        requestedSide,
+        selectedSplits,
+        crypto.randomUUID(),
+      );
+      const blob = new Blob([`${JSON.stringify(command, null, 2)}\n`], { type: "application/json" });
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = "cna-hotseat-command.json";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      setPreparedCommand("batch");
+      setError(null);
+    } catch (cause) {
+      setPreparedCommand(null);
+      setError(cause instanceof Error ? cause.message : "The local command could not be prepared.");
+    }
+  }
+
   const sideLabel = requestedSide === "axis" ? "Axis" : requestedSide === "cw" ? "Commonwealth" : null;
   const confirmedGroups = snapshot ? recordedFixedGroupExcerpts(snapshot) : [];
   const confirmedGroupIds = new Set(confirmedGroups.map((group) => group.group_id));
+  const pendingTruckSplits = snapshot
+    ? snapshot.own.first_line_truck_splits?.filter((split) => split.recorded_value === null) ?? []
+    : [];
   const fixedGroups = snapshot
     ? snapshot.own.fixed_groups.map((group) => ({ ...group, recorded: confirmedGroupIds.has(group.id) }))
     : [];
@@ -246,6 +274,20 @@ export function HotseatSideView() {
                       </li>
                     ))}
                   </ul>
+                  {(snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9") && pendingTruckSplits.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!pendingTruckSplits.every((split) => selectedSplits[split.requirement_id])}
+                        onClick={prepareBatchCommand}
+                      >
+                        Prepare batch command · one transaction · not applied
+                      </button>
+                      {preparedCommand === "batch" && (
+                        <p role="status">Batch command file prepared in source order. It has not been applied or saved.</p>
+                      )}
+                    </>
+                  )}
                 </>
               )}
               {snapshot.own.initial_units.length > 0 && (

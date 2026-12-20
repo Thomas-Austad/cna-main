@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use cna_clock::event_log::{EventStore, canonical_state_hash};
 use cna_runtime::session_handoff::{
     FirstOrderChoice, SessionPolicy, SessionState, SessionToken, SetupRequirement,
-    apply_first_order_choice, apply_setup_record, apply_start, load_session_store,
-    new_session_store,
+    apply_first_order_choice, apply_setup_record, apply_setup_records, apply_start,
+    load_session_store, new_session_store,
 };
 use cna_runtime::source_setup_contract::{
     SetupSide, VerifiedSetupContract, VerifiedSetupHotseat, VerifiedSetupSelection,
@@ -535,6 +535,24 @@ struct HotseatPreparedCommand {
     requirement_id: String,
     request_id: String,
     value: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatPreparedBatchEntry {
+    requirement_id: String,
+    value: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatPreparedBatchCommand {
+    schema: String,
+    operation: String,
+    session: HotseatSessionBinding,
+    actor: String,
+    request_id: String,
+    splits: Vec<HotseatPreparedBatchEntry>,
 }
 
 fn run_source_bound(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
@@ -1156,7 +1174,20 @@ fn hotseat_apply_command(
     if bytes.len() as u64 > MAX_COMMAND_BYTES {
         return Err(invalid_input("prepared hotseat command exceeds the size limit").into());
     }
-    let command: HotseatPreparedCommand = serde_json::from_slice(&bytes)
+    let document: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| invalid_input(format!("prepared hotseat command is invalid: {error}")))?;
+    let schema = document
+        .get("schema")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| invalid_input("prepared hotseat command has no schema"))?;
+    if schema == "cna-local-hotseat-command/v2" {
+        let command: HotseatPreparedBatchCommand =
+            serde_json::from_value(document).map_err(|error| {
+                invalid_input(format!("prepared batch command is invalid: {error}"))
+            })?;
+        return hotseat_apply_batch_command(options, policy, contract, command);
+    }
+    let command: HotseatPreparedCommand = serde_json::from_value(document)
         .map_err(|error| invalid_input(format!("prepared hotseat command is invalid: {error}")))?;
     if command.schema != "cna-local-hotseat-command/v1"
         || command.operation != "first-line-truck-split"
@@ -1208,6 +1239,100 @@ fn hotseat_apply_command(
         )?,
         CommandPublication::Duplicate => {
             return Err(invalid_input("duplicate command request ID is rejected").into());
+        }
+    }
+    Ok(())
+}
+
+fn hotseat_apply_batch_command(
+    options: &HotseatSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupHotseat,
+    command: HotseatPreparedBatchCommand,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if command.schema != "cna-local-hotseat-command/v2"
+        || command.operation != "first-line-truck-splits"
+    {
+        return Err(invalid_input("prepared batch schema or operation is unsupported").into());
+    }
+    if command.actor != "axis" && command.actor != "cw" {
+        return Err(invalid_input("prepared batch actor must be axis or cw").into());
+    }
+
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let (mut store, snapshot) = load_session_store(&repository, policy)?;
+    ensure_snapshot_matches(&store, snapshot.json())?;
+    let expected_binding =
+        hotseat_session_binding(policy, contract, snapshot.digest(), snapshot.version())?;
+    if command.session != expected_binding {
+        return Err(invalid_input(
+            "prepared batch belongs to a different or stale verified session generation",
+        )
+        .into());
+    }
+
+    let actor = SessionToken::new(command.actor)?;
+    let current_view = store
+        .store()
+        .state()
+        .local_hotseat_side_view(&actor, contract)
+        .map_err(invalid_input)?;
+    let pending = current_view
+        .own
+        .first_line_truck_splits
+        .iter()
+        .filter(|split| split.recorded_value.is_none())
+        .collect::<Vec<_>>();
+    if pending.len() < 2 || command.splits.len() != pending.len() {
+        return Err(invalid_input(
+            "prepared batch must contain every currently pending first-line truck split for the selected side",
+        )
+        .into());
+    }
+
+    let mut records = Vec::with_capacity(pending.len());
+    for (entry, split) in command.splits.iter().zip(pending) {
+        if entry.requirement_id != split.requirement_id {
+            return Err(invalid_input(
+                "prepared batch split identities are missing, duplicated, or out of source order",
+            )
+            .into());
+        }
+        if !split
+            .choices
+            .iter()
+            .any(|choice| choice.value == entry.value)
+        {
+            return Err(invalid_input(
+                "prepared batch contains a value not offered by the current verified split",
+            )
+            .into());
+        }
+        records.push((
+            SessionToken::new(entry.requirement_id.clone())?,
+            SessionToken::new(entry.value.clone())?,
+        ));
+    }
+
+    let request_id = SessionToken::new(command.request_id)?;
+    let receipt = apply_setup_records(
+        &mut store,
+        policy,
+        request_id.as_str(),
+        expected_binding.store_version,
+        actor,
+        &records,
+    )
+    .map_err(command_error)?;
+    match receipt.publication {
+        CommandPublication::Published(commit) => print_hotseat_status(
+            "accepted",
+            store.store(),
+            commit.snapshot().digest(),
+            contract,
+        )?,
+        CommandPublication::Duplicate => {
+            return Err(invalid_input("duplicate batch request ID is rejected").into());
         }
     }
     Ok(())
@@ -1597,6 +1722,6 @@ pub(super) fn print_usage() {
         "source-bound selection: session source-selection-init|source-selection-open --save-dir DIR --contract FILE --scenario ID --side axis|cw; source-selection-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX; source-selection-start adds --request-id ID --expected-version N and is refused for partial contract v2."
     );
     eprintln!(
-        "source-bound hotseat: session source-hotseat-init|source-hotseat-open --save-dir DIR --contract FILE --scenario ID --mode land-only|land-air|land-logistics|land-air-logistics; source-hotseat-view requires --viewer-side axis|cw; source-hotseat-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX_OR_VERIFIED_SPLIT; source-hotseat-apply-command adds --command-file FILE for one strict current-session-bound local command; source-hotseat-start adds --request-id ID --expected-version N; source-hotseat-choose-order adds --request-id ID --expected-version N --actor SIDE --order first|second and is available only after Start."
+        "source-bound hotseat: session source-hotseat-init|source-hotseat-open --save-dir DIR --contract FILE --scenario ID --mode land-only|land-air|land-logistics|land-air-logistics; source-hotseat-view requires --viewer-side axis|cw; source-hotseat-record adds --requirement-id ID --request-id ID --expected-version N --actor SIDE --value HEX_OR_VERIFIED_SPLIT; source-hotseat-apply-command adds --command-file FILE for a strict current-session-bound single or atomic batch local command; source-hotseat-start adds --request-id ID --expected-version N; source-hotseat-choose-order adds --request-id ID --expected-version N --actor SIDE --order first|second and is available only after Start."
     );
 }

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   createHotseatReadGate,
   parseHotseatSideView,
+  prepareFirstLineTruckBatchCommand,
   prepareFirstLineTruckCommand,
   recordedFixedGroupExcerpts,
 } from "../src/hotseat-side-view-parser.js";
@@ -471,6 +472,71 @@ test("prepares an unapplied truck command bound to the parsed session and explic
   const badBinding = structuredClone(sourceView);
   badBinding.session_binding.snapshot_digest = "forged";
   assert.throws(() => parseHotseatSideView(badBinding, "axis"), /snapshot_digest session pin/);
+
+  const batchSourceView = structuredClone(sourceView);
+  const secondGroupId = "synthetic-group-two";
+  const secondRequirementId = "synthetic-split-two";
+  const secondUnitIds = ["unit-three", "unit-four"];
+  const secondSplit = structuredClone(batchSourceView.own.first_line_truck_splits[0]);
+  secondSplit.requirement_id = secondRequirementId;
+  secondSplit.group_id = secondGroupId;
+  secondSplit.location = "A0002";
+  secondSplit.recipients.forEach((recipient, index) => {
+    recipient.unit_id = secondUnitIds[index];
+  });
+  secondSplit.choices.forEach((choice) => {
+    choice.allocations.forEach((allocation, index) => {
+      allocation.unit_id = secondUnitIds[index];
+    });
+  });
+  batchSourceView.own.fixed_groups.push({
+    id: secondGroupId,
+    location: "A0002",
+    unit_ids: secondUnitIds,
+  });
+  batchSourceView.own.requirements.push({
+    id: secondRequirementId,
+    allowed_values: ["split-1-1", "split-2-0"],
+    recorded_value: null,
+  });
+  batchSourceView.own.first_line_truck_splits.push(secondSplit);
+  batchSourceView.own.required = 2;
+  const parsedBatch = parseHotseatSideView(batchSourceView, "axis");
+  const batchCommand = prepareFirstLineTruckBatchCommand(
+    parsedBatch,
+    "axis",
+    { [secondRequirementId]: "split-2-0", "synthetic-split": "split-1-1" },
+    "batch-request",
+  );
+  assert.deepEqual(batchCommand, {
+    schema: "cna-local-hotseat-command/v2",
+    operation: "first-line-truck-splits",
+    session: parsedBatch.session_binding,
+    actor: "axis",
+    request_id: "batch-request",
+    splits: [
+      { requirement_id: "synthetic-split", value: "split-1-1" },
+      { requirement_id: secondRequirementId, value: "split-2-0" },
+    ],
+  });
+  assert.throws(() => prepareFirstLineTruckBatchCommand(
+    parsedBatch,
+    "axis",
+    { "synthetic-split": "split-1-1" },
+    "batch-missing",
+  ), /every pending group/);
+  assert.throws(() => prepareFirstLineTruckBatchCommand(
+    parsedBatch,
+    "axis",
+    { "synthetic-split": "split-1-1", [secondRequirementId]: "unoffered" },
+    "batch-unoffered",
+  ), /offered split/);
+  assert.throws(() => prepareFirstLineTruckBatchCommand(
+    parsedBatch,
+    "cw",
+    { "synthetic-split": "split-1-1", [secondRequirementId]: "split-2-0" },
+    "batch-wrong-side",
+  ), /does not match/);
 
   const readinessView = {
     ...sourceView,

@@ -899,6 +899,39 @@ export function prepareFirstLineTruckCommand(snapshot, selectedSide, requirement
   };
 }
 
+/** Build one unapplied, source-ordered command for every pending split on this side. */
+export function prepareFirstLineTruckBatchCommand(snapshot, selectedSide, selectedValues, requestId) {
+  if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
+  const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
+  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6" && verifiedShape.schema !== "cna-local-hotseat-view/v7" && verifiedShape.schema !== "cna-local-hotseat-view/v8" && verifiedShape.schema !== "cna-local-hotseat-view/v9") || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v5, v6, v7, v8, or v9 snapshot for the selected side first.");
+  }
+  if (!isRecord(selectedValues)) throw new Error("Choose one offered split for every pending group.");
+  const pending = verifiedShape.own.first_line_truck_splits
+    .filter((split) => split.recorded_value === null);
+  const selectedIds = Object.keys(selectedValues);
+  if (pending.length < 2 || selectedIds.length !== pending.length ||
+      pending.some((split) => !Object.hasOwn(selectedValues, split.requirement_id))) {
+    throw new Error("Choose one offered split for every pending group before preparing a batch.");
+  }
+  const splits = pending.map((split) => {
+    const value = boundedId(selectedValues[split.requirement_id], "split choice");
+    if (!split.choices.some((choice) => choice.value === value)) {
+      throw new Error("Choose an offered split for every pending group.");
+    }
+    return { requirement_id: split.requirement_id, value };
+  });
+  const id = boundedText(requestId, "request ID", 128);
+  return {
+    schema: "cna-local-hotseat-command/v2",
+    operation: "first-line-truck-splits",
+    session: { ...verifiedShape.session_binding },
+    actor: selectedSide,
+    request_id: id,
+    splits,
+  };
+}
+
 /** In-memory handoff/read gate; a side change or newer file read invalidates old async results. */
 export function createHotseatReadGate() {
   let generation = 0;

@@ -327,6 +327,19 @@ export function prepareFirstLineTruckCommand(
   request_id: string;
   value: string;
 };
+export function prepareFirstLineTruckBatchCommand(
+  snapshot: HotseatSideView,
+  selectedSide: HotseatSide,
+  selectedValues: Record<string, string>,
+  requestId: string,
+): {
+  schema: "cna-local-hotseat-command/v2";
+  operation: "first-line-truck-splits";
+  session: HotseatSessionBinding;
+  actor: HotseatSide;
+  request_id: string;
+  splits: Array<{ requirement_id: string; value: string }>;
+};
 export function createHotseatReadGate(): {
   selectSide(side: HotseatSide | ""): void;
   beginRead(side: HotseatSide): { generation: number; side: HotseatSide };
