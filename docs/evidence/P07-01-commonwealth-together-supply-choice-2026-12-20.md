@@ -112,3 +112,60 @@ Start rejection. Exact local commands and results:
 
 Hosted Windows/Ubuntu CI is still required for the final pushed commit. The
 session remains partial; other setup, full legality and Start remain blocked.
+
+## Follow-up — local player choice and compiled command handoff
+
+Baseline: public `main` `b0a355c235b1498f89bd3650a2485f09fec4930a`.
+
+The compiled owner-side view is now version 10 and carries only the current
+viewer's verified whole-supply-group options and its saved choice. The new
+version-3 local command file is bound to the exact session binding, actor,
+requirement, request ID and selected offered location. The compiled runtime
+rechecks that this is a source-verified choice for the stated owner, checks the
+current snapshot generation and applies it through the existing setup-record
+transaction. It does not trust a command file as authorization. An opposing
+view contains an empty own-side player-supply-group list and does not include
+the Commonwealth requirement or saved counter identities.
+
+The existing React hotseat handoff now renders the source-offered location
+options, lets the selected player prepare the local command file, and clearly
+continues to show the choice as pending until a refreshed compiled view is
+loaded. After reopen, the same view reports the saved hex and three generated
+counter identities/stock entries. Changing sides clears the previous side's
+display. Start remains unavailable.
+
+Verification:
+
+- Full `cargo +1.100.1 test --locked` in `runtime/` — **35 passed** across
+  runtime unit, compiled entry, migration, schedule, handoff and source-bound
+  integration tests. The source-bound together-supply test exercises command
+  file apply, new-generation duplicate rejection, stale and bundle-mismatched
+  sessions, forged choices,
+  byte-identical rejection, fresh-process reopen, unchanged fixed stock,
+  owner-only stock and blocked Start.
+- `cargo +1.100.1 fmt --all -- --check`,
+  `cargo +1.100.1 clippy --locked --all-targets -- -D warnings`, and compiled
+  `cna-headless --self-test` — passed.
+- `npm run build` and `npm run test:views` — passed (16 tests). The available
+  local Node was 24.22.3/npm 11.19.1 rather than the repository's pinned Node
+  26.14.0/npm 11.21.3; local npm installation used an explicit engine-strict
+  override. Exact-version portability is therefore left to hosted CI.
+- Real local UI flow in Chromium via Playwright on `127.0.0.1`: loaded the
+  dynamically generated compiled source-verified Commonwealth view, selected
+  one currently offered location in the actual file-picker UI, downloaded the
+  version-3 command, confirmed the UI still showed pending, applied it with
+  the compiled CLI, reopened in a separate process, and loaded the refreshed
+  view to confirm the three counters at the chosen hex. An explicit Axis
+  handoff cleared the Commonwealth display and showed only coarse readiness.
+  The dedicated CUA browser bridge was unavailable; the installed local
+  Chromium executable was driven directly through Playwright.
+- `git diff --check` — passed.
+- Local `pytest` and `ruff` checks were not available because those Python
+  tools are absent from the supplied environment; they were not installed.
+
+No scenario data was added to fixtures. The existing pinned producer supplied
+the real options at test time. This still covers one player choice only. Other
+setup requirements, full terrain/stacking legality, Start, turn entry and
+playability remain blocked or unverified. Issues #86 and #88 remain open.
+Exact-SHA Windows and Ubuntu CI, including inspection of the focused test in
+both job logs, is required after publication.

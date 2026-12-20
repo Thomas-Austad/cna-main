@@ -1,5 +1,12 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-20 (P07-01/#86 + P07-03/#88 player supply choice handoff)
+
+- Baseline public `main`: `b0a355c235b1498f89bd3650a2485f09fec4930a`. The compiled owner view now exposes the verified together-supply group options and saved choice in v10; a v3 local command file is revalidated against the selected side, verified contract and current save generation and applied through the existing command transaction.
+- The existing local React handoff now lets Commonwealth choose one offered hex and download a command file while continuing to display pending status. The downloaded file alone changes nothing. A refreshed view after compiled apply and separate-process reopen shows the recorded choice and three regular supply counters. Side handoff clears the prior display and the Axis snapshot contains no Commonwealth group offers or identities. No source data was added to tests. Start remains unavailable; this does not establish full setup or playability.
+- Verification: full locked runtime suite **35 passed**; Rust fmt check, Clippy with warnings denied and compiled self-test passed. Client `npm run build` and `npm run test:views` passed (**16 tests**) under installed Node 24.22.3/npm 11.19.1; repository pins Node 26.14.0/npm 11.21.3, unavailable in this workspace. Real local Chromium via Playwright exercised the compiled view → file-picker selection → v3 download → compiled apply → fresh-process reopen → refreshed UI → side handoff flow. The CUA browser bridge was unavailable. Exact-SHA Windows/Ubuntu CI is still required.
+- Evidence: `docs/evidence/P07-01-commonwealth-together-supply-choice-2026-12-20.md`. #86 and #88 remain open. No issue state was changed.
+
 ## Current checkpoint — 2026-12-20 (P07-01/#86 activate the selected Commonwealth supply group)
 
 - Starting public `main` was `527efd07531b48f1128d1608908d188901e120ea`, matched to `origin/main` before edits. The already verified `source-hotseat-record` action now atomically records the explicit Map D destination and a typed supply-group promotion event. The reducer binds the promotion to the recomputed group owner, selected location, source pointer, scenario/map hashes, count and load; the owner view then exposes three distinct regular-supply starting counters at that hex. Fixed stock is unchanged.

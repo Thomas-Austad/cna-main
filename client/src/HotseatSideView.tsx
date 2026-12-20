@@ -5,6 +5,7 @@ import {
   parseHotseatSideView,
   prepareFirstLineTruckBatchCommand,
   prepareFirstLineTruckCommand,
+  preparePlayerSupplyGroupCommand,
   recordedFixedGroupExcerpts,
   type HotseatSide,
   type HotseatSideView as HotseatSideViewSnapshot,
@@ -19,7 +20,9 @@ export function HotseatSideView() {
   const [snapshot, setSnapshot] = useState<HotseatSideViewSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedSplits, setSelectedSplits] = useState<Record<string, string>>({});
+  const [selectedSupplyLocations, setSelectedSupplyLocations] = useState<Record<string, string>>({});
   const [preparedCommand, setPreparedCommand] = useState<string | null>(null);
+  const [preparedSupplyCommand, setPreparedSupplyCommand] = useState<string | null>(null);
   const readGate = useRef(createHotseatReadGate());
 
   function selectSide(event: ChangeEvent<HTMLSelectElement>) {
@@ -29,6 +32,8 @@ export function HotseatSideView() {
     setError(null);
     setSelectedSplits({});
     setPreparedCommand(null);
+    setSelectedSupplyLocations({});
+    setPreparedSupplyCommand(null);
     setRequestedSide(nextSide);
   }
 
@@ -41,6 +46,8 @@ export function HotseatSideView() {
     setError(null);
     setSelectedSplits({});
     setPreparedCommand(null);
+    setSelectedSupplyLocations({});
+    setPreparedSupplyCommand(null);
     input.value = "";
     if (!file) return;
     if (!side) {
@@ -66,6 +73,36 @@ export function HotseatSideView() {
   function selectSplit(requirementId: string, value: string) {
     setSelectedSplits((current) => ({ ...current, [requirementId]: value }));
     setPreparedCommand(null);
+  }
+
+  function selectSupplyLocation(requirementId: string, location: string) {
+    setSelectedSupplyLocations((current) => ({ ...current, [requirementId]: location }));
+    setPreparedSupplyCommand(null);
+  }
+
+  function prepareSupplyCommand(requirementId: string, location: string) {
+    if (!snapshot || !requestedSide) return;
+    try {
+      const command = preparePlayerSupplyGroupCommand(
+        snapshot,
+        requestedSide,
+        requirementId,
+        location,
+        crypto.randomUUID(),
+      );
+      const blob = new Blob([`${JSON.stringify(command, null, 2)}\n`], { type: "application/json" });
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = "cna-hotseat-command.json";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      setPreparedSupplyCommand(requirementId);
+      setError(null);
+    } catch (cause) {
+      setPreparedSupplyCommand(null);
+      setError(cause instanceof Error ? cause.message : "The local supply command could not be prepared.");
+    }
   }
 
   function prepareCommand(requirementId: string, value: string) {
@@ -123,6 +160,10 @@ export function HotseatSideView() {
   const pendingTruckSplits = snapshot
     ? snapshot.own.first_line_truck_splits?.filter((split) => split.recorded_value === null) ?? []
     : [];
+  const playerSupplyGroups = snapshot?.schema === "cna-local-hotseat-view/v10"
+    ? snapshot.own.player_supply_groups
+    : [];
+  const hasV10View = snapshot?.schema === "cna-local-hotseat-view/v10";
   const fixedGroups = snapshot
     ? snapshot.own.fixed_groups.map((group) => ({ ...group, recorded: confirmedGroupIds.has(group.id) }))
     : [];
@@ -237,7 +278,7 @@ export function HotseatSideView() {
                   ))}
                 </ul>
               ) : <p>No own setup records are listed.</p>}
-              {(snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9") && (
+              {(snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9" || hasV10View) && (
                 <>
                   <h4>Setup readiness · Start unavailable</h4>
                   <ul className="hotseat-view-list">
@@ -274,7 +315,7 @@ export function HotseatSideView() {
                       </li>
                     ))}
                   </ul>
-                  {(snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9") && pendingTruckSplits.length > 1 && (
+                  {(snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9" || hasV10View) && pendingTruckSplits.length > 1 && (
                     <>
                       <button
                         type="button"
@@ -305,7 +346,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {(snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9") && snapshot.own.opening_headquarters.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9" || hasV10View) && snapshot.own.opening_headquarters.length > 0 && (
                 <>
                   <h4>Opening HQ counters · separate from attached units</h4>
                   <ul className="hotseat-view-list">
@@ -326,7 +367,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {snapshot.schema === "cna-local-hotseat-view/v9" && snapshot.own.scheduled_opening_arrivals.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v9" || hasV10View) && snapshot.own.scheduled_opening_arrivals.length > 0 && (
                 <>
                   <h4>Verified later schedule entries · read-only</h4>
                   <ul className="hotseat-view-list">
@@ -357,7 +398,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9") && snapshot.own.initial_supplies.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9" || hasV10View) && snapshot.own.initial_supplies.length > 0 && (
                 <>
                   <h4>Opening supply stock</h4>
                   <ul className="hotseat-view-list">
@@ -370,7 +411,48 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9") && snapshot.own.conditional_opening_reserve_candidates.length > 0 && (
+              {playerSupplyGroups.length > 0 && (
+                <>
+                  <h4>Opening regular supply · player location choice</h4>
+                  <ul className="hotseat-view-list">
+                    {playerSupplyGroups.map((group) => (
+                      <li key={group.requirement_id}>
+                        <strong>{group.count} counters · Ammo {group.ammo_points} · Fuel {group.fuel_points}</strong>
+                        {group.recorded_value === null ? (
+                          <>
+                            <span>Not recorded. Choose one of the locations offered by the current compiled snapshot.</span>
+                            <label>
+                              Location for all {group.count} counters
+                              <select
+                                value={selectedSupplyLocations[group.requirement_id] ?? ""}
+                                onChange={(event) => selectSupplyLocation(group.requirement_id, event.currentTarget.value)}
+                              >
+                                <option value="">Choose an offered location</option>
+                                {group.location_options.map((location) => (
+                                  <option key={location} value={location}>{location}</option>
+                                ))}
+                              </select>
+                            </label>
+                            <button
+                              type="button"
+                              disabled={!selectedSupplyLocations[group.requirement_id]}
+                              onClick={() => prepareSupplyCommand(group.requirement_id, selectedSupplyLocations[group.requirement_id])}
+                            >
+                              Prepare local command file · not applied
+                            </button>
+                            {preparedSupplyCommand === group.requirement_id && (
+                              <p role="status">Command file prepared for local review. It has not been applied or saved; refresh from the compiled runtime after applying it.</p>
+                            )}
+                          </>
+                        ) : (
+                          <span>Recorded in the reopened snapshot at {group.recorded_value}: {group.count} supply counters. A prepared file alone does not record a choice.</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {(snapshot.schema === "cna-local-hotseat-view/v3" || snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9" || hasV10View) && snapshot.own.conditional_opening_reserve_candidates.length > 0 && (
                 <>
                   <h4>Conditional opening reserve · unresolved</h4>
                   <ul className="hotseat-view-list">
@@ -408,7 +490,7 @@ export function HotseatSideView() {
                   </ul>
                 </>
               )}
-              {(snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9") && snapshot.own.first_line_truck_splits.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v4" || snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9" || hasV10View) && snapshot.own.first_line_truck_splits.length > 0 && (
                 <>
                   <h4>First-line truck allocation · player choice</h4>
                   <ul className="hotseat-view-list">
@@ -428,7 +510,7 @@ export function HotseatSideView() {
                         <ul>
                           {split.choices.map((choice) => (
                             <li key={choice.value}>
-                              {(snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9") && split.recorded_value === null ? (
+                              {(snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9" || hasV10View) && split.recorded_value === null ? (
                                 <label>
                                   <input
                                     type="radio"
@@ -445,7 +527,7 @@ export function HotseatSideView() {
                             </li>
                           ))}
                         </ul>
-                        {(snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9") && split.recorded_value === null && (
+                        {(snapshot.schema === "cna-local-hotseat-view/v5" || snapshot.schema === "cna-local-hotseat-view/v6" || snapshot.schema === "cna-local-hotseat-view/v7" || snapshot.schema === "cna-local-hotseat-view/v8" || snapshot.schema === "cna-local-hotseat-view/v9" || hasV10View) && split.recorded_value === null && (
                           <button
                             type="button"
                             disabled={!selectedSplits[split.requirement_id]}

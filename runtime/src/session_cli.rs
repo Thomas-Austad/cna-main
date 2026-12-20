@@ -555,6 +555,18 @@ struct HotseatPreparedBatchCommand {
     splits: Vec<HotseatPreparedBatchEntry>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatPreparedPlayerSupplyGroupCommand {
+    schema: String,
+    operation: String,
+    session: HotseatSessionBinding,
+    actor: String,
+    requirement_id: String,
+    request_id: String,
+    location: String,
+}
+
 fn run_source_bound(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let options = parse_source_arguments(arguments)?;
     validate_source_action(&options)?;
@@ -1119,7 +1131,7 @@ fn hotseat_view(
         .ok_or_else(|| invalid_input("hotseat view serializer returned a non-object"))?;
     object.insert(
         "schema".to_owned(),
-        serde_json::Value::String("cna-local-hotseat-view/v9".to_owned()),
+        serde_json::Value::String("cna-local-hotseat-view/v10".to_owned()),
     );
     object.insert("session_binding".to_owned(), serde_json::to_value(binding)?);
     println!("{}", serde_json::to_string(&output)?);
@@ -1180,6 +1192,15 @@ fn hotseat_apply_command(
         .get("schema")
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| invalid_input("prepared hotseat command has no schema"))?;
+    if schema == "cna-local-hotseat-command/v3" {
+        let command: HotseatPreparedPlayerSupplyGroupCommand = serde_json::from_value(document)
+            .map_err(|error| {
+                invalid_input(format!(
+                    "prepared player-supply command is invalid: {error}"
+                ))
+            })?;
+        return hotseat_apply_player_supply_group_command(options, policy, contract, command);
+    }
     if schema == "cna-local-hotseat-command/v2" {
         let command: HotseatPreparedBatchCommand =
             serde_json::from_value(document).map_err(|error| {
@@ -1333,6 +1354,72 @@ fn hotseat_apply_batch_command(
         )?,
         CommandPublication::Duplicate => {
             return Err(invalid_input("duplicate batch request ID is rejected").into());
+        }
+    }
+    Ok(())
+}
+
+fn hotseat_apply_player_supply_group_command(
+    options: &HotseatSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupHotseat,
+    command: HotseatPreparedPlayerSupplyGroupCommand,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if command.schema != "cna-local-hotseat-command/v3"
+        || command.operation != "player-supply-group-location"
+    {
+        return Err(invalid_input(
+            "prepared player-supply command schema or operation is unsupported",
+        )
+        .into());
+    }
+    if command.actor != "axis" && command.actor != "cw" {
+        return Err(invalid_input("prepared player-supply actor must be axis or cw").into());
+    }
+
+    if !contract.allows_player_supply_group_location(
+        &command.requirement_id,
+        &command.actor,
+        &command.location,
+    ) {
+        return Err(invalid_input(
+            "prepared player-supply command is not an offered choice for its owner",
+        )
+        .into());
+    }
+
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let (mut store, snapshot) = load_session_store(&repository, policy)?;
+    ensure_snapshot_matches(&store, snapshot.json())?;
+    let expected_binding =
+        hotseat_session_binding(policy, contract, snapshot.digest(), snapshot.version())?;
+    if command.session != expected_binding {
+        return Err(invalid_input(
+            "prepared player-supply command belongs to a different or stale verified session generation",
+        )
+        .into());
+    }
+
+    let request_id = SessionToken::new(command.request_id)?;
+    let receipt = apply_setup_record(
+        &mut store,
+        policy,
+        request_id.as_str(),
+        expected_binding.store_version,
+        SessionToken::new(command.actor)?,
+        SessionToken::new(command.requirement_id)?,
+        SessionToken::new(command.location)?,
+    )
+    .map_err(command_error)?;
+    match receipt.publication {
+        CommandPublication::Published(commit) => print_hotseat_status(
+            "accepted",
+            store.store(),
+            commit.snapshot().digest(),
+            contract,
+        )?,
+        CommandPublication::Duplicate => {
+            return Err(invalid_input("duplicate player-supply request ID is rejected").into());
         }
     }
     Ok(())

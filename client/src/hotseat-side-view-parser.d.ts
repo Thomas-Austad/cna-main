@@ -176,6 +176,15 @@ type HotseatSideViewBase = {
       schedule_status: "not_applied";
       ruling_reference: "R-096";
     }>;
+    player_supply_groups?: Array<{
+      requirement_id: string;
+      owner: HotseatSide;
+      count: number;
+      ammo_points: number;
+      fuel_points: number;
+      location_options: string[];
+      recorded_value: string | null;
+    }>;
   };
   opponent_readiness: { required: number; recorded: number; complete: boolean };
 };
@@ -293,6 +302,21 @@ export type HotseatSideView =
         opening_headquarters: NonNullable<HotseatSideViewBase["own"]["opening_headquarters"]>;
         scheduled_opening_arrivals: NonNullable<HotseatSideViewBase["own"]["scheduled_opening_arrivals"]>;
       };
+    })
+  | (HotseatSideViewBase & {
+      schema: "cna-local-hotseat-view/v10";
+      session_binding: HotseatSessionBinding;
+      own: HotseatSideViewBase["own"] & {
+        fixed_groups: NonNullable<HotseatSideViewBase["own"]["fixed_groups"]>;
+        initial_supplies: NonNullable<HotseatSideViewBase["own"]["initial_supplies"]>;
+        conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
+        first_line_truck_splits: NonNullable<HotseatSideViewBase["own"]["first_line_truck_splits"]>;
+        setup_coverage: NonNullable<HotseatSideViewBase["own"]["setup_coverage"]>;
+        readiness_reasons: NonNullable<HotseatSideViewBase["own"]["readiness_reasons"]>;
+        opening_headquarters: NonNullable<HotseatSideViewBase["own"]["opening_headquarters"]>;
+        scheduled_opening_arrivals: NonNullable<HotseatSideViewBase["own"]["scheduled_opening_arrivals"]>;
+        player_supply_groups: NonNullable<HotseatSideViewBase["own"]["player_supply_groups"]>;
+      };
     });
 
 export function parseHotseatSideView(value: unknown, requestedSide: HotseatSide): HotseatSideView;
@@ -326,6 +350,21 @@ export function prepareFirstLineTruckCommand(
   requirement_id: string;
   request_id: string;
   value: string;
+};
+export function preparePlayerSupplyGroupCommand(
+  snapshot: HotseatSideView,
+  selectedSide: HotseatSide,
+  requirementId: string,
+  location: string,
+  requestId: string,
+): {
+  schema: "cna-local-hotseat-command/v3";
+  operation: "player-supply-group-location";
+  session: HotseatSessionBinding;
+  actor: HotseatSide;
+  requirement_id: string;
+  request_id: string;
+  location: string;
 };
 export function prepareFirstLineTruckBatchCommand(
   snapshot: HotseatSideView,

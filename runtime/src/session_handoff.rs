@@ -969,6 +969,7 @@ pub struct LocalHotseatOwnState {
     pub initial_supplies: Vec<LocalHotseatInitialSupply>,
     pub conditional_opening_reserve_candidates: Vec<LocalHotseatConditionalReserveCandidate>,
     pub first_line_truck_splits: Vec<LocalHotseatFirstLineTruckSplit>,
+    pub player_supply_groups: Vec<LocalHotseatPlayerSupplyGroup>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -1093,6 +1094,17 @@ pub struct LocalHotseatFirstLineTruckSplit {
     pub motorisation_points: u32,
     pub recipients: Vec<LocalHotseatFirstLineTruckRecipient>,
     pub choices: Vec<LocalHotseatFirstLineTruckChoice>,
+    pub recorded_value: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatPlayerSupplyGroup {
+    pub requirement_id: String,
+    pub owner: String,
+    pub count: u32,
+    pub ammo_points: u32,
+    pub fuel_points: u32,
+    pub location_options: Vec<String>,
     pub recorded_value: Option<String>,
 }
 
@@ -1725,6 +1737,24 @@ impl SessionState {
                         .map(|record| record.value.as_str().to_owned()),
                 })
                 .collect(),
+            player_supply_groups: contract
+                .player_supply_groups()
+                .iter()
+                .filter(|group| group.owner == viewer_side.as_str())
+                .map(|group| LocalHotseatPlayerSupplyGroup {
+                    requirement_id: group.requirement_id.clone(),
+                    owner: group.owner.clone(),
+                    count: group.count,
+                    ammo_points: group.ammo_points,
+                    fuel_points: group.fuel_points,
+                    location_options: group.location_options.clone(),
+                    recorded_value: own_requirements
+                        .iter()
+                        .find(|requirement| requirement.id.as_str() == group.requirement_id)
+                        .and_then(|requirement| self.records.get(&requirement.id))
+                        .map(|record| record.value.as_str().to_owned()),
+                })
+                .collect(),
             opening_headquarters: contract
                 .opening_headquarters()
                 .iter()
@@ -1796,7 +1826,7 @@ impl SessionState {
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
-            schema: "cna-local-hotseat-view/v9",
+            schema: "cna-local-hotseat-view/v10",
             viewer_side: viewer_side.as_str().to_owned(),
             phase: self.phase.current().as_str().to_owned(),
             started: self.started,

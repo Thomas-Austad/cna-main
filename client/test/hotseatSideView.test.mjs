@@ -6,6 +6,7 @@ import {
   parseHotseatSideView,
   prepareFirstLineTruckBatchCommand,
   prepareFirstLineTruckCommand,
+  preparePlayerSupplyGroupCommand,
   recordedFixedGroupExcerpts,
 } from "../src/hotseat-side-view-parser.js";
 
@@ -159,6 +160,114 @@ test("v9 shows only the selected side's verified scheduled opening cross-check",
       scheduled_opening_arrivals: [{ ...event, schedule_status: "applied" }],
     },
   }, "axis"), /invalid/);
+});
+
+test("v10 offers only verified own-side together-supply locations and prepares an unapplied command", () => {
+  const requirementId = "synthetic-player-supply-group";
+  const locationOptions = ["synthetic-hex-one", "synthetic-hex-two"];
+  const binding = {
+    scenario_id: "scenario:synthetic",
+    mode: "land-only",
+    contract_sha256: "a".repeat(64),
+    bundle_id: `sha256:${"b".repeat(64)}`,
+    content_sha256: "c".repeat(64),
+    source_commit: "d".repeat(40),
+    source_tree: "e".repeat(40),
+    policy_fingerprint: `sha256:${"f".repeat(64)}`,
+    snapshot_digest: `sha256:${"1".repeat(64)}`,
+    store_version: 3,
+  };
+  const v10 = {
+    schema: "cna-local-hotseat-view/v10",
+    session_binding: binding,
+    viewer_side: "cw",
+    phase: "session.setup",
+    started: false,
+    start_eligible: false,
+    own: {
+      required: 1,
+      recorded: 0,
+      requirements: [{ id: requirementId, allowed_values: locationOptions, recorded_value: null }],
+      fixed_groups: [],
+      initial_units: [],
+      initial_supplies: [],
+      conditional_opening_reserve_candidates: [],
+      first_line_truck_splits: [],
+      setup_coverage: {
+        single_unit_deployment_rows: 0,
+        single_unit_supported_rows: 0,
+        single_unit_uninterpreted_rows: 0,
+        verified_fixed_groups: 0,
+        complete: false,
+        start_eligible: false,
+      },
+      readiness_reasons: [
+        { code: "modeled_opening_choice_pending", reference_id: requirementId },
+        { code: "setup_coverage_unverified", reference_id: null },
+      ],
+      opening_headquarters: [],
+      scheduled_opening_arrivals: [],
+      player_supply_groups: [{
+        requirement_id: requirementId,
+        owner: "cw",
+        count: 2,
+        ammo_points: 7,
+        fuel_points: 9,
+        location_options: locationOptions,
+        recorded_value: null,
+      }],
+    },
+    opponent_readiness: { required: 1, recorded: 0, complete: false },
+  };
+  const parsed = parseHotseatSideView(v10, "cw");
+  assert.deepEqual(parsed.own.player_supply_groups[0].location_options, locationOptions);
+  const command = preparePlayerSupplyGroupCommand(parsed, "cw", requirementId, locationOptions[1], "synthetic-request");
+  assert.deepEqual(command, {
+    schema: "cna-local-hotseat-command/v3",
+    operation: "player-supply-group-location",
+    session: binding,
+    actor: "cw",
+    requirement_id: requirementId,
+    request_id: "synthetic-request",
+    location: locationOptions[1],
+  });
+  assert.throws(() => parseHotseatSideView(v10, "axis"), /does not match/);
+  assert.throws(() => preparePlayerSupplyGroupCommand(parsed, "axis", requirementId, locationOptions[0], "wrong-side"), /does not match/);
+  assert.throws(() => preparePlayerSupplyGroupCommand(parsed, "cw", requirementId, "synthetic-hex-three", "unoffered"), /offered by the current/);
+  assert.throws(() => parseHotseatSideView({
+    ...v10,
+    own: {
+      ...v10.own,
+      player_supply_groups: [{ ...v10.own.player_supply_groups[0], owner: "axis" }],
+    },
+  }, "cw"), /invalid ownership/);
+  assert.throws(() => parseHotseatSideView({
+    ...v10,
+    own: {
+      ...v10.own,
+      player_supply_groups: [{ ...v10.own.player_supply_groups[0], unexpected: true }],
+    },
+  }, "cw"), /unsupported shape/);
+
+  const recorded = structuredClone(v10);
+  recorded.own.recorded = 1;
+  recorded.own.requirements[0].recorded_value = locationOptions[1];
+  recorded.own.player_supply_groups[0].recorded_value = locationOptions[1];
+  recorded.own.readiness_reasons = [{ code: "setup_coverage_unverified", reference_id: null }];
+  recorded.own.initial_supplies = [1, 2].map((index) => ({
+    inventory_id: `${requirementId}:counter:${index}`,
+    kind: "regular-supply-unit",
+    location: locationOptions[1],
+    ammo_points: 7,
+    fuel_points: 9,
+  }));
+  const reopened = parseHotseatSideView(recorded, "cw");
+  assert.equal(reopened.own.player_supply_groups[0].recorded_value, locationOptions[1]);
+  assert.throws(() => preparePlayerSupplyGroupCommand(reopened, "cw", requirementId, locationOptions[1], "repeat"), /unrecorded location/);
+  assert.throws(() => parseHotseatSideView({
+    ...recorded,
+    own: { ...recorded.own, initial_supplies: [] },
+  }, "cw"), /inventory count is inconsistent/);
 });
 
 test("accepts typed opening supply stock only in the v2 local snapshot", () => {

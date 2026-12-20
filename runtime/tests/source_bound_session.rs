@@ -2125,7 +2125,7 @@ fn compiled_hotseat_reopens_a_source_explicit_hq_counter_without_subordinates() 
     );
     assert_success(&axis_view, "emit owning-side HQ view");
     let axis_view: Value = serde_json::from_slice(&axis_view.stdout).expect("parse axis HQ view");
-    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v9");
+    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v10");
     assert_eq!(
         axis_view["own"]["opening_headquarters"]
             .as_array()
@@ -2283,6 +2283,19 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
     );
     assert_success(&initial_view, "show initial supply before player choice");
     let initial_view: Value = serde_json::from_slice(&initial_view.stdout).unwrap();
+    assert_eq!(initial_view["schema"], "cna-local-hotseat-view/v10");
+    assert_eq!(
+        initial_view["own"]["player_supply_groups"],
+        json!([{
+            "requirement_id": requirement.id,
+            "owner": "cw",
+            "count": 3,
+            "ammo_points": 40,
+            "fuel_points": 30,
+            "location_options": group["location_options"],
+            "recorded_value": null
+        }])
+    );
     assert!(
         initial_view["own"]["initial_supplies"]
             .as_array()
@@ -2325,20 +2338,127 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
         assert_eq!(capture_tree(&save_dir).unwrap(), before);
     }
 
+    let command_path = temporary.path().join("prepared-supply-command.json");
+    let command = json!({
+        "schema": "cna-local-hotseat-command/v3",
+        "operation": "player-supply-group-location",
+        "session": initial_view["session_binding"].clone(),
+        "actor": "cw",
+        "requirement_id": requirement.id,
+        "request_id": "cw-supply-choice-command",
+        "location": requirement.value,
+    });
+    let mut wrong_side_command = command.clone();
+    wrong_side_command["actor"] = json!("axis");
+    fs::write(
+        &command_path,
+        serde_json::to_vec(&wrong_side_command).unwrap(),
+    )
+    .unwrap();
+    let wrong_side = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(&wrong_side, "not an offered choice for its owner");
+    assert_eq!(capture_tree(&save_dir).unwrap(), before);
+
+    let mut stale_command = command.clone();
+    stale_command["session"]["snapshot_digest"] = json!("sha256:stale");
+    fs::write(&command_path, serde_json::to_vec(&stale_command).unwrap()).unwrap();
+    let stale = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(&stale, "different or stale verified session generation");
+    assert_eq!(capture_tree(&save_dir).unwrap(), before);
+
+    let mut mismatched_bundle_command = command.clone();
+    mismatched_bundle_command["session"]["bundle_id"] = json!(format!("sha256:{}", "0".repeat(64)));
+    fs::write(
+        &command_path,
+        serde_json::to_vec(&mismatched_bundle_command).unwrap(),
+    )
+    .unwrap();
+    let mismatched_bundle = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(
+        &mismatched_bundle,
+        "different or stale verified session generation",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), before);
+
+    let mut forged_location_command = command.clone();
+    forged_location_command["location"] = json!("D3714");
+    fs::write(
+        &command_path,
+        serde_json::to_vec(&forged_location_command).unwrap(),
+    )
+    .unwrap();
+    let forged_location = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(&forged_location, "not an offered choice for its owner");
+    assert_eq!(capture_tree(&save_dir).unwrap(), before);
+
+    let mut malformed_command = command.clone();
+    malformed_command["unexpected"] = json!(true);
+    fs::write(
+        &command_path,
+        serde_json::to_vec(&malformed_command).unwrap(),
+    )
+    .unwrap();
+    let malformed = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(&malformed, "prepared player-supply command is invalid");
+    assert_eq!(capture_tree(&save_dir).unwrap(), before);
+
+    fs::write(&command_path, serde_json::to_vec(&command).unwrap()).unwrap();
     let accepted = invoke_hotseat(
         &save_dir,
         &contract_path,
         &selection,
-        "source-hotseat-record",
-        &hotseat_record_arguments(
-            &requirement,
-            "cw-supply-choice",
-            0,
-            "cw",
-            &requirement.value,
-        ),
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
     );
-    assert_success(&accepted, "record one legal whole-group destination");
+    assert_success(&accepted, "apply the explicit UI-compatible supply command");
     let accepted_bytes = capture_tree(&save_dir).expect("capture accepted placement");
     let accepted_snapshot = accepted_bytes
         .iter()
@@ -2447,6 +2567,30 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
         .find(|item| item["id"] == requirement.id)
         .expect("owner view contains the recorded source requirement");
     assert_eq!(visible_requirement["recorded_value"], requirement.value);
+    assert_eq!(
+        parsed["own"]["player_supply_groups"][0]["recorded_value"],
+        requirement.value
+    );
+    let mut repeated_command = command.clone();
+    repeated_command["session"] = parsed["session_binding"].clone();
+    repeated_command["request_id"] = json!("cw-supply-repeat-command");
+    fs::write(
+        &command_path,
+        serde_json::to_vec(&repeated_command).unwrap(),
+    )
+    .unwrap();
+    let repeated = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(&repeated, "already has a record");
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
     let visible_supply_group = parsed["own"]["initial_supplies"]
         .as_array()
         .unwrap()
@@ -2483,6 +2627,7 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
         "show only coarse readiness to the opposing side",
     );
     let axis_view: Value = serde_json::from_slice(&axis_view.stdout).unwrap();
+    assert_eq!(axis_view["own"]["player_supply_groups"], json!([]));
     assert!(
         axis_view["own"]["requirements"]
             .as_array()
@@ -2500,6 +2645,7 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
                 .is_some_and(|id| id.starts_with(&format!("{}:counter:", requirement.id))))
     );
     assert!(!axis_view.to_string().contains(&requirement.value));
+    assert!(!axis_view.to_string().contains(&requirement.id));
     assert_eq!(axis_view["start_eligible"], false);
 
     let blocked_start = invoke_hotseat(
@@ -2694,7 +2840,7 @@ fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split(
     assert_success(&side_view, "emit current compiled side snapshot");
     let view_text = String::from_utf8_lossy(&side_view.stdout);
     let pending_view: Value = serde_json::from_str(view_text.trim()).expect("parse readiness view");
-    assert_eq!(pending_view["schema"], "cna-local-hotseat-view/v9");
+    assert_eq!(pending_view["schema"], "cna-local-hotseat-view/v10");
     assert_eq!(pending_view["own"]["setup_coverage"]["complete"], false);
     assert_eq!(
         pending_view["own"]["setup_coverage"]["start_eligible"],
@@ -4274,7 +4420,7 @@ fn compiled_hotseat_reopens_detached_counter_with_roles_and_redaction() {
     );
     assert_success(&axis_view, "emit owning-side attachment view");
     let axis_view: Value = serde_json::from_slice(&axis_view.stdout).expect("parse owner view");
-    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v9");
+    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v10");
     let visible_group = axis_view["own"]["fixed_groups"]
         .as_array()
         .unwrap()
@@ -4498,7 +4644,7 @@ fn assert_hotseat_side_view(
         .map(str::to_owned)
         .collect()
     );
-    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v9"));
+    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v10"));
     assert_eq!(view["viewer_side"].as_str(), Some(viewer_side));
     assert_eq!(view["phase"].as_str(), Some("session.setup"));
     assert_eq!(
@@ -4515,7 +4661,8 @@ fn assert_hotseat_side_view(
             "setup_coverage",
             "readiness_reasons",
             "opening_headquarters",
-            "scheduled_opening_arrivals"
+            "scheduled_opening_arrivals",
+            "player_supply_groups"
         ]
         .into_iter()
         .map(str::to_owned)
@@ -4669,7 +4816,7 @@ fn assert_hotseat_side_view(
                 .collect::<Vec<_>>()
         );
     }
-    for group in own_player_supply_groups {
+    for group in &own_player_supply_groups {
         let id = group["requirement_id"]
             .as_str()
             .expect("player supply requirement ID");
@@ -4678,6 +4825,24 @@ fn assert_hotseat_side_view(
             .find(|visible| visible["id"].as_str() == Some(id))
             .expect("own player supply choice is visible to its side");
         assert_eq!(visible["allowed_values"], group["location_options"]);
+    }
+    let visible_player_supply_groups = view["own"]["player_supply_groups"]
+        .as_array()
+        .expect("side view includes only own player-supply groups");
+    assert_eq!(
+        visible_player_supply_groups.len(),
+        own_player_supply_groups.len()
+    );
+    for group in &own_player_supply_groups {
+        let visible = visible_player_supply_groups
+            .iter()
+            .find(|visible| visible["requirement_id"] == group["requirement_id"])
+            .expect("own player-supply group is visible");
+        assert_eq!(visible["owner"], group["owner"]);
+        assert_eq!(visible["count"], group["count"]);
+        assert_eq!(visible["ammo_points"], group["ammo_points"]);
+        assert_eq!(visible["fuel_points"], group["fuel_points"]);
+        assert_eq!(visible["location_options"], group["location_options"]);
     }
     let serialized =
         serde_json::to_string(&view).expect("serialize side view for redaction checks");

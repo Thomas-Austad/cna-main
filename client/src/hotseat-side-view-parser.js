@@ -8,6 +8,7 @@ const HOTSEAT_VIEW_SCHEMAS = new Set([
   "cna-local-hotseat-view/v7",
   "cna-local-hotseat-view/v8",
   "cna-local-hotseat-view/v9",
+  "cna-local-hotseat-view/v10",
 ]);
 const SIDES = new Set(["axis", "cw"]);
 const MAX_ITEMS = 10000;
@@ -53,8 +54,9 @@ function uniqueStrings(values, field, maximum) {
 }
 
 function validateOwnState(own, viewerSide, schema) {
-  const v9 = schema === "cna-local-hotseat-view/v9";
-  const v8 = schema === "cna-local-hotseat-view/v8" || v9;
+  const v10 = schema === "cna-local-hotseat-view/v10";
+  const v9OrLater = schema === "cna-local-hotseat-view/v9" || v10;
+  const v8 = schema === "cna-local-hotseat-view/v8" || v9OrLater;
   const v7OrLater = schema === "cna-local-hotseat-view/v7" || v8;
   const v6OrLater = schema === "cna-local-hotseat-view/v6" || v7OrLater;
   const v5OrLater = schema === "cna-local-hotseat-view/v5" || v6OrLater;
@@ -67,7 +69,8 @@ function validateOwnState(own, viewerSide, schema) {
   if (v4OrLater) ownKeys.push("first_line_truck_splits");
   if (v6OrLater) ownKeys.push("setup_coverage", "readiness_reasons");
   if (v7OrLater) ownKeys.push("opening_headquarters");
-  if (v9) ownKeys.push("scheduled_opening_arrivals");
+  if (v9OrLater) ownKeys.push("scheduled_opening_arrivals");
+  if (v10) ownKeys.push("player_supply_groups");
   if (!hasExactKeys(own, ownKeys)) {
     throw new Error("The selected side's setup details have an unsupported shape.");
   }
@@ -347,14 +350,17 @@ function validateOwnState(own, viewerSide, schema) {
   const firstLineTruckSplits = v4OrLater
     ? validateFirstLineTruckSplits(own.first_line_truck_splits, viewerSide, requirements, fixedGroups)
     : [];
+  const playerSupplyGroups = v10
+    ? validatePlayerSupplyGroups(own.player_supply_groups, viewerSide, requirements, initialSupplies)
+    : [];
   const setupCoverage = v6OrLater ? validateSetupCoverage(own.setup_coverage) : null;
   const readinessReasons = v6OrLater
-    ? validateReadinessReasons(own.readiness_reasons, setupCoverage, firstLineTruckSplits, conditionalReserves, requirements)
+    ? validateReadinessReasons(own.readiness_reasons, setupCoverage, firstLineTruckSplits, conditionalReserves, requirements, playerSupplyGroups)
     : null;
   const openingHeadquarters = v7OrLater
     ? validateOpeningHeadquarters(own.opening_headquarters, viewerSide)
     : [];
-  const scheduledOpeningArrivals = v9
+  const scheduledOpeningArrivals = v9OrLater
     ? validateScheduledOpeningArrivals(own.scheduled_opening_arrivals, viewerSide)
     : [];
   const recorded = requirements.filter(({ recorded_value }) => recorded_value !== null).length;
@@ -377,8 +383,65 @@ function validateOwnState(own, viewerSide, schema) {
     normalized.readiness_reasons = readinessReasons;
   }
   if (v7OrLater) normalized.opening_headquarters = openingHeadquarters;
-  if (v9) normalized.scheduled_opening_arrivals = scheduledOpeningArrivals;
+  if (v9OrLater) normalized.scheduled_opening_arrivals = scheduledOpeningArrivals;
+  if (v10) normalized.player_supply_groups = playerSupplyGroups;
   return normalized;
+}
+
+function validatePlayerSupplyGroups(value, viewerSide, requirements, initialSupplies) {
+  if (!Array.isArray(value) || value.length > MAX_GROUPS) {
+    throw new Error("The selected side's player-supply groups are invalid or too large.");
+  }
+  const requirementsById = new Map(requirements.map((requirement) => [requirement.id, requirement]));
+  const groups = value.map((group) => {
+    if (!hasExactKeys(group, [
+      "requirement_id", "owner", "count", "ammo_points", "fuel_points", "location_options", "recorded_value",
+    ])) {
+      throw new Error("A player-supply group has an unsupported shape.");
+    }
+    const requirementId = boundedId(group.requirement_id, "player-supply requirement ID");
+    const requirement = requirementsById.get(requirementId);
+    if (!requirement || group.owner !== viewerSide || !boundedCount(group.count, MAX_GROUPS) || group.count < 1 ||
+        !boundedCount(group.ammo_points) || !boundedCount(group.fuel_points) ||
+        (group.ammo_points === 0 && group.fuel_points === 0)) {
+      throw new Error("A player-supply group has invalid ownership or stock values.");
+    }
+    const locationOptions = uniqueStrings(group.location_options, "player-supply location option", 2048);
+    if (locationOptions.length !== requirement.allowed_values.length ||
+        locationOptions.some((location, index) => location !== requirement.allowed_values[index]) ||
+        group.recorded_value !== requirement.recorded_value ||
+        (group.recorded_value !== null && !locationOptions.includes(group.recorded_value))) {
+      throw new Error("The player-supply group does not match its current verified requirement.");
+    }
+    const inventoryPrefix = `${requirementId}:counter:`;
+    const inventory = initialSupplies.filter((supply) => supply.inventory_id.startsWith(inventoryPrefix));
+    if (group.recorded_value === null) {
+      if (inventory.length !== 0) throw new Error("A pending player-supply group has recorded inventory.");
+    } else {
+      if (inventory.length !== group.count) throw new Error("The recorded player-supply inventory count is inconsistent.");
+      for (let index = 1; index <= group.count; index += 1) {
+        const counterId = `${inventoryPrefix}${index}`;
+        const supply = inventory.find((item) => item.inventory_id === counterId);
+        if (!supply || supply.location !== group.recorded_value ||
+            supply.ammo_points !== group.ammo_points || supply.fuel_points !== group.fuel_points) {
+          throw new Error("The recorded player-supply inventory does not match its group choice.");
+        }
+      }
+    }
+    return {
+      requirement_id: requirementId,
+      owner: viewerSide,
+      count: group.count,
+      ammo_points: group.ammo_points,
+      fuel_points: group.fuel_points,
+      location_options: locationOptions,
+      recorded_value: group.recorded_value,
+    };
+  });
+  if (new Set(groups.map((group) => group.requirement_id)).size !== groups.length) {
+    throw new Error("The selected side's player-supply groups repeat a requirement.");
+  }
+  return groups;
 }
 
 function validateScheduledOpeningArrivals(arrivals, viewerSide) {
@@ -609,7 +672,7 @@ function validateSetupCoverage(value) {
   };
 }
 
-function validateReadinessReasons(value, coverage, truckSplits, reserves, requirements) {
+function validateReadinessReasons(value, coverage, truckSplits, reserves, requirements, playerSupplyGroups) {
   if (!Array.isArray(value) || value.length > MAX_ITEMS) {
     throw new Error("The setup readiness reasons are invalid or too large.");
   }
@@ -631,10 +694,14 @@ function validateReadinessReasons(value, coverage, truckSplits, reserves, requir
       code: "modeled_opening_choice_pending", reference_id: split.requirement_id,
     })),
     ...requirements.filter((requirement) =>
-      requirement.id === "setup.cw.supply.replaces.2.together-location" && requirement.recorded_value === null)
+      requirement.id === "setup.cw.supply.replaces.2.together-location" && requirement.recorded_value === null &&
+      !playerSupplyGroups.some((group) => group.requirement_id === requirement.id))
       .map((requirement) => ({
         code: "modeled_opening_choice_pending", reference_id: requirement.id,
       })),
+    ...playerSupplyGroups.filter((group) => group.recorded_value === null).map((group) => ({
+      code: "modeled_opening_choice_pending", reference_id: group.requirement_id,
+    })),
     ...reserves.filter((candidate) => candidate.state === "conditional" && candidate.allocation_status === "unresolved")
       .map((candidate) => ({ code: "known_source_choice_unresolved", reference_id: candidate.candidate_id })),
   ];
@@ -753,8 +820,9 @@ function validateFirstLineTruckSplits(value, viewerSide, requirements, fixedGrou
 /** Validate and copy a deliberately small local hotseat handoff snapshot. */
 export function parseHotseatSideView(value, requestedSide) {
   if (!SIDES.has(requestedSide)) throw new Error("Choose a side before loading a local snapshot.");
-  const v9 = isRecord(value) && value.schema === "cna-local-hotseat-view/v9";
-  const v8 = isRecord(value) && (value.schema === "cna-local-hotseat-view/v8" || v9);
+  const v10 = isRecord(value) && value.schema === "cna-local-hotseat-view/v10";
+  const v9OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v9" || v10);
+  const v8 = isRecord(value) && (value.schema === "cna-local-hotseat-view/v8" || v9OrLater);
   const v7OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v7" || v8);
   const v6OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v6" || v7OrLater);
   const v5OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v5" || v6OrLater);
@@ -885,8 +953,8 @@ export function recordedFixedGroupExcerpts(snapshot) {
 export function prepareFirstLineTruckCommand(snapshot, selectedSide, requirementId, value, requestId) {
   if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
   const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
-  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6" && verifiedShape.schema !== "cna-local-hotseat-view/v7" && verifiedShape.schema !== "cna-local-hotseat-view/v8" && verifiedShape.schema !== "cna-local-hotseat-view/v9") || !verifiedShape.session_binding) {
-    throw new Error("Load a current compiled v5, v6, v7, v8, or v9 snapshot for the selected side first.");
+  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6" && verifiedShape.schema !== "cna-local-hotseat-view/v7" && verifiedShape.schema !== "cna-local-hotseat-view/v8" && verifiedShape.schema !== "cna-local-hotseat-view/v9" && verifiedShape.schema !== "cna-local-hotseat-view/v10") || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v5 through v10 snapshot for the selected side first.");
   }
   const split = verifiedShape.own.first_line_truck_splits.find((candidate) => candidate.requirement_id === requirementId);
   if (!split || split.recorded_value !== null || !split.choices.some((choice) => choice.value === value)) {
@@ -904,12 +972,34 @@ export function prepareFirstLineTruckCommand(snapshot, selectedSide, requirement
   };
 }
 
+/** Build an unapplied local command from a currently offered whole supply-group location. */
+export function preparePlayerSupplyGroupCommand(snapshot, selectedSide, requirementId, location, requestId) {
+  if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
+  const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
+  if (verifiedShape.schema !== "cna-local-hotseat-view/v10" || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v10 snapshot for the selected side first.");
+  }
+  const group = verifiedShape.own.player_supply_groups.find((candidate) => candidate.requirement_id === requirementId);
+  if (!group || group.recorded_value !== null || !group.location_options.includes(location)) {
+    throw new Error("Choose an unrecorded location offered by the current compiled snapshot.");
+  }
+  return {
+    schema: "cna-local-hotseat-command/v3",
+    operation: "player-supply-group-location",
+    session: { ...verifiedShape.session_binding },
+    actor: selectedSide,
+    requirement_id: requirementId,
+    request_id: boundedText(requestId, "request ID", 128),
+    location,
+  };
+}
+
 /** Build one unapplied, source-ordered command for every pending split on this side. */
 export function prepareFirstLineTruckBatchCommand(snapshot, selectedSide, selectedValues, requestId) {
   if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
   const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
-  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6" && verifiedShape.schema !== "cna-local-hotseat-view/v7" && verifiedShape.schema !== "cna-local-hotseat-view/v8" && verifiedShape.schema !== "cna-local-hotseat-view/v9") || !verifiedShape.session_binding) {
-    throw new Error("Load a current compiled v5, v6, v7, v8, or v9 snapshot for the selected side first.");
+  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6" && verifiedShape.schema !== "cna-local-hotseat-view/v7" && verifiedShape.schema !== "cna-local-hotseat-view/v8" && verifiedShape.schema !== "cna-local-hotseat-view/v9" && verifiedShape.schema !== "cna-local-hotseat-view/v10") || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v5 through v10 snapshot for the selected side first.");
   }
   if (!isRecord(selectedValues)) throw new Error("Choose one offered split for every pending group.");
   const pending = verifiedShape.own.first_line_truck_splits

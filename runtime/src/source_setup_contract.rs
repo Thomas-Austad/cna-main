@@ -728,6 +728,23 @@ impl VerifiedSetupHotseat {
             .any(|group| group.requirement_id == requirement_id)
     }
 
+    /// Whether a typed whole-group opening supply choice is explicitly offered to its owner.
+    pub fn allows_player_supply_group_location(
+        &self,
+        requirement_id: &str,
+        owner: &str,
+        location_id: &str,
+    ) -> bool {
+        self.player_supply_groups.iter().any(|group| {
+            group.requirement_id == requirement_id
+                && group.owner == owner
+                && group
+                    .location_options
+                    .iter()
+                    .any(|option| option == location_id)
+        })
+    }
+
     pub(crate) fn opening_headquarters(&self) -> &[VerifiedOpeningHeadquarters] {
         &self.opening_headquarters
     }
