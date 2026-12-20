@@ -744,17 +744,18 @@ fn validate_initial_supplies(
     if !matches!(
         contract.get("schema_version").and_then(Value::as_u64),
         Some(6..=10)
-    ) || !matches!(supply_schema_version, 1..=3)
+    ) || !matches!(supply_schema_version, 1..=4)
     {
         return Err("initial supply requires the verified starting-stock schema".to_owned());
     }
     let mut ids = BTreeSet::new();
     let mut source_groups: BTreeMap<String, (u32, BTreeSet<u32>)> = BTreeMap::new();
     for supply in supplies {
-        let expected_limit = if supply.place_kind() == "major-city" {
-            5
-        } else {
-            3
+        let expected_limit = match supply.location_kind() {
+            "holding-box" => 0,
+            "hex" if supply.place_kind() == "major-city" => 5,
+            "hex" => 3,
+            _ => u32::MAX,
         };
         if !ids.insert(supply.inventory_id().to_owned())
             || !matches!(supply.owner(), "axis" | "cw")
@@ -772,6 +773,16 @@ fn validate_initial_supplies(
             return Err(
                 "initial supply does not match a verified owner and map location".to_owned(),
             );
+        }
+        if supply.location_kind() == "holding-box"
+            && (supply_schema_version != 4
+                || supply.owner() != "axis"
+                || supply.location() != "tripoli"
+                || supply.place_kind() != "holding-box"
+                || supply.supply_limit() != 0
+                || supply.source_group_count() != Some(8))
+        {
+            return Err("initial supply holding box is not source verified".to_owned());
         }
         let group_count = supply.source_group_count().unwrap_or(1);
         let group_index = supply.source_group_index().unwrap_or(1);
@@ -792,11 +803,16 @@ fn validate_initial_supplies(
         }
     }
 
-    let mut location_groups: BTreeMap<String, BTreeMap<String, Vec<&VerifiedInitialSupply>>> =
-        BTreeMap::new();
+    let mut location_groups: BTreeMap<
+        (String, String),
+        BTreeMap<String, Vec<&VerifiedInitialSupply>>,
+    > = BTreeMap::new();
     for supply in supplies {
         location_groups
-            .entry(supply.location().as_str().to_owned())
+            .entry((
+                supply.location_kind().to_owned(),
+                supply.location().to_owned(),
+            ))
             .or_default()
             .entry(supply.source_pointer().to_owned())
             .or_default()
@@ -817,6 +833,15 @@ fn validate_initial_supplies(
             return Err("initial supply has conflicting location limits".to_owned());
         }
         let count = groups.values().map(Vec::len).sum::<usize>();
+        if first.location_kind() == "holding-box" {
+            if groups.len() != 1
+                || count != 8
+                || groups.values().next().is_none_or(|group| group.len() != 8)
+            {
+                return Err("Tripoli opening supply must remain one complete group".to_owned());
+            }
+            continue;
+        }
         if count > limit as usize {
             if groups.len() != 1 {
                 return Err("initial supply exceeds the source-verified location limit".to_owned());
@@ -1166,6 +1191,8 @@ pub struct LocalHotseatInitialSupply {
     pub inventory_id: String,
     pub kind: String,
     pub location: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location_kind: Option<String>,
     pub ammo_points: u32,
     pub fuel_points: u32,
 }
@@ -1451,7 +1478,9 @@ impl SessionState {
             .map(|supply| LocalHotseatInitialSupply {
                 inventory_id: supply.inventory_id().to_owned(),
                 kind: supply.kind().to_owned(),
-                location: supply.location().as_str().to_owned(),
+                location: supply.location().to_owned(),
+                location_kind: (supply.location_kind() != "hex")
+                    .then(|| supply.location_kind().to_owned()),
                 ammo_points: supply.ammo_points(),
                 fuel_points: supply.fuel_points(),
             })
@@ -1463,6 +1492,7 @@ impl SessionState {
                         inventory_id: format!("{}:counter:{counter}", requirement.as_str()),
                         kind: "regular-supply-unit".to_owned(),
                         location: promotion.location.as_str().to_owned(),
+                        location_kind: None,
                         ammo_points: promotion.ammo_points,
                         fuel_points: promotion.fuel_points,
                     });
@@ -3231,7 +3261,7 @@ fn validate_hotseat_setup_contract(
         && object
             .get("initial_supply_state_schema_version")
             .and_then(Value::as_u64)
-            == Some(3)
+            .is_some_and(|version| version == 3 || version == 4)
         && object
             .get("conditional_opening_reserve_candidates")
             .and_then(Value::as_array)

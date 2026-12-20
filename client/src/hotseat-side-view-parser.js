@@ -169,24 +169,30 @@ function validateOwnState(own, viewerSide, schema) {
 
   const initialSupplies = schema === "cna-local-hotseat-view/v2" || schema === "cna-local-hotseat-view/v3" || v4OrLater
     ? own.initial_supplies.map((supply) => {
-      if (!hasExactKeys(supply, ["inventory_id", "kind", "location", "ammo_points", "fuel_points"])) {
+      const hasBoxTag = Object.hasOwn(supply, "location_kind");
+      if (!hasExactKeys(supply, hasBoxTag
+        ? ["inventory_id", "kind", "location", "location_kind", "ammo_points", "fuel_points"]
+        : ["inventory_id", "kind", "location", "ammo_points", "fuel_points"])) {
         throw new Error("An initial supply record has an unsupported shape.");
       }
       const ammoPoints = supply.ammo_points;
       const fuelPoints = supply.fuel_points;
       if (supply.kind !== "regular-supply-unit" ||
+          hasBoxTag && (supply.location_kind !== "holding-box" || supply.location !== "tripoli") ||
           !Number.isSafeInteger(ammoPoints) || ammoPoints < 0 || ammoPoints > 40 ||
           !Number.isSafeInteger(fuelPoints) || fuelPoints < 0 || fuelPoints > 60 ||
           (ammoPoints === 0 && fuelPoints === 0)) {
         throw new Error("An initial supply record has invalid stock values.");
       }
-      return {
+      const resolved = {
         inventory_id: boundedId(supply.inventory_id, "supply inventory ID"),
         kind: supply.kind,
         location: boundedId(supply.location, "supply location"),
         ammo_points: ammoPoints,
         fuel_points: fuelPoints,
       };
+      if (hasBoxTag) resolved.location_kind = "holding-box";
+      return resolved;
     })
     : [];
   if (new Set(initialSupplies.map(({ inventory_id }) => inventory_id)).size !== initialSupplies.length) {

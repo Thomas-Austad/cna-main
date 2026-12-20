@@ -36,6 +36,7 @@ type HotseatSideViewBase = {
     inventory_id: string;
     kind: "regular-supply-unit";
     location: string;
+    location_kind?: "holding-box";
     ammo_points: number;
     fuel_points: number;
   }>;
@@ -214,6 +215,7 @@ export type HotseatSideView =
           inventory_id: string;
           kind: "regular-supply-unit";
           location: string;
+          location_kind?: "holding-box";
           ammo_points: number;
           fuel_points: number;
         }>;

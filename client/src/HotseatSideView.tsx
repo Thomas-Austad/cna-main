@@ -391,7 +391,7 @@ export function HotseatSideView() {
                   <ul className="hotseat-view-list">
                     {snapshot.own.initial_supplies.map((supply) => (
                       <li key={supply.inventory_id}>
-                        <strong>{supply.inventory_id} · {supply.location}</strong>
+                        <strong>{supply.inventory_id} · {supply.location}{supply.location_kind === "holding-box" ? " · holding box" : ""}</strong>
                         <span>{supply.kind} · Ammo {supply.ammo_points} · Fuel {supply.fuel_points}</span>
                       </li>
                     ))}
@@ -404,7 +404,7 @@ export function HotseatSideView() {
                   <ul className="hotseat-view-list">
                     {snapshot.own.initial_supplies.map((supply) => (
                       <li key={supply.inventory_id}>
-                        <strong>{supply.inventory_id} · {supply.location}</strong>
+                        <strong>{supply.inventory_id} · {supply.location}{supply.location_kind === "holding-box" ? " · holding box" : ""}</strong>
                         <span>{supply.kind} · Ammo {supply.ammo_points} · Fuel {supply.fuel_points}</span>
                       </li>
                     ))}

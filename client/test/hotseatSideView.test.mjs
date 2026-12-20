@@ -288,6 +288,35 @@ test("accepts typed opening supply stock only in the v2 local snapshot", () => {
   const parsed = parseHotseatSideView(v2, "axis");
   assert.deepEqual(parsed, v2);
   assert.notEqual(parsed.own.initial_supplies, v2.own.initial_supplies);
+  const holdingBox = parseHotseatSideView({
+    ...v2,
+    own: {
+      ...v2.own,
+      initial_supplies: [{
+        inventory_id: "synthetic-box-supply-one",
+        kind: "regular-supply-unit",
+        location: "tripoli",
+        location_kind: "holding-box",
+        ammo_points: 5,
+        fuel_points: 60,
+      }],
+    },
+  }, "axis");
+  assert.equal(holdingBox.own.initial_supplies[0].location_kind, "holding-box");
+  assert.throws(() => parseHotseatSideView({
+    ...v2,
+    own: {
+      ...v2.own,
+      initial_supplies: [{
+        inventory_id: "synthetic-box-supply-one",
+        kind: "regular-supply-unit",
+        location: "tripolitania",
+        location_kind: "holding-box",
+        ammo_points: 5,
+        fuel_points: 60,
+      }],
+    },
+  }, "axis"), /invalid stock values|unsupported/);
   assert.throws(() => parseHotseatSideView({
     ...v2,
     own: { ...v2.own, initial_supplies: [{ ...v2.own.initial_supplies[0], hidden: true }] },

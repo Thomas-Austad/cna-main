@@ -577,6 +577,9 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         selection
             .initial_supplies
             .iter()
+            .filter(|supply| {
+                supply.get("location_kind").and_then(Value::as_str) != Some("holding-box")
+            })
             .map(|supply| supply["location_id"].as_str().unwrap().to_owned()),
     );
     assert_eq!(selection.scenario, "scenario:grazianis-offensive");
@@ -765,7 +768,7 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         initial_supplies.as_slice(),
         expected_initial_supplies.as_slice()
     );
-    assert_eq!(initial_supplies.len(), 12);
+    assert_eq!(initial_supplies.len(), 20);
     let axis_supplies = initial_supplies
         .iter()
         .filter(|supply| supply["owner"] == "axis")
@@ -774,7 +777,7 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         .iter()
         .filter(|supply| supply["owner"] == "cw")
         .collect::<Vec<_>>();
-    assert_eq!(axis_supplies.len(), 6);
+    assert_eq!(axis_supplies.len(), 14);
     assert_eq!(cw_supplies.len(), 6);
     assert_eq!(
         initial_supplies
@@ -805,6 +808,7 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     ]);
     let actual_axis_place_ids = axis_supplies
         .iter()
+        .filter(|supply| supply["location_kind"] != "holding-box")
         .map(|supply| supply["place_id"].as_str().unwrap().to_owned())
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(actual_axis_place_ids, expected_axis_place_ids);
@@ -816,7 +820,9 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     for (place_id, (location, count, ammo, fuel)) in expected_axis_stocks {
         let group = axis_supplies
             .iter()
-            .filter(|supply| supply["place_id"] == place_id)
+            .filter(|supply| {
+                supply["location_kind"] != "holding-box" && supply["place_id"] == place_id
+            })
             .collect::<Vec<_>>();
         assert_eq!(group.len(), count as usize);
         assert!(group.iter().all(|supply| {
@@ -825,6 +831,37 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
                 && supply["fuel_points"] == fuel
         }));
     }
+    let tripoli_axis_stock = axis_supplies
+        .iter()
+        .filter(|supply| supply["location_kind"] == "holding-box")
+        .collect::<Vec<_>>();
+    assert_eq!(tripoli_axis_stock.len(), 8);
+    assert_eq!(
+        tripoli_axis_stock
+            .iter()
+            .map(|supply| supply["inventory_id"].as_str().unwrap())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        8
+    );
+    assert!(tripoli_axis_stock.iter().all(|supply| {
+        supply["owner"] == "axis"
+            && supply["location"] == "tripoli"
+            && supply["place_id"] == "tripoli"
+            && supply["place_kind"] == "holding-box"
+            && supply["terrain"] == "off-map"
+            && supply["ammo_points"] == 5
+            && supply["fuel_points"] == 60
+            && supply["supply_limit"] == 0
+            && supply["source_group_count"] == 8
+    }));
+    assert_eq!(
+        tripoli_axis_stock
+            .iter()
+            .map(|supply| supply["source_group_index"].as_u64().unwrap())
+            .collect::<std::collections::BTreeSet<_>>(),
+        (1..=8).collect()
+    );
     for (source_index, row) in axis_rows.iter().enumerate() {
         let Some(place_id) = row["placement"]["place"].as_str() else {
             continue;
@@ -1009,6 +1046,61 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         capture_tree(&legacy_v10_player_supply_save).expect("capture legacy v10 replay"),
         legacy_v10_player_supply_snapshot,
         "replay of schema v10 supply v2 must not silently add Axis stock"
+    );
+    let mut legacy_v3_supply_contract = contract_document.clone();
+    legacy_v3_supply_contract["initial_supply_state_schema_version"] = Value::from(3);
+    refresh_hotseat_contract_digest(&mut legacy_v3_supply_contract);
+    let legacy_v3_supply_path = temporary.path().join("legacy-v10-named-supply.json");
+    fs::write(
+        &legacy_v3_supply_path,
+        serde_json::to_vec_pretty(&legacy_v3_supply_contract)
+            .expect("encode previous v3 starting-supply contract"),
+    )
+    .expect("write previous v3 starting-supply contract");
+    let legacy_v3_supply_save = temporary.path().join("legacy-v10-named-supply-session");
+    let legacy_v3_supply_init = invoke_hotseat(
+        &legacy_v3_supply_save,
+        &legacy_v3_supply_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(
+        &legacy_v3_supply_init,
+        "initialize the previous v3 named-city supply schema",
+    );
+    let legacy_v3_snapshot =
+        capture_tree(&legacy_v3_supply_save).expect("capture previous v3 named-city supply save");
+    let legacy_v3_json: Value = serde_json::from_slice(
+        legacy_v3_snapshot
+            .iter()
+            .find(|(path, _)| path.file_name().is_some_and(|name| name == "snapshot.json"))
+            .map(|(_, bytes)| bytes.as_slice())
+            .expect("previous v3 snapshot"),
+    )
+    .expect("parse previous v3 snapshot");
+    let legacy_v3_stocks = legacy_v3_json["initial_state"]["policy"]["initial_supplies"]
+        .as_array()
+        .expect("previous v3 fixed supply state");
+    assert_eq!(legacy_v3_stocks.len(), 12);
+    assert!(legacy_v3_stocks.iter().all(|supply| {
+        supply.get("location_kind").is_none() && supply["location"] != "tripoli"
+    }));
+    let legacy_v3_reopened = invoke_hotseat(
+        &legacy_v3_supply_save,
+        &legacy_v3_supply_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(
+        &legacy_v3_reopened,
+        "reopen previous v3 stock without adding Tripoli counters",
+    );
+    assert_eq!(
+        capture_tree(&legacy_v3_supply_save).expect("capture previous v3 replay"),
+        legacy_v3_snapshot,
+        "v3 replay must not silently acquire the newer Tripoli group"
     );
     let persisted_reserves =
         snapshot["initial_state"]["policy"]["conditional_opening_reserve_candidates"]
@@ -1215,6 +1307,10 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         .iter()
         .position(|supply| supply["owner"] == "axis")
         .expect("source-derived Axis starting stock");
+    let tripoli_supply_index = initial_supplies
+        .iter()
+        .position(|supply| supply["location_kind"] == "holding-box")
+        .expect("source-derived Tripoli holding-box stock");
     let tampered_supply_save = temporary.path().join("tampered-initial-supply-location");
     let tampered_supply_before = copy_with_snapshot_mutation(
         &initial_bytes,
@@ -1242,6 +1338,110 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         capture_tree(&tampered_supply_save).expect("capture after altered stock rejection"),
         tampered_supply_before,
         "altered opening stock must fail without rewriting the saved bytes"
+    );
+    let wrong_box_save = temporary.path().join("wrong-tripoli-box-initial-supply");
+    let wrong_box_before = copy_with_snapshot_mutation(
+        &initial_bytes,
+        &snapshot_relative,
+        &wrong_box_save,
+        |forged| {
+            for policy_path in ["initial_state", "state"] {
+                let stock =
+                    &mut forged[policy_path]["policy"]["initial_supplies"][tripoli_supply_index];
+                stock["location"] = Value::String("tripolitania".to_owned());
+            }
+        },
+    );
+    let wrong_box = invoke_hotseat(
+        &wrong_box_save,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert!(!wrong_box.status.success());
+    assert_eq!(
+        capture_tree(&wrong_box_save).expect("capture after wrong-box rejection"),
+        wrong_box_before,
+        "a different off-map box must be rejected without rewriting save bytes"
+    );
+    let tripoli_as_city_save = temporary.path().join("tripoli-stock-as-city");
+    let tripoli_as_city_before = copy_with_snapshot_mutation(
+        &initial_bytes,
+        &snapshot_relative,
+        &tripoli_as_city_save,
+        |forged| {
+            for policy_path in ["initial_state", "state"] {
+                forged[policy_path]["policy"]["initial_supplies"][tripoli_supply_index]["location"] =
+                    Value::String("A4827".to_owned());
+            }
+        },
+    );
+    let tripoli_as_city = invoke_hotseat(
+        &tripoli_as_city_save,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert!(!tripoli_as_city.status.success());
+    assert_eq!(
+        capture_tree(&tripoli_as_city_save).expect("capture after box-to-city rejection"),
+        tripoli_as_city_before,
+        "a map city cannot substitute for the typed Tripoli holding box"
+    );
+    let duplicate_tripoli_save = temporary.path().join("duplicate-tripoli-counter");
+    let duplicate_tripoli_before = copy_with_snapshot_mutation(
+        &initial_bytes,
+        &snapshot_relative,
+        &duplicate_tripoli_save,
+        |forged| {
+            for policy_path in ["initial_state", "state"] {
+                let supplies = forged[policy_path]["policy"]["initial_supplies"]
+                    .as_array_mut()
+                    .expect("persisted supply counters");
+                let duplicate = supplies[tripoli_supply_index].clone();
+                supplies.push(duplicate);
+            }
+        },
+    );
+    let duplicate_tripoli = invoke_hotseat(
+        &duplicate_tripoli_save,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert!(!duplicate_tripoli.status.success());
+    assert_eq!(
+        capture_tree(&duplicate_tripoli_save).expect("capture after duplicate-box rejection"),
+        duplicate_tripoli_before,
+        "a duplicate Tripoli counter must be rejected without rewriting save bytes"
+    );
+    let wrong_box_owner_save = temporary.path().join("wrong-tripoli-owner");
+    let wrong_box_owner_before = copy_with_snapshot_mutation(
+        &initial_bytes,
+        &snapshot_relative,
+        &wrong_box_owner_save,
+        |forged| {
+            for policy_path in ["initial_state", "state"] {
+                forged[policy_path]["policy"]["initial_supplies"][tripoli_supply_index]["owner"] =
+                    Value::String("cw".to_owned());
+            }
+        },
+    );
+    let wrong_box_owner = invoke_hotseat(
+        &wrong_box_owner_save,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert!(!wrong_box_owner.status.success());
+    assert_eq!(
+        capture_tree(&wrong_box_owner_save).expect("capture after wrong-owner rejection"),
+        wrong_box_owner_before,
+        "Tripoli opening stock is Axis-owned and cannot be reassigned"
     );
     let duplicate_supply_save = temporary.path().join("duplicated-axis-initial-supply");
     let duplicate_supply_before = copy_with_snapshot_mutation(
@@ -5151,21 +5351,26 @@ fn assert_hotseat_side_view(
             .expect("own opening stock is visible after reopen");
         assert_eq!(visible["kind"], supply["kind"]);
         assert_eq!(visible["location"], supply["location"]);
+        let is_holding_box =
+            supply.get("location_kind").and_then(Value::as_str) == Some("holding-box");
+        if is_holding_box {
+            assert_eq!(visible["location_kind"], "holding-box");
+        } else {
+            assert!(visible.get("location_kind").is_none());
+        }
         assert_eq!(visible["ammo_points"], supply["ammo_points"]);
         assert_eq!(visible["fuel_points"], supply["fuel_points"]);
-        assert_eq!(
-            object_keys(visible),
-            [
-                "inventory_id",
-                "kind",
-                "location",
-                "ammo_points",
-                "fuel_points"
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
-        );
+        let mut expected_supply_keys = std::collections::BTreeSet::from([
+            "inventory_id".to_owned(),
+            "kind".to_owned(),
+            "location".to_owned(),
+            "ammo_points".to_owned(),
+            "fuel_points".to_owned(),
+        ]);
+        if is_holding_box {
+            expected_supply_keys.insert("location_kind".to_owned());
+        }
+        assert_eq!(object_keys(visible), expected_supply_keys);
     }
     for supply in persisted_initial_supplies
         .iter()
@@ -5463,7 +5668,7 @@ fn produce_public_hotseat(
             continue;
         }
         let expected_supply_count = if scenario_id == "scenario:grazianis-offensive" {
-            12
+            20
         } else {
             6
         };

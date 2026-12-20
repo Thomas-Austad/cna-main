@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use cna_clock::entities::{
-    HexId, LocationNode, LocationNodeRegistry, NationId, RuntimeUnitId, SideId, UnitDefinitionId,
-    UnitLocation, UnitRegistry, UnitState,
+    HexId, LocationNode, LocationNodeId, LocationNodeRegistry, NationId, RuntimeUnitId, SideId,
+    UnitDefinitionId, UnitLocation, UnitRegistry, UnitState,
 };
 use cna_clock::event_log::{BundleIdentity, canonical_state_hash};
 use serde::{Deserialize, Serialize};
@@ -37,7 +37,8 @@ const LEGACY_HOTSEAT_V7_KIND: &str =
 const HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION: u64 = 1;
 const LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 1;
 const LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 2;
-const HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 3;
+const LEGACY_HOTSEAT_V10_NAMED_SUPPLY_STATE_SCHEMA_VERSION: u64 = 3;
+const HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 4;
 const HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION: u64 = 1;
 const HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION: u64 = 2;
 const HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION: u64 = 1;
@@ -451,7 +452,9 @@ pub(crate) struct VerifiedInitialSupply {
     inventory_id: String,
     owner: String,
     kind: String,
-    location: HexId,
+    location: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    location_kind: Option<String>,
     place_id: String,
     place_kind: String,
     terrain: String,
@@ -527,8 +530,12 @@ impl VerifiedInitialSupply {
         &self.kind
     }
 
-    pub(crate) fn location(&self) -> &HexId {
+    pub(crate) fn location(&self) -> &str {
         &self.location
+    }
+
+    pub(crate) fn location_kind(&self) -> &str {
+        self.location_kind.as_deref().unwrap_or("hex")
     }
 
     pub(crate) fn place_kind(&self) -> &str {
@@ -573,6 +580,14 @@ impl VerifiedInitialSupply {
         let Some(scenario_sha256) = source.get("sha256").and_then(Value::as_str) else {
             return false;
         };
+        let selected_scenario = contract
+            .get("selection")
+            .and_then(|selection| selection.get("scenario_id"))
+            .and_then(Value::as_str);
+        let selected_mode = contract
+            .get("selection")
+            .and_then(|selection| selection.get("mode"))
+            .and_then(Value::as_str);
         let Some(index_text) = self.source_pointer.strip_prefix(&format!(
             "/abstractions/air_and_logistics/replaces/{}/supply/",
             self.owner
@@ -587,6 +602,20 @@ impl VerifiedInitialSupply {
         let group_metadata_is_valid =
             if self.source_group_count.is_none() && self.source_group_index.is_none() {
                 self.forced_setup_rule.is_none()
+            } else if self.location_kind() == "holding-box" {
+                self.owner == "axis"
+                    && selected_scenario == Some("scenario:grazianis-offensive")
+                    && selected_mode == Some("land-only")
+                    && self.location == "tripoli"
+                    && self.place_id == "tripoli"
+                    && self.place_kind == "holding-box"
+                    && self.terrain == "off-map"
+                    && self.supply_limit == 0
+                    && self.source_group_count == Some(8)
+                    && self
+                        .source_group_index
+                        .is_some_and(|index| (1..=8).contains(&index))
+                    && self.forced_setup_rule.is_none()
             } else {
                 self.source_group_count.is_some()
                     && self.source_group_index.is_some()
@@ -1356,6 +1385,8 @@ struct HotseatInitialSupplyDocument {
     inventory_id: String,
     owner: String,
     kind: String,
+    #[serde(default)]
+    location_kind: Option<String>,
     location_id: String,
     place_id: String,
     place_kind: String,
@@ -2100,6 +2131,9 @@ fn validate_hotseat_initial_supplies(
         Some(LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
             if resolution.schema_version
                 == LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION => {}
+        Some(LEGACY_HOTSEAT_V10_NAMED_SUPPLY_STATE_SCHEMA_VERSION)
+            if resolution.schema_version
+                == LEGACY_HOTSEAT_V10_NAMED_SUPPLY_STATE_SCHEMA_VERSION => {}
         Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
             if resolution.schema_version == HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION => {}
         _ => return Err("hotseat starting-supply schema is unsupported".to_owned()),
@@ -2135,20 +2169,64 @@ fn validate_hotseat_initial_supplies(
             .map_err(|_| "starting-supply source pointer is malformed".to_owned())?;
         let group_count = unit.source_group_count.unwrap_or(1);
         let group_index = unit.source_group_index.unwrap_or(1);
+        let location_kind = unit.location_kind.as_deref().unwrap_or("hex");
+        let is_box = location_kind == "holding-box";
+        let is_current_location_schema = contract.initial_supply_state_schema_version
+            == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION);
+        let location_is_valid = match location_kind {
+            "hex" => {
+                let Ok(location) = HexId::new(unit.location_id.clone()) else {
+                    return Err("starting-supply location is invalid".to_owned());
+                };
+                map_cells
+                    .iter()
+                    .find(|cell| cell.id == location)
+                    .is_some_and(|cell| cell.terrain == unit.terrain)
+            }
+            "holding-box" => {
+                LocationNodeId::new(unit.location_id.clone()).is_ok()
+                    && is_current_location_schema
+                    && unit.location_id == "tripoli"
+                    && contract.scenario_id == "scenario:grazianis-offensive"
+                    && contract.mode == "land-only"
+                    && unit.owner == "axis"
+                    && unit.place_id == "tripoli"
+                    && unit.place_kind == "holding-box"
+                    && unit.terrain == "off-map"
+                    && unit.supply_limit == 0
+                    && unit.ammo_points == 5
+                    && unit.fuel_points == 60
+                    && unit.source_group_count == Some(8)
+                    && unit
+                        .source_group_index
+                        .is_some_and(|index| (1..=8).contains(&index))
+                    && unit.forced_setup_rule.is_none()
+            }
+            _ => false,
+        };
+        let group_count_is_valid = if is_box {
+            group_count == 8 && (1..=8).contains(&group_index)
+        } else {
+            (2..=5).contains(&group_count) && (1..=group_count).contains(&group_index)
+        };
         let group_metadata_is_valid = match (unit.source_group_count, unit.source_group_index) {
-            (None, None) => unit.forced_setup_rule.is_none(),
+            (None, None) => unit.forced_setup_rule.is_none() && !is_box,
             (Some(count), Some(ordinal)) => {
-                (2..=5).contains(&count)
-                    && ordinal >= 1
-                    && ordinal <= count
-                    && unit.forced_setup_rule.as_deref()
-                        == (count
-                            > if unit.place_kind == "major-city" {
-                                5
-                            } else {
-                                3
-                            })
-                        .then_some("CNA1979:59.65")
+                count == group_count
+                    && ordinal == group_index
+                    && group_count_is_valid
+                    && if is_box {
+                        unit.forced_setup_rule.is_none()
+                    } else {
+                        unit.forced_setup_rule.as_deref()
+                            == (count
+                                > if unit.place_kind == "major-city" {
+                                    5
+                                } else {
+                                    3
+                                })
+                            .then_some("CNA1979:59.65")
+                    }
             }
             _ => false,
         };
@@ -2160,30 +2238,37 @@ fn validate_hotseat_initial_supplies(
             .selections
             .iter()
             .any(|selection| selection.side.as_str() == unit.owner);
-        let location = HexId::new(unit.location_id.clone())
-            .map_err(|error| format!("starting-supply location is invalid: {error}"))?;
-        let cell = map_cells
-            .iter()
-            .find(|cell| cell.id == location)
-            .ok_or_else(|| "starting-supply location is absent from the verified map".to_owned())?;
-        let expected_limit = if unit.place_kind == "major-city" {
-            5
+        let expected_limit = match location_kind {
+            "holding-box" => 0,
+            "hex" if unit.place_kind == "major-city" => 5,
+            "hex" => 3,
+            _ => u32::MAX,
+        };
+        let location_kind_is_valid = if is_current_location_schema {
+            unit.location_kind
+                .as_deref()
+                .is_some_and(|kind| matches!(kind, "hex" | "holding-box"))
         } else {
-            3
+            unit.location_kind.is_none()
         };
         if !matches!(unit.owner.as_str(), "axis" | "cw")
             || !side_is_verified
             || !ids.insert(unit.inventory_id.clone())
+            || !location_kind_is_valid
+            || !location_is_valid
             || !group_metadata_is_valid
             || legacy_supply_schema && unit.source_group_count.is_some()
             || unit.inventory_id != expected_id
             || unit.kind != "regular-supply-unit"
             || !is_valid_place_id(&unit.place_id)
-            || !matches!(
-                unit.place_kind.as_str(),
-                "major-city" | "village" | "bir" | "oasis" | "feature"
-            )
-            || unit.terrain != cell.terrain
+            || if is_box {
+                unit.place_kind != "holding-box"
+            } else {
+                !matches!(
+                    unit.place_kind.as_str(),
+                    "major-city" | "village" | "bir" | "oasis" | "feature"
+                )
+            }
             || unit.ammo_points > 40
             || unit.fuel_points > 60
             || unit.ammo_points == 0 && unit.fuel_points == 0
@@ -2201,7 +2286,8 @@ fn validate_hotseat_initial_supplies(
             inventory_id: unit.inventory_id,
             owner: unit.owner,
             kind: unit.kind,
-            location,
+            location: unit.location_id,
+            location_kind: unit.location_kind,
             place_id: unit.place_id,
             place_kind: unit.place_kind,
             terrain: unit.terrain,
@@ -2226,6 +2312,7 @@ fn validate_hotseat_initial_supplies(
             if sample.owner != supply.owner
                 || sample.kind != supply.kind
                 || sample.location != supply.location
+                || sample.location_kind != supply.location_kind
                 || sample.place_id != supply.place_id
                 || sample.place_kind != supply.place_kind
                 || sample.terrain != supply.terrain
@@ -2253,11 +2340,16 @@ fn validate_hotseat_initial_supplies(
         }
     }
 
-    let mut location_groups: BTreeMap<String, BTreeMap<String, Vec<&VerifiedInitialSupply>>> =
-        BTreeMap::new();
+    let mut location_groups: BTreeMap<
+        (String, String),
+        BTreeMap<String, Vec<&VerifiedInitialSupply>>,
+    > = BTreeMap::new();
     for supply in &supplies {
         location_groups
-            .entry(supply.location.as_str().to_owned())
+            .entry((
+                supply.location_kind().to_owned(),
+                supply.location().to_owned(),
+            ))
             .or_default()
             .entry(supply.source_pointer.clone())
             .or_default()
@@ -2278,6 +2370,18 @@ fn validate_hotseat_initial_supplies(
             return Err("starting-supply location has conflicting capacity facts".to_owned());
         }
         let count = groups.values().map(Vec::len).sum::<usize>();
+        if first.location_kind() == "holding-box" {
+            if groups.len() != 1
+                || count != 8
+                || groups.values().next().is_none_or(|group| group.len() != 8)
+                || first.location() != "tripoli"
+            {
+                return Err(
+                    "Tripoli opening supply must be one complete eight-counter group".to_owned(),
+                );
+            }
+            continue;
+        }
         if count > limit as usize {
             if groups.len() != 1 {
                 return Err("starting-supply location exceeds its verified unit limit".to_owned());
@@ -2374,6 +2478,7 @@ fn validate_hotseat_map_resolution(
         supplies
             .units
             .iter()
+            .filter(|supply| supply.location_kind.as_deref() != Some("holding-box"))
             .map(|supply| supply.location_id.clone()),
     );
     let mut cells = Vec::with_capacity(map.cells.len());
@@ -2827,8 +2932,12 @@ fn validate_hotseat_contract_document(
         && parsed.fixed_groups.is_some()
         && parsed.initial_unit_state_schema_version
             == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION)
-        && parsed.initial_supply_state_schema_version
-            == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
+        && parsed
+            .initial_supply_state_schema_version
+            .is_some_and(|version| {
+                version == LEGACY_HOTSEAT_V10_NAMED_SUPPLY_STATE_SCHEMA_VERSION
+                    || version == HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
+            })
         && parsed.conditional_opening_reserve_candidates.is_some()
         && parsed.first_line_truck_splits.is_some()
         && parsed.opening_headquarters.is_some()
