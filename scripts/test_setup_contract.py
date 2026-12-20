@@ -734,7 +734,35 @@ def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
         == "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-opening-hq-and-attachments.v10"
     )
     assert contract["initial_unit_state_schema_version"] == 1
-    assert contract["initial_supply_state_schema_version"] == 1
+    assert contract["initial_supply_state_schema_version"] == 2
+    _selection, record, source_document, source_bytes, bundle = fixture
+    hotseat_selection = setup_contract.HotseatSelection(
+        "scenario:fixture-a", "land-only"
+    )
+    mode_authority = setup_contract._validated_mode_authority(
+        hotseat_selection,
+        scenario_record=record,
+        source_document=source_document,
+        root=tmp_path,
+    )
+    legacy_v10_supply = setup_contract._legacy_hotseat_v10_supply_contract(contract)
+    assert legacy_v10_supply["schema_version"] == 10
+    assert legacy_v10_supply["initial_supply_state_schema_version"] == 1
+    assert (
+        setup_contract.verify_hotseat_contract(
+            legacy_v10_supply,
+            hotseat_selection,
+            scenario_record=record,
+            scenario_source_pin=SOURCE_PIN,
+            source_document=source_document,
+            source_bytes=source_bytes,
+            bundle_manifest=bundle,
+            mode_authority=mode_authority,
+            oa_records={},
+            root=tmp_path,
+        )
+        == legacy_v10_supply["contract_sha256"]
+    )
     assert contract["conditional_opening_reserve_candidates"] == []
     assert contract["first_line_truck_splits"] == {
         "schema_version": 1,
@@ -1614,7 +1642,7 @@ def test_hotseat_verifier_can_return_ephemeral_map_resolution(
         setup_contract,
         "_resolve_hotseat_initial_supplies",
         lambda _contract, _bundle, _root: {
-            "schema_version": 1,
+            "schema_version": 2,
             "scenario_id": expected["selection"]["scenario_id"],
             "mode": expected["selection"]["mode"],
             "contract_sha256": expected["contract_sha256"],
@@ -1660,7 +1688,7 @@ def test_hotseat_verifier_can_return_ephemeral_map_resolution(
     assert output["map"]["cells"] == cells
     assert output["initial_units"]["schema_version"] == 1
     assert output["initial_units"]["units"] == []
-    assert output["initial_supplies"]["schema_version"] == 1
+    assert output["initial_supplies"]["schema_version"] == 2
     assert output["initial_supplies"]["complete"] is False
     assert output["initial_supplies"]["units"] == []
     assert output["scheduled_opening_arrivals"]["supported"] is True

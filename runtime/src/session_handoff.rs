@@ -717,20 +717,22 @@ fn validate_initial_supplies(
     let contract = contract
         .and_then(Value::as_object)
         .ok_or_else(|| "initial supply requires a source-verified setup contract".to_owned())?;
+    let Some(supply_schema_version) = contract
+        .get("initial_supply_state_schema_version")
+        .and_then(Value::as_u64)
+    else {
+        return Err("initial supply requires the verified starting-stock schema".to_owned());
+    };
     if !matches!(
         contract.get("schema_version").and_then(Value::as_u64),
         Some(6..=10)
-    ) || contract
-        .get("initial_supply_state_schema_version")
-        .and_then(Value::as_u64)
-        != Some(1)
+    ) || !matches!(supply_schema_version, 1 | 2)
     {
         return Err("initial supply requires the verified starting-stock schema".to_owned());
     }
     let mut ids = BTreeSet::new();
-    let mut source_locations: BTreeMap<String, u32> = BTreeMap::new();
+    let mut source_groups: BTreeMap<String, (u32, BTreeSet<u32>)> = BTreeMap::new();
     for supply in supplies {
-        let location = supply.location().as_str();
         let expected_limit = if supply.place_kind() == "major-city" {
             5
         } else {
@@ -743,23 +745,82 @@ fn validate_initial_supplies(
             || supply.fuel_points() > 60
             || supply.ammo_points() == 0 && supply.fuel_points() == 0
             || supply.supply_limit() != expected_limit
+            || supply_schema_version == 1 && supply.source_group_count().is_some()
             || !supply.is_bound_to_contract(contract)
-            || !requirements.iter().any(|requirement| {
-                requirement.owner.as_str() == supply.owner()
-                    && requirement
-                        .allowed_values
-                        .iter()
-                        .any(|value| value.as_str() == location)
-            })
+            || !requirements
+                .iter()
+                .any(|requirement| requirement.owner.as_str() == supply.owner())
         {
             return Err(
                 "initial supply does not match a verified owner and map location".to_owned(),
             );
         }
-        let count = source_locations.entry(location.to_owned()).or_default();
-        *count += 1;
-        if *count > expected_limit {
-            return Err("initial supply exceeds the source-verified location limit".to_owned());
+        let group_count = supply.source_group_count().unwrap_or(1);
+        let group_index = supply.source_group_index().unwrap_or(1);
+        let source_group = source_groups
+            .entry(supply.source_pointer().to_owned())
+            .or_insert_with(|| (group_count, BTreeSet::new()));
+        if source_group.0 != group_count || !source_group.1.insert(group_index) {
+            return Err("initial supply source group is duplicated or inconsistent".to_owned());
+        }
+    }
+    for (pointer, (group_count, indexes)) in &source_groups {
+        if indexes.len() != *group_count as usize
+            || (1..=*group_count).any(|index| !indexes.contains(&index))
+        {
+            return Err(format!(
+                "initial supply source group {pointer} is incomplete"
+            ));
+        }
+    }
+
+    let mut location_groups: BTreeMap<String, BTreeMap<String, Vec<&VerifiedInitialSupply>>> =
+        BTreeMap::new();
+    for supply in supplies {
+        location_groups
+            .entry(supply.location().as_str().to_owned())
+            .or_default()
+            .entry(supply.source_pointer().to_owned())
+            .or_default()
+            .push(supply);
+    }
+    for groups in location_groups.into_values() {
+        let first = groups
+            .values()
+            .next()
+            .and_then(|group| group.first())
+            .ok_or_else(|| "initial supply location has no source group".to_owned())?;
+        let limit = first.supply_limit();
+        if groups
+            .values()
+            .flat_map(|group| group.iter())
+            .any(|supply| supply.supply_limit() != limit)
+        {
+            return Err("initial supply has conflicting location limits".to_owned());
+        }
+        let count = groups.values().map(Vec::len).sum::<usize>();
+        if count > limit as usize {
+            if groups.len() != 1 {
+                return Err("initial supply exceeds the source-verified location limit".to_owned());
+            }
+            let group = groups
+                .values()
+                .next()
+                .ok_or_else(|| "initial supply location has no source group".to_owned())?;
+            let allowed_forced_setup = group.first().is_some_and(|supply| {
+                supply.source_group_count().unwrap_or(1) as usize == group.len()
+                    && supply.source_group_count().unwrap_or(1) > limit
+                    && supply.forced_setup_rule() == Some("CNA1979:59.65")
+            });
+            if !allowed_forced_setup {
+                return Err("initial supply exceeds the source-verified location limit".to_owned());
+            }
+        } else if groups
+            .values()
+            .flat_map(|group| group.iter())
+            .any(|supply| supply.forced_setup_rule().is_some())
+        {
+            return Err("initial supply forced-setup rule is not required".to_owned());
         }
     }
     Ok(())
@@ -2822,7 +2883,7 @@ fn validate_hotseat_setup_contract(
             .is_some()
         && object.get("first_line_truck_splits").is_some()
         && object.get("opening_headquarters").is_some();
-    let is_current = schema_version == Some(10)
+    let is_v10_legacy_supply = schema_version == Some(10)
         && object.get("contract_kind").and_then(Value::as_str)
             == Some(
                 "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-opening-hq-and-attachments.v10",
@@ -2836,6 +2897,26 @@ fn validate_hotseat_setup_contract(
             .get("initial_supply_state_schema_version")
             .and_then(Value::as_u64)
             == Some(1)
+        && object
+            .get("conditional_opening_reserve_candidates")
+            .and_then(Value::as_array)
+            .is_some()
+        && object.get("first_line_truck_splits").is_some()
+        && object.get("opening_headquarters").is_some();
+    let is_current = schema_version == Some(10)
+        && object.get("contract_kind").and_then(Value::as_str)
+            == Some(
+                "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-opening-hq-and-attachments.v10",
+            )
+        && object.contains_key("fixed_groups")
+        && object
+            .get("initial_unit_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(1)
+        && object
+            .get("initial_supply_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(2)
         && object
             .get("conditional_opening_reserve_candidates")
             .and_then(Value::as_array)
@@ -2940,7 +3021,7 @@ fn validate_hotseat_setup_contract(
         "coverage",
         "contract_sha256",
     ];
-    let expected_keys: &[&str] = if is_current || is_v9_legacy {
+    let expected_keys: &[&str] = if is_current || is_v10_legacy_supply || is_v9_legacy {
         &v9_keys
     } else if is_v8_legacy {
         &v8_keys
@@ -2961,6 +3042,7 @@ fn validate_hotseat_setup_contract(
         || is_v7_legacy
         || is_v8_legacy
         || is_v9_legacy
+        || is_v10_legacy_supply
         || is_current;
     if !(is_legacy || has_groups)
         || object.len() != expected_keys.len()
@@ -3266,7 +3348,7 @@ fn validate_hotseat_setup_contract(
                     .get("ignored_fields")
                     .and_then(Value::as_array)
                     .ok_or_else(|| "hotseat fixed-group ignored fields are malformed".to_owned())?;
-                let attachments = if is_current {
+                let attachments = if is_current || is_v10_legacy_supply {
                     Some(
                         item.get("attachments")
                             .and_then(Value::as_array)
@@ -3282,7 +3364,12 @@ fn validate_hotseat_setup_contract(
                     }
                     None
                 };
-                if item.len() != if is_current { 7 } else { 6 }
+                if item.len()
+                    != if is_current || is_v10_legacy_supply {
+                        7
+                    } else {
+                        6
+                    }
                     || id != expected_id
                     || owner != side
                     || pointer != expected_pointer
@@ -3394,7 +3481,7 @@ fn validate_hotseat_setup_contract(
         }
     }
 
-    if is_current || is_v9_legacy {
+    if is_current || is_v10_legacy_supply || is_v9_legacy {
         let split_projection = object
             .get("first_line_truck_splits")
             .and_then(Value::as_object)

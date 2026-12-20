@@ -561,6 +561,12 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
                 .to_owned(),
         );
     }
+    expected_locations.extend(
+        selection
+            .initial_supplies
+            .iter()
+            .map(|supply| supply["location_id"].as_str().unwrap().to_owned()),
+    );
     assert_eq!(selection.scenario, "scenario:grazianis-offensive");
     assert_eq!(selection.mode, "land-only");
     assert_eq!(selection.conditional_reserve_candidates.len(), 1);
@@ -743,12 +749,72 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         initial_supplies.as_slice(),
         expected_initial_supplies.as_slice()
     );
-    assert_eq!(initial_supplies.len(), 1);
+    assert_eq!(initial_supplies.len(), 6);
     assert_eq!(
         initial_supplies,
         snapshot["state"]["policy"]["initial_supplies"]
             .as_array()
             .expect("current state carries the same immutable opening stock")
+    );
+    let mut legacy_v10_contract = contract_document.clone();
+    legacy_v10_contract["initial_supply_state_schema_version"] = Value::from(1);
+    legacy_v10_contract
+        .as_object_mut()
+        .expect("legacy contract is an object")
+        .remove("contract_sha256");
+    let legacy_digest = canonical_state_hash(&legacy_v10_contract)
+        .expect("hash legacy v10 contract")
+        .strip_prefix("sha256:")
+        .expect("canonical digest prefix")
+        .to_owned();
+    legacy_v10_contract["contract_sha256"] = Value::String(legacy_digest);
+    let legacy_contract_path = temporary.path().join("legacy-v10-hotseat.json");
+    fs::write(
+        &legacy_contract_path,
+        serde_json::to_vec_pretty(&legacy_v10_contract).expect("encode legacy v10 contract"),
+    )
+    .expect("write legacy v10 contract");
+    let legacy_save = temporary.path().join("legacy-v10-single-supply-session");
+    let legacy_init = invoke_hotseat(
+        &legacy_save,
+        &legacy_contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(
+        &legacy_init,
+        "initialize a previously supported v10 contract",
+    );
+    let legacy_snapshot = capture_tree(&legacy_save).expect("capture legacy v10 save");
+    let legacy_json: Value = serde_json::from_slice(
+        legacy_snapshot
+            .iter()
+            .find(|(path, _)| path.file_name().is_some_and(|name| name == "snapshot.json"))
+            .map(|(_, bytes)| bytes.as_slice())
+            .expect("legacy save snapshot"),
+    )
+    .expect("parse legacy snapshot");
+    assert_eq!(
+        legacy_json["initial_state"]["policy"]["initial_supplies"]
+            .as_array()
+            .expect("legacy source stock")
+            .len(),
+        1
+    );
+    assert!(String::from_utf8_lossy(&legacy_init.stdout).contains("start_eligible=false"));
+    let legacy_reopened = invoke_hotseat(
+        &legacy_save,
+        &legacy_contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(&legacy_reopened, "reopen a previously supported v10 save");
+    assert_eq!(
+        capture_tree(&legacy_save).expect("capture read-only legacy reopen"),
+        legacy_snapshot,
+        "legacy v10 supply interpretation must remain unchanged on reopen"
     );
     let persisted_reserves =
         snapshot["initial_state"]["policy"]["conditional_opening_reserve_candidates"]
@@ -1019,6 +1085,42 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         duplicate_supply_before,
         "duplicate opening stock must fail without rewriting the saved bytes"
     );
+    let extra_mersa_supply_save = temporary.path().join("extra-mersa-opening-supply");
+    let extra_mersa_supply_before = copy_with_snapshot_mutation(
+        &initial_bytes,
+        &snapshot_relative,
+        &extra_mersa_supply_save,
+        |forged| {
+            let existing = forged["initial_state"]["policy"]["initial_supplies"]
+                .as_array()
+                .expect("opening supply records")
+                .iter()
+                .find(|supply| supply["location"] == "D3714")
+                .expect("Mersa Matruh supply group");
+            let mut sixth = existing.clone();
+            sixth["inventory_id"] = Value::String("starting-supply-cw-replaces-0-6".to_owned());
+            sixth["source_group_index"] = Value::from(6);
+            for policy_path in ["initial_state", "state"] {
+                forged[policy_path]["policy"]["initial_supplies"]
+                    .as_array_mut()
+                    .expect("persisted supply records")
+                    .push(sixth.clone());
+            }
+        },
+    );
+    let extra_mersa_supply = invoke_hotseat(
+        &extra_mersa_supply_save,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert!(!extra_mersa_supply.status.success());
+    assert_eq!(
+        capture_tree(&extra_mersa_supply_save).expect("capture after sixth Mersa unit rejection"),
+        extra_mersa_supply_before,
+        "a sixth Mersa unit must be rejected without rewriting the save"
+    );
     let wrong_owner_save = temporary.path().join("wrong-owner-initial-supply");
     let wrong_owner_before = copy_with_snapshot_mutation(
         &initial_bytes,
@@ -1093,6 +1195,53 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         .expect("typed stock location is in the verified map");
     assert_eq!(stock_cell.terrain(), stock["terrain"].as_str().unwrap());
     assert_eq!(stock["supply_limit"].as_u64(), Some(3));
+    let mersa_supplies = initial_supplies
+        .iter()
+        .filter(|supply| supply["location"] == "D3714")
+        .collect::<Vec<_>>();
+    assert_eq!(mersa_supplies.len(), 5);
+    let mersa_source =
+        &scenario_source["abstractions"]["air_and_logistics"]["replaces"]["cw"]["supply"][0];
+    assert_eq!(mersa_source["placement"]["place"], "mersa-matruh");
+    assert_eq!(mersa_source["kind"], "supply-unit");
+    assert_eq!(mersa_source["count"], 5);
+    assert_eq!(mersa_source["ammo"], 40);
+    assert_eq!(mersa_source["fuel"], 60);
+    for (ordinal, supply) in mersa_supplies.iter().enumerate() {
+        assert_eq!(
+            supply["inventory_id"],
+            format!("starting-supply-cw-replaces-0-{}", ordinal + 1)
+        );
+        assert_eq!(supply["owner"], "cw");
+        assert_eq!(supply["kind"], "regular-supply-unit");
+        assert_eq!(supply["place_id"], "mersa-matruh");
+        assert_eq!(supply["place_kind"], "village");
+        assert_eq!(supply["location"], "D3714");
+        assert_eq!(supply["ammo_points"], 40);
+        assert_eq!(supply["fuel_points"], 60);
+        assert_eq!(supply["supply_limit"], 3);
+        assert_eq!(
+            supply["source_pointer"],
+            "/abstractions/air_and_logistics/replaces/cw/supply/0"
+        );
+        assert_eq!(supply["source_group_count"], 5);
+        assert_eq!(supply["source_group_index"], ordinal as u64 + 1);
+        assert_eq!(supply["forced_setup_rule"], "CNA1979:59.65");
+    }
+    let mersa_place = places["places"]
+        .as_array()
+        .expect("named places")
+        .iter()
+        .find(|place| place["id"] == "mersa-matruh")
+        .expect("Mersa Matruh is a pinned named place");
+    assert_eq!(mersa_place["hex"], "D3714");
+    assert_eq!(mersa_place["kind"], "village");
+    let mersa_cell = verified_contract
+        .map_cells()
+        .iter()
+        .find(|cell| cell.id().as_str() == "D3714")
+        .expect("Mersa Matruh is a cell in the verified map");
+    assert_eq!(mersa_cell.terrain(), "clear");
     let mut saw_understrength = false;
     for unit in initial_units {
         let unit_id = unit["state"]["runtime_id"]
@@ -4623,7 +4772,7 @@ fn produce_public_hotseat(
         if initial_supplies.is_empty() || conditional_reserve_candidates.is_empty() {
             continue;
         }
-        assert_eq!(initial_supplies.len(), 1);
+        assert_eq!(initial_supplies.len(), 6);
         let mut requirements = Vec::new();
         for side in ["axis", "cw"] {
             for requirement in contract["side_inputs"][side]["requirements"]
