@@ -213,7 +213,7 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     clock_cases = {"5.1", "5.2"}
     opening_initiative_cases = {"7.11", "60.6"}
     partially_implemented = (
-        clock_cases | opening_initiative_cases | {"32.11", "59.2", "59.65"}
+        clock_cases | opening_initiative_cases | {"32.11", "59.2", "59.65", "60.92"}
     )
     assert {
         case
