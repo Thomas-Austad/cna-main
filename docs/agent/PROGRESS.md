@@ -1,5 +1,12 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-20 (P07-02/#86 Axis fixed named-city opening stock)
+
+- Baseline public `main`: `423868451d2d171073032f5044614ca95a6c1f5a`; `origin/main` matched before edits. The Graziani's Offensive Land-only source-bound initial-supply resolver now materializes the three directly authored, fully specified Axis city groups at Tobruk, Bardia, and Benghazi. Each supply unit keeps its own stable inventory ID, source-row pointer, exact load, location and bundle-bound source/map provenance. They are below the ordinary major-city limit; no forced-overfill exception is used.
+- The compiled contract remains partial and Start-ineligible. The owner view shows only that side's typed starting stocks. Derna (missing ammunition), the Tripoli box, ranged dumps, dummies, and other stock rows stay unresolved. Previous v10 supply schema 2 contracts continue to reopen with their prior six Commonwealth units only; schema 3 is required for the Axis additions.
+- Focused compiled real-source acceptance passed: `compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle`. It checks 12 unique opening stocks (six per side), all three Axis groups and exact map/load data, separate-process reopen, owner-only stock visibility, unchanged save bytes after wrong-location/wrong-owner/duplicate tampering, legacy v10 schema-2 reopening without new Axis stock, and Start still blocked. Python setup-contract tests passed **32**; Rust Clippy with warnings denied, Rust formatting, Ruff, pinned-source verification, traceability and rights-inventory checks passed.
+- Evidence: `docs/evidence/P07-02-axis-named-city-starting-supply-2026-12-20.md`. Exact-SHA Windows/Ubuntu CI is the remaining publication check; this is not complete opening supply, full setup, or a playable-turn claim.
+
 ## Current checkpoint — 2026-12-20 (P07-01/#86 + P07-03/#88 player supply choice handoff)
 
 - Baseline public `main`: `b0a355c235b1498f89bd3650a2485f09fec4930a`. The compiled owner view now exposes the verified together-supply group options and saved choice in v10; a v3 local command file is revalidated against the selected side, verified contract and current save generation and applied through the existing command transaction.

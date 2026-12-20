@@ -744,7 +744,7 @@ fn validate_initial_supplies(
     if !matches!(
         contract.get("schema_version").and_then(Value::as_u64),
         Some(6..=10)
-    ) || !matches!(supply_schema_version, 1 | 2)
+    ) || !matches!(supply_schema_version, 1..=3)
     {
         return Err("initial supply requires the verified starting-stock schema".to_owned());
     }
@@ -3153,7 +3153,8 @@ fn validate_hotseat_setup_contract(
             .and_then(Value::as_array)
             .is_some()
         && object.get("first_line_truck_splits").is_some()
-        && object.get("opening_headquarters").is_some();
+        && object.get("opening_headquarters").is_some()
+        && !object.contains_key("player_supply_groups");
     let is_v10_legacy_supply = schema_version == Some(10)
         && object.get("contract_kind").and_then(Value::as_str)
             == Some(
@@ -3194,8 +3195,28 @@ fn validate_hotseat_setup_contract(
             .and_then(Value::as_array)
             .is_some()
         && object.get("first_line_truck_splits").is_some()
+        && object.get("opening_headquarters").is_some();
+    let is_v10_legacy_player_supply_groups = schema_version == Some(10)
+        && object.get("contract_kind").and_then(Value::as_str)
+            == Some(
+                "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-opening-hq-and-attachments.v10",
+            )
+        && object.contains_key("fixed_groups")
+        && object
+            .get("initial_unit_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(1)
+        && object
+            .get("initial_supply_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(2)
+        && object
+            .get("conditional_opening_reserve_candidates")
+            .and_then(Value::as_array)
+            .is_some()
+        && object.get("first_line_truck_splits").is_some()
         && object.get("opening_headquarters").is_some()
-        && !object.contains_key("player_supply_groups");
+        && object.contains_key("player_supply_groups");
     let is_v10_legacy = is_v10_legacy_supply || is_v10_legacy_player_supply;
     let is_current = schema_version == Some(10)
         && object.get("contract_kind").and_then(Value::as_str)
@@ -3210,7 +3231,7 @@ fn validate_hotseat_setup_contract(
         && object
             .get("initial_supply_state_schema_version")
             .and_then(Value::as_u64)
-            == Some(2)
+            == Some(3)
         && object
             .get("conditional_opening_reserve_candidates")
             .and_then(Value::as_array)
@@ -3334,7 +3355,7 @@ fn validate_hotseat_setup_contract(
         "coverage",
         "contract_sha256",
     ];
-    let expected_keys: &[&str] = if is_current {
+    let expected_keys: &[&str] = if is_current || is_v10_legacy_player_supply_groups {
         &v10_keys
     } else if is_v10_legacy || is_v9_legacy {
         &v9_keys
@@ -3358,6 +3379,7 @@ fn validate_hotseat_setup_contract(
         || is_v8_legacy
         || is_v9_legacy
         || is_v10_legacy
+        || is_v10_legacy_player_supply_groups
         || is_current;
     if !(is_legacy || has_groups)
         || object.len() != expected_keys.len()
@@ -3890,7 +3912,7 @@ fn validate_hotseat_setup_contract(
         }
     }
 
-    if is_current {
+    if is_current || is_v10_legacy_player_supply_groups {
         let projection = object
             .get("player_supply_groups")
             .and_then(Value::as_object)

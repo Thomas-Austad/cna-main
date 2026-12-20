@@ -734,7 +734,7 @@ def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
         == "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-opening-hq-and-attachments.v10"
     )
     assert contract["initial_unit_state_schema_version"] == 1
-    assert contract["initial_supply_state_schema_version"] == 2
+    assert contract["initial_supply_state_schema_version"] == 3
     _selection, record, source_document, source_bytes, bundle = fixture
     hotseat_selection = setup_contract.HotseatSelection(
         "scenario:fixture-a", "land-only"
@@ -1492,6 +1492,116 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     )
 
 
+def test_hotseat_initial_supply_v3_resolves_only_fixed_axis_city_rows(
+    tmp_path: Path,
+) -> None:
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    contract, bundle = setup_contract._produce_hotseat_from_project(selection)
+    resolution = setup_contract._resolve_hotseat_initial_supplies(
+        contract, bundle, setup_contract.ROOT
+    )
+    assert resolution["schema_version"] == 3
+    assert resolution["complete"] is False
+
+    scenario = json.loads(
+        (
+            setup_contract.ROOT / "vendor/cna/data/scenarios/grazianis-offensive.json"
+        ).read_text(encoding="utf-8")
+    )
+    axis_rows = scenario["abstractions"]["air_and_logistics"]["replaces"]["axis"][
+        "supply"
+    ]
+    places_document = json.loads(
+        (setup_contract.ROOT / "vendor/cna/data/map/places.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    places = {place["id"]: place for place in places_document["places"]}
+    map_document = json.loads(
+        (setup_contract.ROOT / "vendor/cna/data/map/hexes.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    map_cells = {cell["id"]: cell for cell in map_document["hexes"]}
+    fixed_place_ids = {"tobruk", "bardia", "benghazi"}
+    expected_rows = [
+        (index, row)
+        for index, row in enumerate(axis_rows)
+        if isinstance(row.get("placement"), dict)
+        and set(row["placement"]) == {"place"}
+        and row["placement"].get("place") in fixed_place_ids
+    ]
+    assert {
+        row["placement"]["place"] for _index, row in expected_rows
+    } == fixed_place_ids
+    assert all(
+        len([row for _i, row in expected_rows if row["placement"]["place"] == place_id])
+        == 1
+        for place_id in fixed_place_ids
+    )
+
+    axis_units = [unit for unit in resolution["units"] if unit["owner"] == "axis"]
+    expected_ids: set[str] = set()
+    expected_by_place: dict[str, tuple[int, dict[str, Any], str]] = {}
+    for source_index, row in expected_rows:
+        place_id = row["placement"]["place"]
+        assert set(row) == {"placement", "kind", "count", "ammo", "fuel"}
+        assert row["kind"] == "supply-unit"
+        place = places[place_id]
+        assert place["kind"] == "major-city"
+        location = place["hex"]
+        cell = map_cells[location]
+        assert cell["id"] == location
+        assert cell["sheet"] == location[0]
+        assert cell["terrain"] == "major-city"
+        assert cell["settlement"] == "major-city"
+        assert row["count"] <= 5
+        expected_by_place[place_id] = (source_index, row, location)
+        for group_index in range(1, row["count"] + 1):
+            expected_ids.add(
+                f"starting-supply-axis-replaces-{source_index}-{group_index}"
+            )
+
+    assert len(axis_units) == len(expected_ids)
+    assert {unit["inventory_id"] for unit in axis_units} == expected_ids
+    for place_id, (source_index, row, location) in expected_by_place.items():
+        pointer = f"/abstractions/air_and_logistics/replaces/axis/supply/{source_index}"
+        supplies = [unit for unit in axis_units if unit["source_pointer"] == pointer]
+        assert len(supplies) == row["count"]
+        for group_index, supply in enumerate(supplies, start=1):
+            assert supply["inventory_id"] == (
+                f"starting-supply-axis-replaces-{source_index}-{group_index}"
+            )
+            assert supply["owner"] == "axis"
+            assert supply["kind"] == "regular-supply-unit"
+            assert supply["location_id"] == location
+            assert supply["place_id"] == place_id
+            assert supply["place_kind"] == "major-city"
+            assert supply["terrain"] == map_cells[location]["terrain"]
+            assert supply["ammo_points"] == row["ammo"]
+            assert supply["fuel_points"] == row["fuel"]
+            assert supply["supply_limit"] == 5
+            assert supply["source_pointer"] == pointer
+            assert "forced_setup_rule" not in supply
+            if row["count"] > 1:
+                assert supply["source_group_count"] == row["count"]
+                assert supply["source_group_index"] == group_index
+
+    legacy_v10 = copy.deepcopy(contract)
+    legacy_v10["initial_supply_state_schema_version"] = (
+        setup_contract.LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
+    )
+    _reseal(legacy_v10)
+    legacy_resolution = setup_contract._resolve_hotseat_initial_supplies(
+        legacy_v10, bundle, setup_contract.ROOT
+    )
+    assert legacy_resolution["schema_version"] == 2
+    assert not any(unit["owner"] == "axis" for unit in legacy_resolution["units"])
+    assert sum(unit["owner"] == "cw" for unit in legacy_resolution["units"]) == 6
+
+
 def test_hotseat_player_supply_group_options_exclude_fixed_capacity_conflicts(
     tmp_path: Path,
 ) -> None:
@@ -1824,7 +1934,7 @@ def test_hotseat_verifier_can_return_ephemeral_map_resolution(
         setup_contract,
         "_resolve_hotseat_initial_supplies",
         lambda _contract, _bundle, _root: {
-            "schema_version": 2,
+            "schema_version": 3,
             "scenario_id": expected["selection"]["scenario_id"],
             "mode": expected["selection"]["mode"],
             "contract_sha256": expected["contract_sha256"],
@@ -1870,7 +1980,7 @@ def test_hotseat_verifier_can_return_ephemeral_map_resolution(
     assert output["map"]["cells"] == cells
     assert output["initial_units"]["schema_version"] == 1
     assert output["initial_units"]["units"] == []
-    assert output["initial_supplies"]["schema_version"] == 2
+    assert output["initial_supplies"]["schema_version"] == 3
     assert output["initial_supplies"]["complete"] is False
     assert output["initial_supplies"]["units"] == []
     assert output["scheduled_opening_arrivals"]["supported"] is True

@@ -765,7 +765,112 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         initial_supplies.as_slice(),
         expected_initial_supplies.as_slice()
     );
-    assert_eq!(initial_supplies.len(), 6);
+    assert_eq!(initial_supplies.len(), 12);
+    let axis_supplies = initial_supplies
+        .iter()
+        .filter(|supply| supply["owner"] == "axis")
+        .collect::<Vec<_>>();
+    let cw_supplies = initial_supplies
+        .iter()
+        .filter(|supply| supply["owner"] == "cw")
+        .collect::<Vec<_>>();
+    assert_eq!(axis_supplies.len(), 6);
+    assert_eq!(cw_supplies.len(), 6);
+    assert_eq!(
+        initial_supplies
+            .iter()
+            .map(|supply| supply["inventory_id"].as_str().unwrap())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        initial_supplies.len(),
+        "source-derived Axis and Commonwealth stock has no duplicate counters"
+    );
+    let scenario_source_for_axis: Value = serde_json::from_slice(
+        &fs::read(root.join("vendor/cna/data/scenarios/grazianis-offensive.json"))
+            .expect("read pinned Axis supply source"),
+    )
+    .expect("parse pinned Axis supply source");
+    let axis_rows =
+        scenario_source_for_axis["abstractions"]["air_and_logistics"]["replaces"]["axis"]["supply"]
+            .as_array()
+            .expect("pinned Axis supply rows");
+    let axis_places: Value = serde_json::from_slice(
+        &fs::read(root.join("vendor/cna/data/map/places.json")).expect("read pinned named places"),
+    )
+    .expect("parse pinned named places");
+    let expected_axis_place_ids = std::collections::BTreeSet::from([
+        "tobruk".to_owned(),
+        "bardia".to_owned(),
+        "benghazi".to_owned(),
+    ]);
+    let actual_axis_place_ids = axis_supplies
+        .iter()
+        .map(|supply| supply["place_id"].as_str().unwrap().to_owned())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(actual_axis_place_ids, expected_axis_place_ids);
+    let expected_axis_stocks = std::collections::BTreeMap::from([
+        ("bardia", ("C4321", 2_u64, 10_u64, 40_u64)),
+        ("benghazi", ("A4827", 1_u64, 10_u64, 10_u64)),
+        ("tobruk", ("C4807", 3_u64, 15_u64, 50_u64)),
+    ]);
+    for (place_id, (location, count, ammo, fuel)) in expected_axis_stocks {
+        let group = axis_supplies
+            .iter()
+            .filter(|supply| supply["place_id"] == place_id)
+            .collect::<Vec<_>>();
+        assert_eq!(group.len(), count as usize);
+        assert!(group.iter().all(|supply| {
+            supply["location"] == location
+                && supply["ammo_points"] == ammo
+                && supply["fuel_points"] == fuel
+        }));
+    }
+    for (source_index, row) in axis_rows.iter().enumerate() {
+        let Some(place_id) = row["placement"]["place"].as_str() else {
+            continue;
+        };
+        if !actual_axis_place_ids.contains(place_id) {
+            continue;
+        }
+        let place = axis_places["places"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|place| place["id"] == place_id)
+            .expect("source-fixed Axis place has a pinned map identity");
+        let location = place["hex"].as_str().unwrap();
+        assert_eq!(place["kind"], "major-city");
+        let source_pointer =
+            format!("/abstractions/air_and_logistics/replaces/axis/supply/{source_index}");
+        let typed_group = axis_supplies
+            .iter()
+            .filter(|supply| supply["source_pointer"] == source_pointer)
+            .collect::<Vec<_>>();
+        assert_eq!(typed_group.len(), row["count"].as_u64().unwrap() as usize);
+        for (ordinal, supply) in typed_group.iter().enumerate() {
+            assert_eq!(
+                supply["inventory_id"],
+                format!(
+                    "starting-supply-axis-replaces-{source_index}-{}",
+                    ordinal + 1
+                )
+            );
+            assert_eq!(supply["owner"], "axis");
+            assert_eq!(supply["kind"], "regular-supply-unit");
+            assert_eq!(supply["location"], location);
+            assert_eq!(supply["place_id"], place_id);
+            assert_eq!(supply["place_kind"], place["kind"]);
+            assert_eq!(supply["ammo_points"], row["ammo"]);
+            assert_eq!(supply["fuel_points"], row["fuel"]);
+            assert_eq!(supply["supply_limit"], 5);
+            assert_eq!(supply["source_pointer"], source_pointer);
+            assert!(supply.get("forced_setup_rule").is_none());
+            if row["count"].as_u64().unwrap() > 1 {
+                assert_eq!(supply["source_group_count"], row["count"]);
+                assert_eq!(supply["source_group_index"], ordinal as u64 + 1);
+            }
+        }
+    }
     assert_eq!(
         initial_supplies,
         snapshot["state"]["policy"]["initial_supplies"]
@@ -835,6 +940,75 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         capture_tree(&legacy_save).expect("capture read-only legacy reopen"),
         legacy_snapshot,
         "legacy v10 supply interpretation must remain unchanged on reopen"
+    );
+    let mut legacy_v10_player_supply_contract = contract_document.clone();
+    legacy_v10_player_supply_contract["initial_supply_state_schema_version"] = Value::from(2);
+    legacy_v10_player_supply_contract
+        .as_object_mut()
+        .expect("legacy v10 player-supply contract is an object")
+        .remove("contract_sha256");
+    let legacy_v10_player_supply_digest = canonical_state_hash(&legacy_v10_player_supply_contract)
+        .expect("hash legacy v10 player-supply contract")
+        .strip_prefix("sha256:")
+        .expect("canonical digest prefix")
+        .to_owned();
+    legacy_v10_player_supply_contract["contract_sha256"] =
+        Value::String(legacy_v10_player_supply_digest);
+    let legacy_v10_player_supply_path = temporary.path().join("legacy-v10-player-supply.json");
+    fs::write(
+        &legacy_v10_player_supply_path,
+        serde_json::to_vec_pretty(&legacy_v10_player_supply_contract)
+            .expect("encode legacy v10 player-supply contract"),
+    )
+    .expect("write legacy v10 player-supply contract");
+    let legacy_v10_player_supply_save = temporary.path().join("legacy-v10-player-supply-session");
+    let legacy_v10_player_supply_init = invoke_hotseat(
+        &legacy_v10_player_supply_save,
+        &legacy_v10_player_supply_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(
+        &legacy_v10_player_supply_init,
+        "initialize the previous v10 supply schema without adding Axis stock",
+    );
+    let legacy_v10_player_supply_snapshot =
+        capture_tree(&legacy_v10_player_supply_save).expect("capture previous v10 supply save");
+    let legacy_v10_player_supply_json: Value = serde_json::from_slice(
+        legacy_v10_player_supply_snapshot
+            .iter()
+            .find(|(path, _)| path.file_name().is_some_and(|name| name == "snapshot.json"))
+            .map(|(_, bytes)| bytes.as_slice())
+            .expect("previous v10 save snapshot"),
+    )
+    .expect("parse previous v10 supply save");
+    let legacy_v10_stocks =
+        legacy_v10_player_supply_json["initial_state"]["policy"]["initial_supplies"]
+            .as_array()
+            .expect("previous v10 immutable supply state");
+    assert_eq!(legacy_v10_stocks.len(), 6);
+    assert!(
+        legacy_v10_stocks
+            .iter()
+            .all(|supply| supply["owner"] == "cw")
+    );
+    assert!(!legacy_v10_player_supply_init.stdout.is_empty());
+    let legacy_v10_player_supply_reopened = invoke_hotseat(
+        &legacy_v10_player_supply_save,
+        &legacy_v10_player_supply_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(
+        &legacy_v10_player_supply_reopened,
+        "reopen the previous v10 supply schema without materializing newer Axis stock",
+    );
+    assert_eq!(
+        capture_tree(&legacy_v10_player_supply_save).expect("capture legacy v10 replay"),
+        legacy_v10_player_supply_snapshot,
+        "replay of schema v10 supply v2 must not silently add Axis stock"
     );
     let persisted_reserves =
         snapshot["initial_state"]["policy"]["conditional_opening_reserve_candidates"]
@@ -1037,20 +1211,20 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         "a changed reserve branch cannot rewrite the save"
     );
     fs::write(&contract_path, contract_bytes).expect("restore verified reserve contract");
-    let tampered_supply_save = temporary.path().join("tampered-initial-supply");
+    let axis_supply_index = initial_supplies
+        .iter()
+        .position(|supply| supply["owner"] == "axis")
+        .expect("source-derived Axis starting stock");
+    let tampered_supply_save = temporary.path().join("tampered-initial-supply-location");
     let tampered_supply_before = copy_with_snapshot_mutation(
         &initial_bytes,
         &snapshot_relative,
         &tampered_supply_save,
         |forged| {
-            let initial_fuel =
-                &mut forged["initial_state"]["policy"]["initial_supplies"][0]["fuel_points"];
-            let changed = initial_fuel
-                .as_u64()
-                .expect("supply fuel is numeric")
-                .saturating_sub(1);
-            *initial_fuel = Value::from(changed);
-            forged["state"]["policy"]["initial_supplies"][0]["fuel_points"] = Value::from(changed);
+            forged["initial_state"]["policy"]["initial_supplies"][axis_supply_index]["location"] =
+                Value::String("A0001".to_owned());
+            forged["state"]["policy"]["initial_supplies"][axis_supply_index]["location"] =
+                Value::String("A0001".to_owned());
         },
     );
     let conflicting_supply = invoke_hotseat(
@@ -1069,20 +1243,20 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         tampered_supply_before,
         "altered opening stock must fail without rewriting the saved bytes"
     );
-    let duplicate_supply_save = temporary.path().join("duplicated-initial-supply");
+    let duplicate_supply_save = temporary.path().join("duplicated-axis-initial-supply");
     let duplicate_supply_before = copy_with_snapshot_mutation(
         &initial_bytes,
         &snapshot_relative,
         &duplicate_supply_save,
         |forged| {
             let initial_policy = &mut forged["initial_state"]["policy"];
-            let stock = initial_policy["initial_supplies"][0].clone();
+            let stock = initial_policy["initial_supplies"][axis_supply_index].clone();
             initial_policy["initial_supplies"]
                 .as_array_mut()
                 .expect("initial policy opening stock list")
                 .push(stock);
             let current_policy = &mut forged["state"]["policy"];
-            let stock = current_policy["initial_supplies"][0].clone();
+            let stock = current_policy["initial_supplies"][axis_supply_index].clone();
             current_policy["initial_supplies"]
                 .as_array_mut()
                 .expect("current policy opening stock list")
@@ -1141,19 +1315,20 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         extra_mersa_supply_before,
         "a sixth Mersa unit must be rejected without rewriting the save"
     );
-    let wrong_owner_save = temporary.path().join("wrong-owner-initial-supply");
+    let wrong_owner_save = temporary.path().join("wrong-owner-axis-initial-supply");
     let wrong_owner_before = copy_with_snapshot_mutation(
         &initial_bytes,
         &snapshot_relative,
         &wrong_owner_save,
         |forged| {
-            let actual_owner = forged["initial_state"]["policy"]["initial_supplies"][0]["owner"]
+            let actual_owner = forged["initial_state"]["policy"]["initial_supplies"]
+                [axis_supply_index]["owner"]
                 .as_str()
                 .expect("source-derived supply owner");
             let wrong_owner = if actual_owner == "cw" { "axis" } else { "cw" };
-            forged["initial_state"]["policy"]["initial_supplies"][0]["owner"] =
+            forged["initial_state"]["policy"]["initial_supplies"][axis_supply_index]["owner"] =
                 Value::String(wrong_owner.to_owned());
-            forged["state"]["policy"]["initial_supplies"][0]["owner"] =
+            forged["state"]["policy"]["initial_supplies"][axis_supply_index]["owner"] =
                 Value::String(wrong_owner.to_owned());
         },
     );
@@ -5287,7 +5462,12 @@ fn produce_public_hotseat(
         if initial_supplies.is_empty() || conditional_reserve_candidates.is_empty() {
             continue;
         }
-        assert_eq!(initial_supplies.len(), 6);
+        let expected_supply_count = if scenario_id == "scenario:grazianis-offensive" {
+            12
+        } else {
+            6
+        };
+        assert_eq!(initial_supplies.len(), expected_supply_count);
         let mut requirements = Vec::new();
         for side in ["axis", "cw"] {
             for requirement in contract["side_inputs"][side]["requirements"]

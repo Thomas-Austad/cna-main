@@ -48,8 +48,9 @@ SELECTION_CONTRACT_KIND = "cna.setup.direct-fixed-single-unit-selection.v2"
 HOTSEAT_CONTRACT_SCHEMA_VERSION = 10
 HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-opening-hq-and-attachments.v10"
 HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION = 1
-HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 2
+HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 3
 LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 1
+LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 2
 HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION = 1
 HOTSEAT_FIRST_LINE_TRUCK_SPLIT_SCHEMA_VERSION = 1
 HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 2
@@ -1717,6 +1718,9 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    legacy_v10_player_supply = _legacy_hotseat_v10_player_supply_contract(expected)
+    if contract == legacy_v10_player_supply:
+        return legacy_v10_player_supply["contract_sha256"]
     legacy_v10 = _legacy_hotseat_v10_without_player_supply_groups(expected)
     if contract == legacy_v10:
         return legacy_v10["contract_sha256"]
@@ -1760,12 +1764,36 @@ def _legacy_hotseat_v10_supply_contract(current: dict[str, Any]) -> dict[str, An
     return legacy
 
 
+def _legacy_hotseat_v10_player_supply_contract(
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """Reconstruct the v10 player-choice contract before fixed Axis stock v3."""
+    if (
+        current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v10")
+    legacy = copy.deepcopy(
+        {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    legacy["initial_supply_state_schema_version"] = (
+        LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
+    )
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
 def _legacy_hotseat_v10_without_player_supply_groups(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct the pre-choice v10 contract without changing its policy."""
     legacy = copy.deepcopy(
         {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    legacy["initial_supply_state_schema_version"] = (
+        LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
     )
     legacy.pop("player_supply_groups", None)
     legacy["contract_sha256"] = content_bundle._sha256(
@@ -3085,12 +3113,23 @@ def _resolve_hotseat_initial_supplies(
     )
     current_supply_contract = (
         contract_version == HOTSEAT_CONTRACT_SCHEMA_VERSION
+        and supply_schema_version
+        in {
+            LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+            HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+        }
+    )
+    resolves_axis_fixed_named_supply = (
+        contract_version == HOTSEAT_CONTRACT_SCHEMA_VERSION
         and supply_schema_version == HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
+        and isinstance(selection, dict)
+        and selection.get("scenario_id") == "scenario:grazianis-offensive"
     )
     resolution_schema_version = (
         supply_schema_version
         if supply_schema_version
         in {
+            LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
             HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
             LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
         }
@@ -3397,6 +3436,27 @@ def _resolve_hotseat_initial_supplies(
                 map_ledger["sha256"],
             )
         )
+    if resolves_axis_fixed_named_supply:
+        axis_replacement = replacement.get("axis")
+        axis_rows = (
+            axis_replacement.get("supply")
+            if isinstance(axis_replacement, dict)
+            else None
+        )
+        if isinstance(axis_rows, list):
+            resolved_units.extend(
+                _resolve_hotseat_axis_fixed_named_supply_groups(
+                    axis_rows,
+                    all_source_supply_rows,
+                    places_by_id,
+                    hexes_by_id,
+                    named_places,
+                    scenario_path,
+                    scenario_ledger["sha256"],
+                    places_ledger["sha256"],
+                    map_ledger["sha256"],
+                )
+            )
     return {
         "schema_version": resolution_schema_version,
         "scenario_id": selection["scenario_id"],
@@ -3406,6 +3466,170 @@ def _resolve_hotseat_initial_supplies(
         "complete": False,
         "units": resolved_units,
     }
+
+
+def _resolve_hotseat_axis_fixed_named_supply_groups(
+    replacement_rows: list[Any],
+    all_source_supply_rows: list[list[Any]],
+    places_by_id: dict[str, dict[str, Any]],
+    hexes_by_id: dict[str, dict[str, Any]],
+    named_places: dict[str, tuple[str, str]],
+    scenario_path: str,
+    scenario_sha256: str,
+    places_sha256: str,
+    map_sha256: str,
+) -> list[dict[str, Any]]:
+    """Resolve the source-fixed Axis city stocks in Graziani's Land-only setup.
+
+    Only complete, single-place, non-pooled rows below the ordinary §32.11
+    limit are expanded. Ranged, off-map, dummy, and incomplete rows remain
+    unresolved; this never grants a setup-overfill exception.
+    """
+    fixed_places = {"tobruk", "bardia", "benghazi"}
+    candidate_rows: dict[str, list[tuple[int, dict[str, Any]]]] = {
+        place_id: [] for place_id in fixed_places
+    }
+    for index, row in enumerate(replacement_rows):
+        if not isinstance(row, dict):
+            continue
+        placement = row.get("placement")
+        if (
+            isinstance(placement, dict)
+            and set(placement) == {"place"}
+            and isinstance(placement["place"], str)
+            and placement["place"] in fixed_places
+        ):
+            candidate_rows[placement["place"]].append((index, row))
+
+    result: list[dict[str, Any]] = []
+    for place_id in ("tobruk", "bardia", "benghazi"):
+        candidates = candidate_rows[place_id]
+        if len(candidates) != 1:
+            continue
+        index, row = candidates[0]
+        if (
+            row.get("kind") != "supply-unit"
+            or set(row) != {"placement", "kind", "count", "ammo", "fuel"}
+            or not isinstance(row.get("count"), int)
+            or isinstance(row.get("count"), bool)
+            or not 1 <= row["count"] <= 5
+            or not isinstance(row.get("ammo"), int)
+            or isinstance(row.get("ammo"), bool)
+            or not 0 <= row["ammo"] <= 40
+            or not isinstance(row.get("fuel"), int)
+            or isinstance(row.get("fuel"), bool)
+            or not 0 <= row["fuel"] <= 60
+            or row["ammo"] == 0
+            and row["fuel"] == 0
+        ):
+            continue
+
+        place = places_by_id.get(place_id)
+        resolved = named_places.get(place_id)
+        if place is None or resolved is None or place.get("hexes") is not None:
+            continue
+        location_id = resolved[1]
+        cell = hexes_by_id.get(location_id)
+        if (
+            place.get("hex") != location_id
+            or place.get("kind") != "major-city"
+            or not isinstance(cell, dict)
+            or cell.get("id") != location_id
+            or cell.get("sheet") != location_id[0]
+            or cell.get("terrain") != "major-city"
+            or cell.get("settlement") != "major-city"
+        ):
+            continue
+
+        occupied = 0
+        overlapping_row_is_unresolved = False
+        for rows in all_source_supply_rows:
+            for other_index, other in enumerate(rows):
+                if rows is replacement_rows and other_index == index:
+                    continue
+                if not isinstance(other, dict) or other.get("kind") not in {
+                    "supply-unit",
+                    "dummy-supply-unit",
+                }:
+                    continue
+                placement = other.get("placement")
+                if not isinstance(placement, dict):
+                    continue
+                other_locations: list[str] | None = None
+                if set(placement) == {"place"} and isinstance(placement["place"], str):
+                    other_place = places_by_id.get(placement["place"])
+                    if other_place is None:
+                        overlapping_row_is_unresolved = True
+                        break
+                    places = other_place.get("hexes", [other_place.get("hex")])
+                    if not isinstance(places, list) or any(
+                        not isinstance(hex_id, str) for hex_id in places
+                    ):
+                        overlapping_row_is_unresolved = True
+                        break
+                    other_locations = places
+                elif set(placement) == {"hexes"} and isinstance(
+                    placement["hexes"], list
+                ):
+                    if any(
+                        not isinstance(hex_id, str) for hex_id in placement["hexes"]
+                    ):
+                        overlapping_row_is_unresolved = True
+                        break
+                    other_locations = placement["hexes"]
+                elif (
+                    set(placement) == {"box"}
+                    or "sheets" in placement
+                    or "air_facility" in placement
+                ):
+                    # These source rows are not a fixed on-map location.
+                    continue
+                else:
+                    # A non-fixed placement is still pending, not current stock.
+                    continue
+                if location_id in other_locations:
+                    other_count = other.get("count", 1)
+                    if (
+                        not isinstance(other_count, int)
+                        or isinstance(other_count, bool)
+                        or other_count < 1
+                    ):
+                        overlapping_row_is_unresolved = True
+                        break
+                    occupied += other_count
+            if overlapping_row_is_unresolved:
+                break
+        if overlapping_row_is_unresolved or occupied + row["count"] > 5:
+            continue
+
+        pointer = f"/abstractions/air_and_logistics/replaces/axis/supply/{index}"
+        for group_index in range(1, row["count"] + 1):
+            supply = {
+                "inventory_id": f"starting-supply-axis-replaces-{index}-{group_index}",
+                "owner": "axis",
+                "kind": "regular-supply-unit",
+                "location_id": location_id,
+                "place_id": place_id,
+                "place_kind": place["kind"],
+                "terrain": cell["terrain"],
+                "ammo_points": row["ammo"],
+                "fuel_points": row["fuel"],
+                "supply_limit": 5,
+                "source_pointer": pointer,
+                "source": {
+                    "scenario_path": scenario_path,
+                    "scenario_sha256": scenario_sha256,
+                    "places_path": MAP_PLACES_PATH,
+                    "places_sha256": places_sha256,
+                    "map_path": MAP_HEXES_PATH,
+                    "map_sha256": map_sha256,
+                },
+            }
+            if row["count"] > 1:
+                supply["source_group_count"] = row["count"]
+                supply["source_group_index"] = group_index
+            result.append(supply)
+    return result
 
 
 def _resolve_hotseat_forced_fixed_supply_groups(
@@ -4493,6 +4717,9 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
+                legacy_v10_player_supply = _legacy_hotseat_v10_player_supply_contract(
+                    computed
+                )
                 legacy_v10 = _legacy_hotseat_v10_without_player_supply_groups(computed)
                 legacy_v10_supply = _legacy_hotseat_v10_supply_contract(computed)
                 legacy_v9 = _legacy_hotseat_v9_contract(computed)
@@ -4501,7 +4728,9 @@ def main(argv: list[str] | None = None) -> int:
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_v10:
+                if submitted == legacy_v10_player_supply:
+                    verified = legacy_v10_player_supply
+                elif submitted == legacy_v10:
                     verified = legacy_v10
                 elif submitted == legacy_v10_supply:
                     verified = legacy_v10_supply

@@ -36,7 +36,8 @@ const LEGACY_HOTSEAT_V7_KIND: &str =
     "cna.setup.two-side-fixed-selection-groups-initial-units-supply-and-conditional-reserves.v7";
 const HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION: u64 = 1;
 const LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 1;
-const HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 2;
+const LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 2;
+const HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 3;
 const HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION: u64 = 1;
 const HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION: u64 = 2;
 const HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION: u64 = 1;
@@ -2096,6 +2097,9 @@ fn validate_hotseat_initial_supplies(
         }
         Some(LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
             if resolution.schema_version == LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION => {}
+        Some(LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
+            if resolution.schema_version
+                == LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION => {}
         Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
             if resolution.schema_version == HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION => {}
         _ => return Err("hotseat starting-supply schema is unsupported".to_owned()),
@@ -2799,12 +2803,25 @@ fn validate_hotseat_contract_document(
         && parsed.initial_unit_state_schema_version
             == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION)
         && parsed.initial_supply_state_schema_version
-            == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
+            == Some(LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
         && parsed.conditional_opening_reserve_candidates.is_some()
         && parsed.first_line_truck_splits.is_some()
         && parsed.opening_headquarters.is_some()
         && parsed.player_supply_groups.is_none();
-    let is_legacy_v10 = is_legacy_v10_supply || is_legacy_v10_player_supply;
+    let is_legacy_v10_player_supply_schema_v2 = parsed.schema_version == HOTSEAT_CONTRACT_VERSION
+        && parsed.contract_kind == HOTSEAT_CONTRACT_KIND
+        && parsed.fixed_groups.is_some()
+        && parsed.initial_unit_state_schema_version
+            == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION)
+        && parsed.initial_supply_state_schema_version
+            == Some(LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
+        && parsed.conditional_opening_reserve_candidates.is_some()
+        && parsed.first_line_truck_splits.is_some()
+        && parsed.opening_headquarters.is_some()
+        && parsed.player_supply_groups.is_some();
+    let is_legacy_v10 = is_legacy_v10_supply
+        || is_legacy_v10_player_supply
+        || is_legacy_v10_player_supply_schema_v2;
     let is_current = parsed.schema_version == HOTSEAT_CONTRACT_VERSION
         && parsed.contract_kind == HOTSEAT_CONTRACT_KIND
         && parsed.fixed_groups.is_some()
@@ -3105,7 +3122,7 @@ fn validate_hotseat_contract_document(
     };
 
     let player_supply_groups = match parsed.player_supply_groups {
-        Some(document) if is_current => {
+        Some(document) if is_current || is_legacy_v10 => {
             validate_player_supply_groups(document, scenario_id, mode, &parsed.source)?
         }
         None if !is_current => Vec::new(),
