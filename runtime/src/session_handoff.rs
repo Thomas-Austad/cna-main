@@ -744,7 +744,7 @@ fn validate_initial_supplies(
     if !matches!(
         contract.get("schema_version").and_then(Value::as_u64),
         Some(6..=10)
-    ) || !matches!(supply_schema_version, 1..=4)
+    ) || !matches!(supply_schema_version, 1..=5)
     {
         return Err("initial supply requires the verified starting-stock schema".to_owned());
     }
@@ -775,7 +775,7 @@ fn validate_initial_supplies(
             );
         }
         if supply.location_kind() == "holding-box"
-            && (supply_schema_version != 4
+            && (!matches!(supply_schema_version, 4 | 5)
                 || supply.owner() != "axis"
                 || supply.location() != "tripoli"
                 || supply.place_kind() != "holding-box"
@@ -3261,7 +3261,7 @@ fn validate_hotseat_setup_contract(
         && object
             .get("initial_supply_state_schema_version")
             .and_then(Value::as_u64)
-            .is_some_and(|version| version == 3 || version == 4)
+            .is_some_and(|version| version == 3 || version == 4 || version == 5)
         && object
             .get("conditional_opening_reserve_candidates")
             .and_then(Value::as_array)

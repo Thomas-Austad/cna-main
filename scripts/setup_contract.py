@@ -48,9 +48,10 @@ SELECTION_CONTRACT_KIND = "cna.setup.direct-fixed-single-unit-selection.v2"
 HOTSEAT_CONTRACT_SCHEMA_VERSION = 10
 HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-opening-hq-and-attachments.v10"
 HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION = 1
-HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 4
+HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 5
 LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 1
 LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 2
+LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION = 4
 HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION = 1
 HOTSEAT_FIRST_LINE_TRUCK_SPLIT_SCHEMA_VERSION = 1
 HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 2
@@ -1721,6 +1722,9 @@ def verify_hotseat_contract(
     legacy_v10_named_supply = _legacy_hotseat_v10_named_supply_contract(expected)
     if contract == legacy_v10_named_supply:
         return legacy_v10_named_supply["contract_sha256"]
+    legacy_v10_tripoli_supply = _legacy_hotseat_v10_tripoli_supply_contract(expected)
+    if contract == legacy_v10_tripoli_supply:
+        return legacy_v10_tripoli_supply["contract_sha256"]
     legacy_v10_player_supply = _legacy_hotseat_v10_player_supply_contract(expected)
     if contract == legacy_v10_player_supply:
         return legacy_v10_player_supply["contract_sha256"]
@@ -1801,6 +1805,27 @@ def _legacy_hotseat_v10_named_supply_contract(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
     legacy["initial_supply_state_schema_version"] = 3
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
+def _legacy_hotseat_v10_tripoli_supply_contract(
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """Reconstruct v10's Tripoli-box schema without the later C0716 row."""
+    if (
+        current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v10")
+    legacy = copy.deepcopy(
+        {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    legacy["initial_supply_state_schema_version"] = (
+        LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION
+    )
     legacy["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(legacy)
     )
@@ -3144,12 +3169,18 @@ def _resolve_hotseat_initial_supplies(
         in {
             LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
             3,
+            LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION,
             HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
         }
     )
     resolves_axis_fixed_named_supply = (
         contract_version == HOTSEAT_CONTRACT_SCHEMA_VERSION
-        and supply_schema_version in {3, HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION}
+        and supply_schema_version
+        in {
+            3,
+            LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION,
+            HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+        }
         and isinstance(selection, dict)
         and selection.get("scenario_id") == "scenario:grazianis-offensive"
     )
@@ -3159,6 +3190,7 @@ def _resolve_hotseat_initial_supplies(
         in {
             LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
             3,
+            LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION,
             HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
             LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
         }
@@ -3487,7 +3519,10 @@ def _resolve_hotseat_initial_supplies(
                     map_ledger["sha256"],
                 )
             )
-            if supply_schema_version == HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION:
+            if supply_schema_version in {
+                LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION,
+                HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+            }:
                 resolved_units.extend(
                     _resolve_hotseat_axis_tripoli_box_supply(
                         axis_rows,
@@ -3497,9 +3532,25 @@ def _resolve_hotseat_initial_supplies(
                         map_ledger["sha256"],
                     )
                 )
-    if supply_schema_version != HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION:
+            if supply_schema_version == HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION:
+                resolved_units.extend(
+                    _resolve_hotseat_axis_fixed_hex_supply(
+                        axis_rows,
+                        all_source_supply_rows,
+                        places_by_id,
+                        hexes_by_id,
+                        scenario_path,
+                        scenario_ledger["sha256"],
+                        places_ledger["sha256"],
+                        map_ledger["sha256"],
+                    )
+                )
+    if supply_schema_version not in {
+        LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION,
+        HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION,
+    }:
         # Preserve the exact prior v1-v3 serialized form for replay. The
-        # tagged location field is introduced only with the v4 box support.
+        # tagged location field is introduced with the v4 box support.
         for unit in resolved_units:
             unit.pop("location_kind", None)
     return {
@@ -3738,6 +3789,126 @@ def _resolve_hotseat_axis_tripoli_box_supply(
             "source": source,
         }
         for group_index in range(1, 9)
+    ]
+
+
+def _resolve_hotseat_axis_fixed_hex_supply(
+    replacement_rows: list[Any],
+    all_source_supply_rows: list[list[Any]],
+    places_by_id: dict[str, dict[str, Any]],
+    hexes_by_id: dict[str, dict[str, Any]],
+    scenario_path: str,
+    scenario_sha256: str,
+    places_sha256: str,
+    map_sha256: str,
+) -> list[dict[str, Any]]:
+    """Resolve the one directly fixed C0716 Axis regular-supply counter.
+
+    This exact one-counter row is kept separate from the unresolved ranged
+    dumps and dummy groups. Its ordinary three-counter non-city limit is
+    checked against other fully fixed rows before it is admitted.
+    """
+    candidates = [
+        (index, row)
+        for index, row in enumerate(replacement_rows)
+        if isinstance(row, dict)
+        and isinstance(row.get("placement"), dict)
+        and row["placement"] == {"hexes": ["C0716"]}
+    ]
+    if len(candidates) != 1:
+        return []
+    index, row = candidates[0]
+    if row != {
+        "placement": {"hexes": ["C0716"]},
+        "kind": "supply-unit",
+        "count": 1,
+        "ammo": 20,
+        "fuel": 6,
+    }:
+        return []
+
+    place_id = "el-qaqa"
+    place = places_by_id.get(place_id)
+    location_id = "C0716"
+    cell = hexes_by_id.get(location_id)
+    if (
+        not isinstance(place, dict)
+        or place.get("id") != place_id
+        or place.get("hex") != location_id
+        or place.get("kind") != "oasis"
+        or place.get("hexes") is not None
+        or not isinstance(cell, dict)
+        or cell.get("id") != location_id
+        or cell.get("sheet") != "C"
+        or cell.get("terrain") != "clear"
+        or cell.get("settlement") != "oasis"
+    ):
+        return []
+
+    occupied = 0
+    for rows in all_source_supply_rows:
+        for other in rows:
+            if other is row or not isinstance(other, dict):
+                continue
+            if other.get("kind") != "supply-unit":
+                continue
+            placement = other.get("placement")
+            if not isinstance(placement, dict):
+                return []
+            other_locations: list[str] | None = None
+            if set(placement) == {"place"} and isinstance(placement["place"], str):
+                other_place = places_by_id.get(placement["place"])
+                if other_place is None:
+                    return []
+                place_hexes = other_place.get("hexes", [other_place.get("hex")])
+                if not isinstance(place_hexes, list) or any(
+                    not isinstance(hex_id, str) for hex_id in place_hexes
+                ):
+                    return []
+                other_locations = place_hexes
+            elif set(placement) == {"hexes"} and isinstance(placement["hexes"], list):
+                if any(not isinstance(hex_id, str) for hex_id in placement["hexes"]):
+                    return []
+                other_locations = placement["hexes"]
+            elif set(placement) == {"box"} or isinstance(placement.get("sheets"), list):
+                # An off-map or player-ranged row has no fixed opening hex.
+                continue
+            else:
+                return []
+
+            if location_id in other_locations:
+                count = other.get("count")
+                if type(count) is not int or count < 1:
+                    return []
+                occupied += count
+
+    if occupied + row["count"] > 3:
+        return []
+
+    pointer = f"/abstractions/air_and_logistics/replaces/axis/supply/{index}"
+    return [
+        {
+            "inventory_id": f"starting-supply-axis-replaces-{index}-1",
+            "owner": "axis",
+            "kind": "regular-supply-unit",
+            "location_kind": "hex",
+            "location_id": location_id,
+            "place_id": place_id,
+            "place_kind": place["kind"],
+            "terrain": cell["terrain"],
+            "ammo_points": row["ammo"],
+            "fuel_points": row["fuel"],
+            "supply_limit": 3,
+            "source_pointer": pointer,
+            "source": {
+                "scenario_path": scenario_path,
+                "scenario_sha256": scenario_sha256,
+                "places_path": MAP_PLACES_PATH,
+                "places_sha256": places_sha256,
+                "map_path": MAP_HEXES_PATH,
+                "map_sha256": map_sha256,
+            },
+        }
     ]
 
 
@@ -4827,6 +4998,9 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
+                legacy_v10_tripoli_supply = _legacy_hotseat_v10_tripoli_supply_contract(
+                    computed
+                )
                 legacy_v10_named_supply = _legacy_hotseat_v10_named_supply_contract(
                     computed
                 )
@@ -4841,7 +5015,9 @@ def main(argv: list[str] | None = None) -> int:
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_v10_named_supply:
+                if submitted == legacy_v10_tripoli_supply:
+                    verified = legacy_v10_tripoli_supply
+                elif submitted == legacy_v10_named_supply:
                     verified = legacy_v10_named_supply
                 elif submitted == legacy_v10_player_supply:
                     verified = legacy_v10_player_supply

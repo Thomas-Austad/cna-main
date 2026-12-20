@@ -38,7 +38,8 @@ const HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION: u64 = 1;
 const LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 1;
 const LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 2;
 const LEGACY_HOTSEAT_V10_NAMED_SUPPLY_STATE_SCHEMA_VERSION: u64 = 3;
-const HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 4;
+const LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION: u64 = 4;
+const HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 5;
 const HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION: u64 = 1;
 const HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION: u64 = 2;
 const HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION: u64 = 1;
@@ -2134,6 +2135,9 @@ fn validate_hotseat_initial_supplies(
         Some(LEGACY_HOTSEAT_V10_NAMED_SUPPLY_STATE_SCHEMA_VERSION)
             if resolution.schema_version
                 == LEGACY_HOTSEAT_V10_NAMED_SUPPLY_STATE_SCHEMA_VERSION => {}
+        Some(LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION)
+            if resolution.schema_version
+                == LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION => {}
         Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
             if resolution.schema_version == HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION => {}
         _ => return Err("hotseat starting-supply schema is unsupported".to_owned()),
@@ -2172,7 +2176,9 @@ fn validate_hotseat_initial_supplies(
         let location_kind = unit.location_kind.as_deref().unwrap_or("hex");
         let is_box = location_kind == "holding-box";
         let is_current_location_schema = contract.initial_supply_state_schema_version
-            == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION);
+            == Some(LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION)
+            || contract.initial_supply_state_schema_version
+                == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION);
         let location_is_valid = match location_kind {
             "hex" => {
                 let Ok(location) = HexId::new(unit.location_id.clone()) else {
@@ -2936,6 +2942,7 @@ fn validate_hotseat_contract_document(
             .initial_supply_state_schema_version
             .is_some_and(|version| {
                 version == LEGACY_HOTSEAT_V10_NAMED_SUPPLY_STATE_SCHEMA_VERSION
+                    || version == LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION
                     || version == HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
             })
         && parsed.conditional_opening_reserve_candidates.is_some()

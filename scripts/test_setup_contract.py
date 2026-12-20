@@ -734,7 +734,7 @@ def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
         == "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-opening-hq-and-attachments.v10"
     )
     assert contract["initial_unit_state_schema_version"] == 1
-    assert contract["initial_supply_state_schema_version"] == 4
+    assert contract["initial_supply_state_schema_version"] == 5
     _selection, record, source_document, source_bytes, bundle = fixture
     hotseat_selection = setup_contract.HotseatSelection(
         "scenario:fixture-a", "land-only"
@@ -1492,7 +1492,7 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     )
 
 
-def test_hotseat_initial_supply_v4_resolves_fixed_axis_cities_and_tripoli_box(
+def test_hotseat_initial_supply_v5_resolves_fixed_axis_cities_tripoli_box_and_c0716_hex(
     tmp_path: Path,
 ) -> None:
     selection = setup_contract.HotseatSelection(
@@ -1502,7 +1502,7 @@ def test_hotseat_initial_supply_v4_resolves_fixed_axis_cities_and_tripoli_box(
     resolution = setup_contract._resolve_hotseat_initial_supplies(
         contract, bundle, setup_contract.ROOT
     )
-    assert resolution["schema_version"] == 4
+    assert resolution["schema_version"] == 5
     assert resolution["complete"] is False
 
     scenario = json.loads(
@@ -1563,6 +1563,63 @@ def test_hotseat_initial_supply_v4_resolves_fixed_axis_cities_and_tripoli_box(
             expected_ids.add(
                 f"starting-supply-axis-replaces-{source_index}-{group_index}"
             )
+
+    fixed_hex_rows = [
+        (index, row)
+        for index, row in enumerate(axis_rows)
+        if isinstance(row.get("placement"), dict)
+        and row["placement"] == {"hexes": ["C0716"]}
+    ]
+    assert len(fixed_hex_rows) == 1
+    fixed_hex_index, fixed_hex_row = fixed_hex_rows[0]
+    assert fixed_hex_row == {
+        "placement": {"hexes": ["C0716"]},
+        "kind": "supply-unit",
+        "count": 1,
+        "ammo": 20,
+        "fuel": 6,
+    }
+    el_qaqa = places["el-qaqa"]
+    c0716 = map_cells["C0716"]
+    assert el_qaqa["hex"] == "C0716"
+    assert el_qaqa["kind"] == "oasis"
+    assert c0716["sheet"] == "C"
+    assert c0716["terrain"] == "clear"
+    assert c0716["settlement"] == "oasis"
+    assert fixed_hex_row["count"] <= 3
+    expected_ids.add(f"starting-supply-axis-replaces-{fixed_hex_index}-1")
+
+    fixed_hex_pointer = (
+        f"/abstractions/air_and_logistics/replaces/axis/supply/{fixed_hex_index}"
+    )
+    fixed_hex_units = [
+        unit for unit in axis_units if unit["source_pointer"] == fixed_hex_pointer
+    ]
+    assert len(fixed_hex_units) == 1
+    fixed_hex_unit = fixed_hex_units[0]
+    assert {key: value for key, value in fixed_hex_unit.items() if key != "source"} == {
+        "inventory_id": f"starting-supply-axis-replaces-{fixed_hex_index}-1",
+        "owner": "axis",
+        "kind": "regular-supply-unit",
+        "location_kind": "hex",
+        "location_id": "C0716",
+        "place_id": "el-qaqa",
+        "place_kind": "oasis",
+        "terrain": "clear",
+        "ammo_points": 20,
+        "fuel_points": 6,
+        "supply_limit": 3,
+        "source_pointer": fixed_hex_pointer,
+    }
+    source_file_pins = {entry["path"]: entry["sha256"] for entry in bundle["files"]}
+    assert fixed_hex_unit["source"] == {
+        "scenario_path": contract["source"]["path"],
+        "scenario_sha256": contract["source"]["sha256"],
+        "places_path": setup_contract.MAP_PLACES_PATH,
+        "places_sha256": source_file_pins[setup_contract.MAP_PLACES_PATH],
+        "map_path": setup_contract.MAP_HEXES_PATH,
+        "map_sha256": source_file_pins[setup_contract.MAP_HEXES_PATH],
+    }
 
     tripoli_rows = [
         (index, row)
@@ -1628,6 +1685,27 @@ def test_hotseat_initial_supply_v4_resolves_fixed_axis_cities_and_tripoli_box(
                 assert supply["source_group_count"] == row["count"]
                 assert supply["source_group_index"] == group_index
 
+    legacy_v4 = copy.deepcopy(contract)
+    legacy_v4["initial_supply_state_schema_version"] = (
+        setup_contract.LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION
+    )
+    _reseal(legacy_v4)
+    assert setup_contract._legacy_hotseat_v10_tripoli_supply_contract(contract) == (
+        legacy_v4
+    )
+    legacy_v4_resolution = setup_contract._resolve_hotseat_initial_supplies(
+        legacy_v4, bundle, setup_contract.ROOT
+    )
+    assert legacy_v4_resolution["schema_version"] == 4
+    assert len(legacy_v4_resolution["units"]) == 20
+    assert any(
+        unit["location_kind"] == "holding-box" and unit["location_id"] == "tripoli"
+        for unit in legacy_v4_resolution["units"]
+    )
+    assert not any(
+        unit["location_id"] == "C0716" for unit in legacy_v4_resolution["units"]
+    ), "previous v4 contracts do not silently acquire the new C0716 stock"
+
     legacy_v10 = copy.deepcopy(contract)
     legacy_v10["initial_supply_state_schema_version"] = (
         setup_contract.LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
@@ -1651,6 +1729,9 @@ def test_hotseat_initial_supply_v4_resolves_fixed_axis_cities_and_tripoli_box(
         unit.get("location_kind") == "holding-box"
         for unit in legacy_v3_resolution["units"]
     ), "older v3 contracts do not silently acquire the new Tripoli group"
+    assert not any(
+        unit["location_id"] == "C0716" for unit in legacy_v3_resolution["units"]
+    ), "older v3 contracts do not silently acquire the new C0716 stock"
 
 
 def test_hotseat_player_supply_group_options_exclude_fixed_capacity_conflicts(
