@@ -420,16 +420,26 @@ export function HotseatSideView() {
                         <strong>{group.count} counters · Ammo {group.ammo_points} · Fuel {group.fuel_points}</strong>
                         {group.recorded_value === null ? (
                           <>
-                            <span>Not recorded. Choose one of the locations offered by the current compiled snapshot.</span>
+                            <span>
+                              {group.distribution_options.length > 0
+                                ? "Not recorded. Choose how the full group is divided among the Cairo cells offered by the current compiled snapshot."
+                                : "Not recorded. Choose one of the locations offered by the current compiled snapshot."}
+                            </span>
                             <label>
-                              Location for all {group.count} counters
+                              {group.distribution_options.length > 0
+                                ? "Cairo distribution"
+                                : `Location for all ${group.count} counters`}
                               <select
                                 value={selectedSupplyLocations[group.requirement_id] ?? ""}
                                 onChange={(event) => selectSupplyLocation(group.requirement_id, event.currentTarget.value)}
                               >
-                                <option value="">Choose an offered location</option>
-                                {group.location_options.map((location) => (
-                                  <option key={location} value={location}>{location}</option>
+                                <option value="">Choose an offered {group.distribution_options.length > 0 ? "distribution" : "location"}</option>
+                                {(group.distribution_options.length > 0 ? group.distribution_options : group.location_options).map((choice) => (
+                                  <option key={choice} value={choice}>
+                                    {group.distribution_options.length > 0
+                                      ? choice.replaceAll(".", " · ").replaceAll("x", " × ")
+                                      : choice}
+                                  </option>
                                 ))}
                               </select>
                             </label>
@@ -445,7 +455,9 @@ export function HotseatSideView() {
                             )}
                           </>
                         ) : (
-                          <span>Recorded in the reopened snapshot at {group.recorded_value}: {group.count} supply counters. A prepared file alone does not record a choice.</span>
+                          <span>
+                            Recorded in the reopened snapshot {group.distribution_options.length > 0 ? "across Cairo" : "at"} {group.recorded_value.replaceAll(".", " · ").replaceAll("x", " × ")}: {group.count} supply counters. A prepared file alone does not record a choice.
+                          </span>
                         )}
                       </li>
                     ))}

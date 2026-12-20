@@ -42,7 +42,8 @@ const LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION: u64 = 4;
 const HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 5;
 const HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION: u64 = 1;
 const HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION: u64 = 2;
-const HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION: u64 = 1;
+const LEGACY_HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION: u64 = 1;
+const HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION: u64 = 2;
 const LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION: u64 = 1;
 const LEGACY_HOTSEAT_V6_VERSION: u64 = 6;
 const LEGACY_HOTSEAT_V6_KIND: &str =
@@ -365,6 +366,7 @@ pub(crate) struct VerifiedPlayerSupplyGroup {
     pub(crate) ammo_points: u32,
     pub(crate) fuel_points: u32,
     pub(crate) location_options: Vec<String>,
+    pub(crate) distribution_options: Vec<String>,
     pub(crate) source: VerifiedPlayerSupplyGroupSource,
 }
 
@@ -773,6 +775,24 @@ impl VerifiedSetupHotseat {
                     .location_options
                     .iter()
                     .any(|option| option == location_id)
+                && group.distribution_options.is_empty()
+        })
+    }
+
+    /// Whether one source-verified aggregate allocation is offered to its owner.
+    pub fn allows_player_supply_group_distribution(
+        &self,
+        requirement_id: &str,
+        owner: &str,
+        distribution: &str,
+    ) -> bool {
+        self.player_supply_groups.iter().any(|group| {
+            group.requirement_id == requirement_id
+                && group.owner == owner
+                && group
+                    .distribution_options
+                    .iter()
+                    .any(|option| option == distribution)
         })
     }
 
@@ -1182,17 +1202,11 @@ struct HotseatPlayerSupplyGroupDocument {
     count: u32,
     ammo_points: u32,
     fuel_points: u32,
-    placement: HotseatPlayerSupplyPlacement,
+    placement: Value,
     location_options: Vec<String>,
+    #[serde(default)]
+    distribution_options: Vec<String>,
     source: HotseatPlayerSupplyGroupSourceDocument,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HotseatPlayerSupplyPlacement {
-    sheets: Vec<String>,
-    west_of: String,
-    together: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3473,53 +3487,91 @@ fn validate_player_supply_groups(
     mode: &str,
     scenario_source: &SelectionContractSource,
 ) -> Result<Vec<VerifiedPlayerSupplyGroup>, String> {
-    if document.schema_version != HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION
-        || document.kind != "direct-together-player-supply-group-placements"
-        || document.complete
-        || document.start_eligible
-    {
+    let legacy_together = document.schema_version
+        == LEGACY_HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION
+        && document.kind == "direct-together-player-supply-group-placements";
+    let current_groups = document.schema_version == HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION
+        && document.kind == "direct-player-supply-group-placements";
+    if (!legacy_together && !current_groups) || document.complete || document.start_eligible {
         return Err("player supply group coverage is malformed or Start-eligible".to_owned());
     }
     let is_target = scenario_id == "scenario:grazianis-offensive" && mode == "land-only";
-    if document.groups.len() != usize::from(is_target) {
+    let expected_count = if !is_target {
+        0
+    } else if legacy_together {
+        1
+    } else {
+        2
+    };
+    if document.groups.len() != expected_count {
         return Err("player supply groups do not match the verified selection".to_owned());
     }
     let mut result = Vec::with_capacity(document.groups.len());
     let mut requirement_ids = BTreeSet::new();
-    for group in document.groups {
-        let expected_pointer = "/abstractions/air_and_logistics/replaces/cw/supply/2";
-        let expected_id = "setup.cw.supply.replaces.2.together-location";
-        let expected_rules = ["CNA1979:59.2", "CNA1979:32.11", "R-189"];
-        let mut previous = None;
-        let options_valid = group.location_options.len() >= 2
-            && group.location_options.iter().all(|location| {
-                if !is_valid_hex_id(location)
-                    || location.as_bytes()[0] != b'D'
-                    || location[3..5]
-                        .parse::<u8>()
-                        .map_or(true, |column| column >= 14)
-                    || previous.is_some_and(|prior| prior >= location.as_str())
-                {
-                    return false;
-                }
-                previous = Some(location.as_str());
-                true
-            });
+    for (index, group) in document.groups.into_iter().enumerate() {
+        let (expected_id, expected_pointer, expected_rules, options_valid) =
+            if group.source_pointer == "/abstractions/air_and_logistics/replaces/cw/supply/2" {
+                let mut previous = None;
+                let valid = group.location_options.len() >= 2
+                    && group.location_options.iter().all(|location| {
+                        if !is_valid_hex_id(location)
+                            || location.as_bytes()[0] != b'D'
+                            || location[3..5]
+                                .parse::<u8>()
+                                .map_or(true, |column| column >= 14)
+                            || previous.is_some_and(|prior| prior >= location.as_str())
+                        {
+                            return false;
+                        }
+                        previous = Some(location.as_str());
+                        true
+                    });
+                (
+                    "setup.cw.supply.replaces.2.together-location",
+                    "/abstractions/air_and_logistics/replaces/cw/supply/2",
+                    vec!["CNA1979:59.2", "CNA1979:32.11", "R-189"],
+                    valid
+                        && group.distribution_options.is_empty()
+                        && group.placement
+                            == serde_json::json!({
+                                "sheets": ["D"],
+                                "west_of": "D3714",
+                                "together": true
+                            }),
+                )
+            } else if group.source_pointer == "/abstractions/air_and_logistics/adds/cw/supply/1" {
+                let cairo_cells = ["E1730", "E1829", "E1830", "E1930", "E1931"];
+                (
+                    "setup.cw.supply.adds.1.cairo-distribution",
+                    "/abstractions/air_and_logistics/adds/cw/supply/1",
+                    vec!["CNA1979:60.92", "CNA1979:59.2", "CNA1979:32.11", "R-189"],
+                    current_groups
+                        && index == 1
+                        && group.placement == serde_json::json!({"place": "cairo"})
+                        && group.location_options == cairo_cells.map(str::to_owned).to_vec()
+                        && group.distribution_options == cairo_supply_distribution_options(),
+                )
+            } else {
+                return Err("player supply group has an unsupported source pointer".to_owned());
+            };
         if group.requirement_id != expected_id
             || group.owner != "cw"
             || group.source_pointer != expected_pointer
             || group.count != 3
             || group.ammo_points != 40
-            || group.fuel_points != 30
-            || group.placement.sheets != vec!["D".to_owned()]
-            || group.placement.west_of != "D3714"
-            || !group.placement.together
+            || (group.fuel_points != 30
+                && !(expected_pointer == "/abstractions/air_and_logistics/adds/cw/supply/1"
+                    && group.fuel_points == 60))
             || !options_valid
             || group.source.scenario_path != scenario_source.path
             || group.source.scenario_sha256 != scenario_source.sha256
             || group.source.map_path != "data/map/hexes.json"
             || !is_lower_hex(&group.source.map_sha256, 64)
-            || group.source.rule_references != expected_rules.map(str::to_owned).to_vec()
+            || group.source.rule_references
+                != expected_rules
+                    .iter()
+                    .map(|reference| (*reference).to_owned())
+                    .collect::<Vec<_>>()
             || !requirement_ids.insert(group.requirement_id.clone())
         {
             return Err("player supply group differs from its verified source row".to_owned());
@@ -3532,6 +3584,7 @@ fn validate_player_supply_groups(
             ammo_points: group.ammo_points,
             fuel_points: group.fuel_points,
             location_options: group.location_options,
+            distribution_options: group.distribution_options,
             source: VerifiedPlayerSupplyGroupSource {
                 scenario_path: group.source.scenario_path,
                 scenario_sha256: group.source.scenario_sha256,
@@ -3541,6 +3594,42 @@ fn validate_player_supply_groups(
         });
     }
     Ok(result)
+}
+
+pub(crate) fn cairo_supply_distribution_options() -> Vec<String> {
+    fn append(
+        cells: &[&str],
+        index: usize,
+        remaining: u32,
+        counts: &mut Vec<u32>,
+        output: &mut Vec<String>,
+    ) {
+        if index == cells.len() {
+            if remaining == 0 {
+                output.push(
+                    cells
+                        .iter()
+                        .zip(counts.iter())
+                        .filter(|(_, count)| **count > 0)
+                        .map(|(cell, count)| format!("{cell}x{count}"))
+                        .collect::<Vec<_>>()
+                        .join("."),
+                );
+            }
+            return;
+        }
+        for count in 0..=remaining.min(5) {
+            counts.push(count);
+            append(cells, index + 1, remaining - count, counts, output);
+            counts.pop();
+        }
+    }
+
+    let cells = ["E1730", "E1829", "E1830", "E1930", "E1931"];
+    let mut options = Vec::new();
+    append(&cells, 0, 3, &mut Vec::new(), &mut options);
+    options.sort();
+    options
 }
 
 fn validate_printed_cell(document: PrintedCellDocument) -> Result<PrintedCell, String> {

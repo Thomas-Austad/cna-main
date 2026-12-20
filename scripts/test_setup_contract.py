@@ -1397,8 +1397,12 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     )
     contract, bundle = setup_contract._produce_hotseat_from_project(selection)
     groups = contract["player_supply_groups"]["groups"]
-    assert len(groups) == 1
-    group = groups[0]
+    assert len(groups) == 2
+    group = next(
+        item
+        for item in groups
+        if item["requirement_id"] == "setup.cw.supply.replaces.2.together-location"
+    )
     assert group["requirement_id"] == "setup.cw.supply.replaces.2.together-location"
     assert group["owner"] == "cw"
     assert (
@@ -1470,6 +1474,45 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     assert "D3614" not in expected
     assert "D3813" in expected
     assert "D3814" not in expected
+
+    cairo = next(
+        item
+        for item in groups
+        if item["requirement_id"] == "setup.cw.supply.adds.1.cairo-distribution"
+    )
+    cairo_cells = ["E1730", "E1829", "E1830", "E1930", "E1931"]
+    assert cairo["source_pointer"] == "/abstractions/air_and_logistics/adds/cw/supply/1"
+    assert cairo["placement"] == {"place": "cairo"}
+    assert cairo["location_options"] == cairo_cells
+    assert len(cairo["distribution_options"]) == 35
+    assert "E1730x2.E1829x1" in cairo["distribution_options"]
+    assert "E1730x3" in cairo["distribution_options"]
+    assert all(
+        sum(int(entry.rsplit("x", 1)[1]) for entry in choice.split(".")) == 3
+        and all(entry.split("x", 1)[0] in cairo_cells for entry in choice.split("."))
+        for choice in cairo["distribution_options"]
+    )
+    assert cairo["fuel_points"] == 60
+
+    legacy = setup_contract._legacy_hotseat_v10_player_supply_groups_contract(contract)
+    assert legacy["player_supply_groups"]["schema_version"] == 1
+    assert len(legacy["player_supply_groups"]["groups"]) == 1
+    legacy_path = tmp_path / "legacy-hotseat-player-supply-contract.json"
+    legacy_path.write_text(json.dumps(legacy), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(legacy_path),
+            ]
+        )
+        == 0
+    )
 
     edited = copy.deepcopy(contract)
     edited["player_supply_groups"]["groups"][0]["location_options"].append("D3714")
@@ -1773,7 +1816,25 @@ def test_hotseat_player_supply_group_options_exclude_fixed_capacity_conflicts(
                         ]
                     }
                 },
-                "adds": {},
+                "adds": {
+                    "cw": {
+                        "supply": [
+                            {
+                                "kind": "supply-unit",
+                                "count": 1,
+                                "placement": {"hexes": ["C0001"]},
+                            },
+                            {
+                                "placement": {"place": "cairo"},
+                                "kind": "supply-unit",
+                                "count": 3,
+                                "ammo": 40,
+                                "fuel": 60,
+                                "notes": ["Cairo."],
+                            },
+                        ]
+                    }
+                },
             }
         }
     }
@@ -1787,8 +1848,36 @@ def test_hotseat_player_supply_group_options_exclude_fixed_capacity_conflicts(
             }
             for location in ("D0010", "D0011", "D0012")
         ]
+        + [
+            {
+                "id": location,
+                "sheet": "C",
+                "terrain": "clear",
+                "settlement": None,
+            }
+            for location in ("C0001",)
+        ]
+        + [
+            {
+                "id": location,
+                "sheet": "E",
+                "terrain": "major-city",
+                "settlement": "major-city",
+            }
+            for location in ("E1730", "E1829", "E1830", "E1930", "E1931")
+        ]
     }
-    places_document = {"places": []}
+    places_document = {
+        "places": [
+            {
+                "id": "cairo",
+                "name": "Cairo",
+                "kind": "major-city",
+                "hex": "E1730",
+                "hexes": ["E1730", "E1829", "E1830", "E1930", "E1931"],
+            }
+        ]
+    }
     inputs = {
         scenario_path: json.dumps(scenario, sort_keys=True).encode(),
         map_path: json.dumps(map_document, sort_keys=True).encode(),

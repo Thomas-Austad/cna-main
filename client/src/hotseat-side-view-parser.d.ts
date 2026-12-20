@@ -184,6 +184,7 @@ type HotseatSideViewBase = {
       ammo_points: number;
       fuel_points: number;
       location_options: string[];
+      distribution_options: string[];
       recorded_value: string | null;
     }>;
   };
@@ -357,16 +358,17 @@ export function preparePlayerSupplyGroupCommand(
   snapshot: HotseatSideView,
   selectedSide: HotseatSide,
   requirementId: string,
-  location: string,
+  placement: string,
   requestId: string,
 ): {
   schema: "cna-local-hotseat-command/v3";
-  operation: "player-supply-group-location";
+  operation: "player-supply-group-location" | "player-supply-group-distribution";
   session: HotseatSessionBinding;
   actor: HotseatSide;
   requirement_id: string;
   request_id: string;
-  location: string;
+  location?: string;
+  distribution?: string;
 };
 export function prepareFirstLineTruckBatchCommand(
   snapshot: HotseatSideView,

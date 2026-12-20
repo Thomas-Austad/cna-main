@@ -400,9 +400,10 @@ function validatePlayerSupplyGroups(value, viewerSide, requirements, initialSupp
   }
   const requirementsById = new Map(requirements.map((requirement) => [requirement.id, requirement]));
   const groups = value.map((group) => {
-    if (!hasExactKeys(group, [
+    const baseKeys = [
       "requirement_id", "owner", "count", "ammo_points", "fuel_points", "location_options", "recorded_value",
-    ])) {
+    ];
+    if (!hasExactKeys(group, baseKeys) && !hasExactKeys(group, [...baseKeys, "distribution_options"])) {
       throw new Error("A player-supply group has an unsupported shape.");
     }
     const requirementId = boundedId(group.requirement_id, "player-supply requirement ID");
@@ -413,10 +414,34 @@ function validatePlayerSupplyGroups(value, viewerSide, requirements, initialSupp
       throw new Error("A player-supply group has invalid ownership or stock values.");
     }
     const locationOptions = uniqueStrings(group.location_options, "player-supply location option", 2048);
-    if (locationOptions.length !== requirement.allowed_values.length ||
-        locationOptions.some((location, index) => location !== requirement.allowed_values[index]) ||
+    const distributionOptions = Object.hasOwn(group, "distribution_options")
+      ? (() => {
+        if (!Array.isArray(group.distribution_options) || group.distribution_options.length > 35) {
+          throw new Error("The player-supply distribution option list is invalid or too large.");
+        }
+        const copied = group.distribution_options.map((option) => boundedId(option, "player-supply distribution option"));
+        if (new Set(copied).size !== copied.length) throw new Error("The player-supply distribution option list repeats an option.");
+        return copied;
+      })()
+      : [];
+    for (const distribution of distributionOptions) {
+      const counts = new Map();
+      for (const entry of distribution.split(".")) {
+        const match = /^([A-Z][0-9]{4})x([1-9][0-9]*)$/.exec(entry);
+        if (!match || !locationOptions.includes(match[1]) || counts.has(match[1])) {
+          throw new Error("A player-supply distribution option is invalid.");
+        }
+        counts.set(match[1], Number(match[2]));
+      }
+      if (counts.size === 0 || [...counts.values()].reduce((sum, count) => sum + count, 0) !== group.count) {
+        throw new Error("A player-supply distribution does not place the full group.");
+      }
+    }
+    const offeredChoices = distributionOptions.length > 0 ? distributionOptions : locationOptions;
+    if (offeredChoices.length !== requirement.allowed_values.length ||
+        offeredChoices.some((choice, index) => choice !== requirement.allowed_values[index]) ||
         group.recorded_value !== requirement.recorded_value ||
-        (group.recorded_value !== null && !locationOptions.includes(group.recorded_value))) {
+        (group.recorded_value !== null && !offeredChoices.includes(group.recorded_value))) {
       throw new Error("The player-supply group does not match its current verified requirement.");
     }
     const inventoryPrefix = `${requirementId}:counter:`;
@@ -425,10 +450,16 @@ function validatePlayerSupplyGroups(value, viewerSide, requirements, initialSupp
       if (inventory.length !== 0) throw new Error("A pending player-supply group has recorded inventory.");
     } else {
       if (inventory.length !== group.count) throw new Error("The recorded player-supply inventory count is inconsistent.");
+      const recordedLocations = distributionOptions.length > 0
+        ? group.recorded_value.split(".").flatMap((entry) => {
+          const [location, countText] = entry.split("x");
+          return Array(Number(countText)).fill(location);
+        })
+        : Array(group.count).fill(group.recorded_value);
       for (let index = 1; index <= group.count; index += 1) {
         const counterId = `${inventoryPrefix}${index}`;
         const supply = inventory.find((item) => item.inventory_id === counterId);
-        if (!supply || supply.location !== group.recorded_value ||
+        if (!supply || supply.location !== recordedLocations[index - 1] ||
             supply.ammo_points !== group.ammo_points || supply.fuel_points !== group.fuel_points) {
           throw new Error("The recorded player-supply inventory does not match its group choice.");
         }
@@ -441,6 +472,7 @@ function validatePlayerSupplyGroups(value, viewerSide, requirements, initialSupp
       ammo_points: group.ammo_points,
       fuel_points: group.fuel_points,
       location_options: locationOptions,
+      distribution_options: distributionOptions,
       recorded_value: group.recorded_value,
     };
   });
@@ -986,18 +1018,22 @@ export function preparePlayerSupplyGroupCommand(snapshot, selectedSide, requirem
     throw new Error("Load a current compiled v10 snapshot for the selected side first.");
   }
   const group = verifiedShape.own.player_supply_groups.find((candidate) => candidate.requirement_id === requirementId);
-  if (!group || group.recorded_value !== null || !group.location_options.includes(location)) {
-    throw new Error("Choose an unrecorded location offered by the current compiled snapshot.");
+  if (!group || group.recorded_value !== null ||
+      (!group.location_options.includes(location) && !group.distribution_options.includes(location))) {
+    throw new Error("Choose an unrecorded placement offered by the current compiled snapshot.");
   }
-  return {
+  const distribution = group.distribution_options.includes(location);
+  const command = {
     schema: "cna-local-hotseat-command/v3",
-    operation: "player-supply-group-location",
+    operation: distribution ? "player-supply-group-distribution" : "player-supply-group-location",
     session: { ...verifiedShape.session_binding },
     actor: selectedSide,
     requirement_id: requirementId,
     request_id: boundedText(requestId, "request ID", 128),
-    location,
   };
+  if (distribution) command.distribution = location;
+  else command.location = location;
+  return command;
 }
 
 /** Build one unapplied, source-ordered command for every pending split on this side. */

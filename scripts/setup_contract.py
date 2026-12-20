@@ -55,7 +55,8 @@ LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION = 4
 HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION = 1
 HOTSEAT_FIRST_LINE_TRUCK_SPLIT_SCHEMA_VERSION = 1
 HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 2
-HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION = 1
+HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION = 2
+HOTSEAT_PLAYER_SUPPLY_GROUP_KIND = "direct-player-supply-group-placements"
 # Keep the partial contract bounded while adding one additional opening
 # attachment row to the previously supported first row. This is a coverage
 # limit, not a game rule or a claim that later source rows are absent.
@@ -1180,7 +1181,7 @@ def _derive_player_supply_group_placements(
     """Derive one together-placement from its authored locators and map."""
     result: dict[str, Any] = {
         "schema_version": HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION,
-        "kind": "direct-together-player-supply-group-placements",
+        "kind": HOTSEAT_PLAYER_SUPPLY_GROUP_KIND,
         "groups": [],
         "complete": False,
         "start_eligible": False,
@@ -1370,9 +1371,149 @@ def _derive_player_supply_group_placements(
             "source placement has fewer than two legal map choices"
         )
 
+    cairo_target_pointer = "/abstractions/air_and_logistics/adds/cw/supply/1"
+    cw_additions = additions.get("cw") if isinstance(additions, dict) else None
+    added_supply_rows = (
+        cw_additions.get("supply") if isinstance(cw_additions, dict) else None
+    )
+    if not isinstance(added_supply_rows, list) or len(added_supply_rows) <= 1:
+        raise SetupContractError("Cairo opening supply row is absent")
+    cairo_row = added_supply_rows[1]
+    if cairo_row != {
+        "placement": {"place": "cairo"},
+        "kind": "supply-unit",
+        "count": 3,
+        "ammo": 40,
+        "fuel": 60,
+        "notes": ["Cairo."],
+    }:
+        raise SetupContractError(
+            "Cairo opening supply row differs from its pinned form"
+        )
+    if (
+        sum(pointer == cairo_target_pointer for pointer, _source_row in source_rows)
+        != 1
+    ):
+        raise SetupContractError("Cairo opening supply pointer is not unique")
+
+    cairo_place = places.get("cairo")
+    cairo_cells = ["E1730", "E1829", "E1830", "E1930", "E1931"]
+    if (
+        not isinstance(cairo_place, dict)
+        or cairo_place.get("id") != "cairo"
+        or cairo_place.get("name") != "Cairo"
+        or cairo_place.get("kind") != "major-city"
+        or cairo_place.get("hex") != "E1730"
+        or cairo_place.get("hexes") != cairo_cells
+    ):
+        raise SetupContractError(
+            "Cairo named-place mapping differs from its pinned cells"
+        )
+    cairo_occupancy = dict.fromkeys(cairo_cells, 0)
+    for pointer, source_row in source_rows:
+        if pointer == cairo_target_pointer or source_row.get("kind") not in {
+            "supply-unit",
+            "dummy-supply-unit",
+        }:
+            continue
+        source_placement = source_row.get("placement")
+        if not isinstance(source_placement, dict):
+            raise SetupContractError("Cairo supply occupancy has malformed placement")
+        possible_cells: list[str] = []
+        if set(source_placement) == {"place"}:
+            other_place = places.get(source_placement["place"])
+            if not isinstance(other_place, dict):
+                raise SetupContractError(
+                    "Cairo supply occupancy names an unknown place"
+                )
+            other_cells = other_place.get("hexes", [other_place.get("hex")])
+            if not isinstance(other_cells, list) or any(
+                not isinstance(cell, str) or cell not in hexes for cell in other_cells
+            ):
+                raise SetupContractError(
+                    "Cairo supply occupancy has invalid place cells"
+                )
+            overlap = sorted(set(other_cells) & set(cairo_cells))
+            if overlap:
+                if source_row.get("kind") != "supply-unit" or len(other_cells) != 1:
+                    raise SetupContractError(
+                        "another source place can choose Cairo cells; capacity is unresolved"
+                    )
+                possible_cells = other_cells
+        elif set(source_placement) == {"hexes"}:
+            other_cells = source_placement["hexes"]
+            if not isinstance(other_cells, list) or any(
+                not isinstance(cell, str) or cell not in hexes for cell in other_cells
+            ):
+                raise SetupContractError("Cairo supply occupancy has invalid hexes")
+            overlap = sorted(set(other_cells) & set(cairo_cells))
+            if overlap:
+                if source_row.get("kind") != "supply-unit" or len(other_cells) != 1:
+                    raise SetupContractError(
+                        "another source row can choose Cairo cells; capacity is unresolved"
+                    )
+                possible_cells = other_cells
+        elif set(source_placement) in ({"box"}, {"air_facility"}):
+            continue
+        elif isinstance(source_placement.get("sheets"), list):
+            if "E" in source_placement["sheets"]:
+                raise SetupContractError(
+                    "an unresolved map-range supply row can overlap Cairo"
+                )
+            continue
+        else:
+            raise SetupContractError(
+                "Cairo supply occupancy uses an unsupported locator"
+            )
+
+        for location_id in possible_cells:
+            count = source_row.get("count", 1)
+            if type(count) is not int or count < 1:
+                raise SetupContractError("Cairo supply occupancy count is malformed")
+            cairo_occupancy[location_id] += count
+
+    for location_id in cairo_cells:
+        cell = hexes.get(location_id)
+        if (
+            not isinstance(cell, dict)
+            or cell.get("id") != location_id
+            or cell.get("sheet") != "E"
+            or cell.get("terrain") != "major-city"
+            or cell.get("settlement") != "major-city"
+        ):
+            raise SetupContractError("Cairo map cell is not a verified major-city hex")
+
+    distribution_options: list[str] = []
+    allocation: list[tuple[str, int]] = []
+
+    def enumerate_distributions(index: int, remaining: int) -> None:
+        if index == len(cairo_cells):
+            if remaining == 0:
+                distribution_options.append(
+                    ".".join(
+                        f"{location_id}x{count}"
+                        for location_id, count in allocation
+                        if count
+                    )
+                )
+            return
+        location_id = cairo_cells[index]
+        remaining_capacity = 5 - cairo_occupancy[location_id]
+        if remaining_capacity < 0:
+            return
+        for count in range(min(remaining, remaining_capacity) + 1):
+            allocation.append((location_id, count))
+            enumerate_distributions(index + 1, remaining - count)
+            allocation.pop()
+
+    enumerate_distributions(0, cairo_row["count"])
+    distribution_options.sort()
+    if not distribution_options:
+        raise SetupContractError("Cairo has no source-legal supply distribution")
+
     return {
         "schema_version": HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION,
-        "kind": "direct-together-player-supply-group-placements",
+        "kind": HOTSEAT_PLAYER_SUPPLY_GROUP_KIND,
         "groups": [
             {
                 "requirement_id": "setup.cw.supply.replaces.2.together-location",
@@ -1387,6 +1528,7 @@ def _derive_player_supply_group_placements(
                     "together": True,
                 },
                 "location_options": candidate_ids,
+                "distribution_options": [],
                 "source": {
                     "scenario_path": scenario_path,
                     "scenario_sha256": scenario_record["sha256"],
@@ -1394,7 +1536,30 @@ def _derive_player_supply_group_placements(
                     "map_sha256": map_record["sha256"],
                     "rule_references": ["CNA1979:59.2", "CNA1979:32.11", "R-189"],
                 },
-            }
+            },
+            {
+                "requirement_id": "setup.cw.supply.adds.1.cairo-distribution",
+                "owner": "cw",
+                "source_pointer": cairo_target_pointer,
+                "count": cairo_row["count"],
+                "ammo_points": cairo_row["ammo"],
+                "fuel_points": cairo_row["fuel"],
+                "placement": {"place": "cairo"},
+                "location_options": cairo_cells,
+                "distribution_options": distribution_options,
+                "source": {
+                    "scenario_path": scenario_path,
+                    "scenario_sha256": scenario_record["sha256"],
+                    "map_path": MAP_HEXES_PATH,
+                    "map_sha256": map_record["sha256"],
+                    "rule_references": [
+                        "CNA1979:60.92",
+                        "CNA1979:59.2",
+                        "CNA1979:32.11",
+                        "R-189",
+                    ],
+                },
+            },
         ],
         "complete": False,
         "start_eligible": False,
@@ -1719,6 +1884,26 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    legacy_v10_player_groups = _legacy_hotseat_v10_player_supply_groups_contract(
+        expected
+    )
+    if contract == legacy_v10_player_groups:
+        return legacy_v10_player_groups["contract_sha256"]
+    legacy_v10_named_player_groups = _legacy_hotseat_v10_named_supply_contract(
+        legacy_v10_player_groups
+    )
+    if contract == legacy_v10_named_player_groups:
+        return legacy_v10_named_player_groups["contract_sha256"]
+    legacy_v10_tripoli_player_groups = _legacy_hotseat_v10_tripoli_supply_contract(
+        legacy_v10_player_groups
+    )
+    if contract == legacy_v10_tripoli_player_groups:
+        return legacy_v10_tripoli_player_groups["contract_sha256"]
+    legacy_v10_initial_player_groups = _legacy_hotseat_v10_player_supply_contract(
+        legacy_v10_player_groups
+    )
+    if contract == legacy_v10_initial_player_groups:
+        return legacy_v10_initial_player_groups["contract_sha256"]
     legacy_v10_named_supply = _legacy_hotseat_v10_named_supply_contract(expected)
     if contract == legacy_v10_named_supply:
         return legacy_v10_named_supply["contract_sha256"]
@@ -1765,6 +1950,57 @@ def _legacy_hotseat_v10_supply_contract(current: dict[str, Any]) -> dict[str, An
         LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
     )
     legacy.pop("player_supply_groups", None)
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
+def _legacy_hotseat_v10_player_supply_groups_contract(
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """Reconstruct v10's single together-choice groups before Cairo support."""
+    if (
+        current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v10")
+    legacy = copy.deepcopy(
+        {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    group_projection = legacy.get("player_supply_groups")
+    if not isinstance(group_projection, dict):
+        raise SetupContractError("current player supply group projection is absent")
+    groups = group_projection.get("groups")
+    prior_groups = (
+        [
+            group
+            for group in groups
+            if isinstance(group, dict)
+            and group.get("source_pointer")
+            == "/abstractions/air_and_logistics/replaces/cw/supply/2"
+        ]
+        if isinstance(groups, list)
+        else []
+    )
+    selection = legacy.get("selection", {})
+    is_target = (
+        isinstance(selection, dict)
+        and selection.get("scenario_id") == "scenario:grazianis-offensive"
+        and selection.get("mode") == "land-only"
+    )
+    if len(prior_groups) != int(is_target):
+        raise SetupContractError("prior v10 together-supply group count differs")
+    previous_groups = copy.deepcopy(prior_groups)
+    for previous_group in previous_groups:
+        previous_group.pop("distribution_options", None)
+    legacy["player_supply_groups"] = {
+        "schema_version": 1,
+        "kind": "direct-together-player-supply-group-placements",
+        "groups": previous_groups,
+        "complete": False,
+        "start_eligible": False,
+    }
     legacy["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(legacy)
     )
@@ -4998,6 +5234,20 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
+                legacy_v10_player_groups = (
+                    _legacy_hotseat_v10_player_supply_groups_contract(computed)
+                )
+                legacy_v10_named_player_groups = (
+                    _legacy_hotseat_v10_named_supply_contract(legacy_v10_player_groups)
+                )
+                legacy_v10_tripoli_player_groups = (
+                    _legacy_hotseat_v10_tripoli_supply_contract(
+                        legacy_v10_player_groups
+                    )
+                )
+                legacy_v10_initial_player_groups = (
+                    _legacy_hotseat_v10_player_supply_contract(legacy_v10_player_groups)
+                )
                 legacy_v10_tripoli_supply = _legacy_hotseat_v10_tripoli_supply_contract(
                     computed
                 )
@@ -5015,7 +5265,15 @@ def main(argv: list[str] | None = None) -> int:
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_v10_tripoli_supply:
+                if submitted == legacy_v10_player_groups:
+                    verified = legacy_v10_player_groups
+                elif submitted == legacy_v10_named_player_groups:
+                    verified = legacy_v10_named_player_groups
+                elif submitted == legacy_v10_tripoli_player_groups:
+                    verified = legacy_v10_tripoli_player_groups
+                elif submitted == legacy_v10_initial_player_groups:
+                    verified = legacy_v10_initial_player_groups
+                elif submitted == legacy_v10_tripoli_supply:
                     verified = legacy_v10_tripoli_supply
                 elif submitted == legacy_v10_named_supply:
                     verified = legacy_v10_named_supply

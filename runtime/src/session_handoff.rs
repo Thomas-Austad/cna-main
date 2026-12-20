@@ -25,6 +25,7 @@ use crate::phase_command::{
 use crate::source_setup_contract::{
     PrintedCell, VerifiedConditionalOpeningReserveCandidate, VerifiedInitialSupply,
     VerifiedInitialUnit, VerifiedSetupContract, VerifiedSetupHotseat, VerifiedSetupSelection,
+    cairo_supply_distribution_options,
 };
 use crate::{DurableCommandError, DurableEventStore, DurableTransactionReceipt};
 
@@ -227,11 +228,15 @@ impl SessionPolicy {
                 .player_supply_groups()
                 .iter()
                 .map(|group| {
+                    let choices = if group.distribution_options.is_empty() {
+                        &group.location_options
+                    } else {
+                        &group.distribution_options
+                    };
                     Ok(SetupRequirement::new(
                         SessionToken::new(group.requirement_id.clone())?,
                         SessionToken::new(group.owner.clone())?,
-                        group
-                            .location_options
+                        choices
                             .iter()
                             .map(|location| SessionToken::new(location.clone()))
                             .collect::<Result<Vec<_>, EventLogError>>()?,
@@ -954,12 +959,21 @@ pub struct SessionState {
 struct PlayerSupplyGroupPromotion {
     actor: SessionToken,
     location: SessionToken,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    allocations: Vec<PlayerSupplyGroupAllocation>,
     source_pointer: String,
     scenario_sha256: String,
     map_sha256: String,
     count: u32,
     ammo_points: u32,
     fuel_points: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlayerSupplyGroupAllocation {
+    location: String,
+    count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1130,6 +1144,7 @@ pub struct LocalHotseatPlayerSupplyGroup {
     pub ammo_points: u32,
     pub fuel_points: u32,
     pub location_options: Vec<String>,
+    pub distribution_options: Vec<String>,
     pub recorded_value: Option<String>,
 }
 
@@ -1487,15 +1502,27 @@ impl SessionState {
             .collect::<Vec<_>>();
         for (requirement, promotion) in &self.promoted_player_supply_groups {
             if &promotion.actor == viewer_side {
-                for counter in 1..=promotion.count {
-                    initial_supplies.push(LocalHotseatInitialSupply {
-                        inventory_id: format!("{}:counter:{counter}", requirement.as_str()),
-                        kind: "regular-supply-unit".to_owned(),
+                let allocations = if promotion.allocations.is_empty() {
+                    vec![PlayerSupplyGroupAllocation {
                         location: promotion.location.as_str().to_owned(),
-                        location_kind: None,
-                        ammo_points: promotion.ammo_points,
-                        fuel_points: promotion.fuel_points,
-                    });
+                        count: promotion.count,
+                    }]
+                } else {
+                    promotion.allocations.clone()
+                };
+                let mut counter = 0;
+                for allocation in allocations {
+                    for _ in 0..allocation.count {
+                        counter += 1;
+                        initial_supplies.push(LocalHotseatInitialSupply {
+                            inventory_id: format!("{}:counter:{counter}", requirement.as_str()),
+                            kind: "regular-supply-unit".to_owned(),
+                            location: allocation.location.clone(),
+                            location_kind: None,
+                            ammo_points: promotion.ammo_points,
+                            fuel_points: promotion.fuel_points,
+                        });
+                    }
                 }
             }
         }
@@ -1778,6 +1805,7 @@ impl SessionState {
                     ammo_points: group.ammo_points,
                     fuel_points: group.fuel_points,
                     location_options: group.location_options.clone(),
+                    distribution_options: group.distribution_options.clone(),
                     recorded_value: own_requirements
                         .iter()
                         .find(|requirement| requirement.id.as_str() == group.requirement_id)
@@ -1911,7 +1939,13 @@ pub fn apply_setup_record(
         requirement.clone(),
         value.clone(),
     )?];
-    if let Some(event) = player_supply_group_promotion_event(policy, actor, requirement, value)? {
+    if let Some(event) = player_supply_group_promotion_event(
+        policy,
+        store.store().state(),
+        actor,
+        requirement,
+        value,
+    )? {
         events.push(event);
     }
     transact_session(store, policy, request_id, expected_version, events)
@@ -1950,6 +1984,7 @@ pub fn apply_setup_records(
         )?);
         if let Some(event) = player_supply_group_promotion_event(
             policy,
+            store.store().state(),
             actor.clone(),
             requirement.clone(),
             value.clone(),
@@ -2173,6 +2208,7 @@ fn reduce_session_event(
             }
             let expected = expected_player_supply_group_promotion(
                 policy,
+                state,
                 payload.promotion.actor.clone(),
                 payload.requirement.clone(),
                 payload.promotion.location.clone(),
@@ -2305,6 +2341,7 @@ fn validate_session_state(
         }
         let expected = expected_player_supply_group_promotion(
             policy,
+            state,
             promotion.actor.clone(),
             requirement_id.clone(),
             promotion.location.clone(),
@@ -2452,12 +2489,13 @@ fn setup_record_event(
 
 fn player_supply_group_promotion_event(
     policy: &SessionPolicy,
+    state: &SessionState,
     actor: SessionToken,
     requirement: SessionToken,
-    location: SessionToken,
+    choice: SessionToken,
 ) -> Result<Option<GameEvent>, SessionCommandError> {
     let Some(promotion) =
-        expected_player_supply_group_promotion(policy, actor, requirement.clone(), location)
+        expected_player_supply_group_promotion(policy, state, actor, requirement.clone(), choice)
             .map_err(SessionCommandError::Rejected)?
     else {
         return Ok(None);
@@ -2475,9 +2513,10 @@ fn player_supply_group_promotion_event(
 
 fn expected_player_supply_group_promotion(
     policy: &SessionPolicy,
+    state: &SessionState,
     actor: SessionToken,
     requirement: SessionToken,
-    location: SessionToken,
+    choice: SessionToken,
 ) -> Result<Option<PlayerSupplyGroupPromotion>, String> {
     let Some(contract) = policy.setup_contract.as_ref() else {
         return Ok(None);
@@ -2523,26 +2562,152 @@ fn expected_player_supply_group_promotion(
         .get("location_options")
         .and_then(Value::as_array)
         .ok_or_else(|| "verified player supply group locations are malformed".to_owned())?;
-    if owner != actor.as_str()
-        || !location_options
-            .iter()
-            .any(|candidate| candidate.as_str() == Some(location.as_str()))
-    {
+    if owner != actor.as_str() {
         return Ok(None);
+    }
+    let count = number_field(group, "count")?;
+    let distribution_options = group
+        .get("distribution_options")
+        .and_then(Value::as_array)
+        .map(|options| options.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let mut allocations = Vec::new();
+    if distribution_options.is_empty() {
+        if !location_options
+            .iter()
+            .any(|candidate| candidate.as_str() == Some(choice.as_str()))
+        {
+            return Ok(None);
+        }
+    } else {
+        if !distribution_options
+            .iter()
+            .any(|candidate| *candidate == choice.as_str())
+        {
+            return Ok(None);
+        }
+        allocations = parse_player_supply_distribution(choice.as_str(), location_options, count)?;
+        ensure_cairo_supply_distribution_capacity(policy, state, &requirement, &allocations)?;
     }
     let source = group
         .get("source")
         .ok_or_else(|| "verified player supply group source is missing".to_owned())?;
     Ok(Some(PlayerSupplyGroupPromotion {
         actor,
-        location,
+        location: choice,
+        allocations,
         source_pointer: string_field(group, "source_pointer")?,
         scenario_sha256: string_field(source, "scenario_sha256")?,
         map_sha256: string_field(source, "map_sha256")?,
-        count: number_field(group, "count")?,
+        count,
         ammo_points: number_field(group, "ammo_points")?,
         fuel_points: number_field(group, "fuel_points")?,
     }))
+}
+
+fn parse_player_supply_distribution(
+    choice: &str,
+    allowed_locations: &[Value],
+    expected_count: u32,
+) -> Result<Vec<PlayerSupplyGroupAllocation>, String> {
+    let allowed = allowed_locations
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<BTreeSet<_>>();
+    let mut allocations = Vec::new();
+    let mut total = 0_u32;
+    let mut previous = None;
+    for item in choice.split('.') {
+        let (location, count_text) = item
+            .split_once('x')
+            .ok_or_else(|| "Cairo supply distribution is malformed".to_owned())?;
+        let count = count_text
+            .parse::<u32>()
+            .map_err(|_| "Cairo supply distribution count is malformed".to_owned())?;
+        if !is_valid_hex_token(location)
+            || !allowed.contains(location)
+            || count == 0
+            || previous.is_some_and(|prior| prior >= location)
+            || count.to_string() != count_text
+        {
+            return Err("Cairo supply distribution contains an invalid or repeated hex".to_owned());
+        }
+        total = total
+            .checked_add(count)
+            .ok_or_else(|| "Cairo supply distribution count overflows".to_owned())?;
+        allocations.push(PlayerSupplyGroupAllocation {
+            location: location.to_owned(),
+            count,
+        });
+        previous = Some(location);
+    }
+    let canonical = allocations
+        .iter()
+        .map(|allocation| format!("{}x{}", allocation.location, allocation.count))
+        .collect::<Vec<_>>()
+        .join(".");
+    if allocations.is_empty() || total != expected_count || canonical != choice {
+        return Err("Cairo supply distribution must place exactly three counters".to_owned());
+    }
+    Ok(allocations)
+}
+
+fn is_valid_hex_token(value: &str) -> bool {
+    value.len() == 5
+        && value.as_bytes()[0].is_ascii_uppercase()
+        && value[1..].bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn ensure_cairo_supply_distribution_capacity(
+    policy: &SessionPolicy,
+    state: &SessionState,
+    current_requirement: &SessionToken,
+    allocations: &[PlayerSupplyGroupAllocation],
+) -> Result<(), String> {
+    for allocation in allocations {
+        let mut occupied = policy
+            .initial_supplies
+            .iter()
+            .filter(|supply| {
+                supply.location_kind() == "hex"
+                    && supply.kind() == "regular-supply-unit"
+                    && supply.location() == allocation.location
+            })
+            .count() as u32;
+        for (requirement, promotion) in &state.promoted_player_supply_groups {
+            if requirement == current_requirement {
+                continue;
+            }
+            if promotion.allocations.is_empty() {
+                if promotion.location.as_str() == allocation.location {
+                    occupied = occupied
+                        .checked_add(promotion.count)
+                        .ok_or_else(|| "current supply occupancy overflows".to_owned())?;
+                }
+            } else if let Some(existing) = promotion
+                .allocations
+                .iter()
+                .find(|existing| existing.location == allocation.location)
+            {
+                occupied = occupied
+                    .checked_add(existing.count)
+                    .ok_or_else(|| "current supply occupancy overflows".to_owned())?;
+            }
+        }
+        if !supply_capacity_allows(occupied, allocation.count, 5) {
+            return Err(format!(
+                "Cairo supply distribution exceeds the current five-counter major-city limit at {}",
+                allocation.location
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn supply_capacity_allows(occupied: u32, requested: u32, limit: u32) -> bool {
+    occupied
+        .checked_add(requested)
+        .is_some_and(|total| total <= limit)
 }
 
 fn first_line_truck_split_prerequisite<'a>(
@@ -3952,17 +4117,31 @@ fn validate_hotseat_setup_contract(
             .and_then(Value::as_array)
             .ok_or_else(|| "player supply group list is malformed".to_owned())?;
         let is_target = scenario_id == "scenario:grazianis-offensive" && mode == "land-only";
+        let group_schema = projection.get("schema_version").and_then(Value::as_u64);
+        let legacy_groups = group_schema == Some(1)
+            && projection.get("kind").and_then(Value::as_str)
+                == Some("direct-together-player-supply-group-placements");
+        let current_groups = group_schema == Some(2)
+            && projection.get("kind").and_then(Value::as_str)
+                == Some("direct-player-supply-group-placements");
+        let expected_count = if !is_target {
+            0
+        } else if current_groups {
+            2
+        } else if legacy_groups {
+            1
+        } else {
+            usize::MAX
+        };
         if projection.len() != 5
-            || projection.get("schema_version").and_then(Value::as_u64) != Some(1)
-            || projection.get("kind").and_then(Value::as_str)
-                != Some("direct-together-player-supply-group-placements")
+            || (!legacy_groups && !current_groups)
             || projection.get("complete").and_then(Value::as_bool) != Some(false)
             || projection.get("start_eligible").and_then(Value::as_bool) != Some(false)
-            || groups.len() != usize::from(is_target)
+            || groups.len() != expected_count
         {
             return Err("player supply group projection is malformed or Start-eligible".to_owned());
         }
-        for group in groups {
+        for (index, group) in groups.iter().enumerate() {
             let id = group
                 .get("requirement_id")
                 .and_then(Value::as_str)
@@ -3989,8 +4168,22 @@ fn validate_hotseat_setup_contract(
                 .collect::<Result<Vec<_>, _>>()?;
             let placement = group
                 .get("placement")
-                .and_then(Value::as_object)
                 .ok_or_else(|| "player supply group placement is malformed".to_owned())?;
+            let distribution_options = if current_groups {
+                group
+                    .get("distribution_options")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| "player supply group distributions are malformed".to_owned())?
+                    .iter()
+                    .map(|value| {
+                        value.as_str().map(str::to_owned).ok_or_else(|| {
+                            "player supply group distribution is malformed".to_owned()
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                Vec::new()
+            };
             let source = group
                 .get("source")
                 .and_then(Value::as_object)
@@ -4003,42 +4196,70 @@ fn validate_hotseat_setup_contract(
                 "data/scenarios/{}.json",
                 scenario_id.trim_start_matches("scenario:")
             );
-            let placement_sheets_valid = placement
-                .get("sheets")
-                .and_then(Value::as_array)
-                .is_some_and(|sheets| sheets.len() == 1 && sheets[0].as_str() == Some("D"));
-            if group.as_object().map(serde_json::Map::len) != Some(9)
-                || id != "setup.cw.supply.replaces.2.together-location"
-                || owner != "cw"
-                || pointer != "/abstractions/air_and_logistics/replaces/cw/supply/2"
-                || group.get("count").and_then(Value::as_u64) != Some(3)
-                || group.get("ammo_points").and_then(Value::as_u64) != Some(40)
-                || group.get("fuel_points").and_then(Value::as_u64) != Some(30)
-                || placement.len() != 3
-                || !placement_sheets_valid
-                || placement.get("west_of").and_then(Value::as_str) != Some("D3714")
-                || placement.get("together").and_then(Value::as_bool) != Some(true)
-                || options.len() < 2
-                || options.iter().any(|option| !is_valid_hex_id(option))
-                || options.iter().collect::<BTreeSet<_>>().len() != options.len()
-                || options.windows(2).any(|pair| pair[0] >= pair[1])
-                || source.len() != 5
-                || source.get("scenario_path").and_then(Value::as_str)
-                    != Some(expected_scenario_path.as_str())
-                || source.get("scenario_sha256")
-                    != object.get("source").and_then(|value| value.get("sha256"))
-                || source.get("map_path").and_then(Value::as_str) != Some("data/map/hexes.json")
-                || !source
+            let common_valid = owner == "cw"
+                && group.get("count").and_then(Value::as_u64) == Some(3)
+                && group.get("ammo_points").and_then(Value::as_u64) == Some(40)
+                && options.iter().all(|option| is_valid_hex_id(option))
+                && options.iter().collect::<BTreeSet<_>>().len() == options.len()
+                && options.windows(2).all(|pair| pair[0] < pair[1])
+                && source.len() == 5
+                && source.get("scenario_path").and_then(Value::as_str)
+                    == Some(expected_scenario_path.as_str())
+                && source.get("scenario_sha256")
+                    == object.get("source").and_then(|value| value.get("sha256"))
+                && source.get("map_path").and_then(Value::as_str) == Some("data/map/hexes.json")
+                && source
                     .get("map_sha256")
                     .and_then(Value::as_str)
-                    .is_some_and(|value| is_lower_hex(value, 64))
-                || rules.iter().filter_map(Value::as_str).collect::<Vec<_>>()
-                    != ["CNA1979:59.2", "CNA1979:32.11", "R-189"]
+                    .is_some_and(|value| is_lower_hex(value, 64));
+            let (expected_values, row_valid) = if pointer
+                == "/abstractions/air_and_logistics/replaces/cw/supply/2"
             {
+                let placement = placement.as_object();
+                let placement_sheets_valid = placement.is_some_and(|placement| {
+                    placement
+                        .get("sheets")
+                        .and_then(Value::as_array)
+                        .is_some_and(|sheets| sheets.len() == 1 && sheets[0].as_str() == Some("D"))
+                        && placement.len() == 3
+                        && placement.get("west_of").and_then(Value::as_str) == Some("D3714")
+                        && placement.get("together").and_then(Value::as_bool) == Some(true)
+                });
+                let valid = (legacy_groups
+                    && group.as_object().map(serde_json::Map::len) == Some(9)
+                    || current_groups
+                        && group.as_object().map(serde_json::Map::len) == Some(10)
+                        && distribution_options.is_empty())
+                    && id == "setup.cw.supply.replaces.2.together-location"
+                    && index == 0
+                    && pointer == "/abstractions/air_and_logistics/replaces/cw/supply/2"
+                    && group.get("fuel_points").and_then(Value::as_u64) == Some(30)
+                    && placement_sheets_valid
+                    && options.len() >= 2
+                    && rules.iter().filter_map(Value::as_str).collect::<Vec<_>>()
+                        == ["CNA1979:59.2", "CNA1979:32.11", "R-189"];
+                (options.clone(), valid)
+            } else if pointer == "/abstractions/air_and_logistics/adds/cw/supply/1" {
+                let cairo_cells = ["E1730", "E1829", "E1830", "E1930", "E1931"];
+                let valid = current_groups
+                    && group.as_object().map(serde_json::Map::len) == Some(10)
+                    && index == 1
+                    && id == "setup.cw.supply.adds.1.cairo-distribution"
+                    && group.get("fuel_points").and_then(Value::as_u64) == Some(60)
+                    && placement == &serde_json::json!({"place": "cairo"})
+                    && options == cairo_cells.map(str::to_owned).to_vec()
+                    && distribution_options == cairo_supply_distribution_options()
+                    && rules.iter().filter_map(Value::as_str).collect::<Vec<_>>()
+                        == ["CNA1979:60.92", "CNA1979:59.2", "CNA1979:32.11", "R-189"];
+                (distribution_options, valid)
+            } else {
+                return Err("player supply group has an unsupported source pointer".to_owned());
+            };
+            if !common_valid || !row_valid {
                 return Err("player supply group differs from its verified source row".to_owned());
             }
             if expected_policy
-                .insert((id.to_owned(), owner.to_owned()), options)
+                .insert((id.to_owned(), owner.to_owned()), expected_values)
                 .is_some()
             {
                 return Err("player supply group duplicates a setup requirement".to_owned());
@@ -4145,4 +4366,32 @@ pub fn load_session_store(
     let event_store = load_session_state(snapshot.json(), &bundle, policy)?;
     let durable = DurableEventStore::new(repository.clone(), event_store)?;
     Ok((durable, snapshot))
+}
+
+#[cfg(test)]
+mod player_supply_distribution_tests {
+    use super::{parse_player_supply_distribution, supply_capacity_allows};
+    use serde_json::Value;
+
+    #[test]
+    fn cairo_distribution_requires_exact_count_and_known_distinct_cells() {
+        let allowed = ["E1730", "E1829", "E1830", "E1930", "E1931"]
+            .into_iter()
+            .map(Value::from)
+            .collect::<Vec<_>>();
+        let distribution = parse_player_supply_distribution("E1730x2.E1829x1", &allowed, 3)
+            .expect("canonical distribution uses two verified Cairo cells");
+        assert_eq!(distribution.len(), 2);
+        assert!(parse_player_supply_distribution("E1730x4", &allowed, 3).is_err());
+        assert!(parse_player_supply_distribution("E1730x2.E1730x1", &allowed, 3).is_err());
+        assert!(parse_player_supply_distribution("E1730x2.E1831x1", &allowed, 3).is_err());
+        assert!(parse_player_supply_distribution("E1829x1.E1730x2", &allowed, 3).is_err());
+    }
+
+    #[test]
+    fn cairo_distribution_obeys_the_five_counter_major_city_cap() {
+        assert!(supply_capacity_allows(2, 3, 5));
+        assert!(!supply_capacity_allows(3, 3, 5));
+        assert!(!supply_capacity_allows(u32::MAX, 1, 5));
+    }
 }

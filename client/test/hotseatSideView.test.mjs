@@ -263,11 +263,117 @@ test("v10 offers only verified own-side together-supply locations and prepares a
   }));
   const reopened = parseHotseatSideView(recorded, "cw");
   assert.equal(reopened.own.player_supply_groups[0].recorded_value, locationOptions[1]);
-  assert.throws(() => preparePlayerSupplyGroupCommand(reopened, "cw", requirementId, locationOptions[1], "repeat"), /unrecorded location/);
+  assert.throws(() => preparePlayerSupplyGroupCommand(reopened, "cw", requirementId, locationOptions[1], "repeat"), /unrecorded placement/);
   assert.throws(() => parseHotseatSideView({
     ...recorded,
     own: { ...recorded.own, initial_supplies: [] },
   }, "cw"), /inventory count is inconsistent/);
+});
+
+test("v10 accepts only an offered complete Cairo distribution and prepares a typed command", () => {
+  const requirementId = "synthetic-cairo-supply";
+  const locationOptions = ["E1730", "E1829", "E1830", "E1930", "E1931"];
+  const distributionOptions = ["E1730x3", "E1730x2.E1829x1"];
+  const binding = {
+    scenario_id: "scenario:synthetic",
+    mode: "land-only",
+    contract_sha256: "a".repeat(64),
+    bundle_id: `sha256:${"b".repeat(64)}`,
+    content_sha256: "c".repeat(64),
+    source_commit: "d".repeat(40),
+    source_tree: "e".repeat(40),
+    policy_fingerprint: `sha256:${"f".repeat(64)}`,
+    snapshot_digest: `sha256:${"1".repeat(64)}`,
+    store_version: 3,
+  };
+  const v10 = {
+    schema: "cna-local-hotseat-view/v10",
+    session_binding: binding,
+    viewer_side: "cw",
+    phase: "session.setup",
+    started: false,
+    start_eligible: false,
+    own: {
+      required: 1,
+      recorded: 0,
+      requirements: [{ id: requirementId, allowed_values: distributionOptions, recorded_value: null }],
+      fixed_groups: [],
+      initial_units: [],
+      initial_supplies: [],
+      conditional_opening_reserve_candidates: [],
+      first_line_truck_splits: [],
+      setup_coverage: {
+        single_unit_deployment_rows: 0,
+        single_unit_supported_rows: 0,
+        single_unit_uninterpreted_rows: 0,
+        verified_fixed_groups: 0,
+        complete: false,
+        start_eligible: false,
+      },
+      readiness_reasons: [
+        { code: "modeled_opening_choice_pending", reference_id: requirementId },
+        { code: "setup_coverage_unverified", reference_id: null },
+      ],
+      opening_headquarters: [],
+      scheduled_opening_arrivals: [],
+      player_supply_groups: [{
+        requirement_id: requirementId,
+        owner: "cw",
+        count: 3,
+        ammo_points: 40,
+        fuel_points: 60,
+        location_options: locationOptions,
+        distribution_options: distributionOptions,
+        recorded_value: null,
+      }],
+    },
+    opponent_readiness: { required: 1, recorded: 0, complete: false },
+  };
+  const parsed = parseHotseatSideView(v10, "cw");
+  assert.deepEqual(parsed.own.player_supply_groups[0].distribution_options, distributionOptions);
+  const command = preparePlayerSupplyGroupCommand(
+    parsed,
+    "cw",
+    requirementId,
+    distributionOptions[1],
+    "synthetic-cairo-request",
+  );
+  assert.deepEqual(command, {
+    schema: "cna-local-hotseat-command/v3",
+    operation: "player-supply-group-distribution",
+    session: binding,
+    actor: "cw",
+    requirement_id: requirementId,
+    request_id: "synthetic-cairo-request",
+    distribution: distributionOptions[1],
+  });
+  assert.throws(
+    () => preparePlayerSupplyGroupCommand(parsed, "cw", requirementId, "E1730x4", "bad-count"),
+    /offered by the current compiled snapshot/,
+  );
+  assert.throws(() => parseHotseatSideView({
+    ...v10,
+    own: {
+      ...v10.own,
+      player_supply_groups: [{ ...v10.own.player_supply_groups[0], distribution_options: ["E1730x4"] }],
+    },
+  }, "cw"), /full group/);
+
+  const recorded = structuredClone(v10);
+  recorded.own.recorded = 1;
+  recorded.own.requirements[0].recorded_value = distributionOptions[1];
+  recorded.own.player_supply_groups[0].recorded_value = distributionOptions[1];
+  recorded.own.readiness_reasons = [{ code: "setup_coverage_unverified", reference_id: null }];
+  recorded.own.initial_supplies = ["E1730", "E1730", "E1829"].map((location, index) => ({
+    inventory_id: `${requirementId}:counter:${index + 1}`,
+    kind: "regular-supply-unit",
+    location,
+    ammo_points: 40,
+    fuel_points: 60,
+  }));
+  assert.equal(parseHotseatSideView(recorded, "cw").own.initial_supplies.length, 3);
+  recorded.own.initial_supplies[2].location = "E1830";
+  assert.throws(() => parseHotseatSideView(recorded, "cw"), /does not match its group choice/);
 });
 
 test("accepts typed opening supply stock only in the v2 local snapshot", () => {

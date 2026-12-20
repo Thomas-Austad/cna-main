@@ -564,7 +564,10 @@ struct HotseatPreparedPlayerSupplyGroupCommand {
     actor: String,
     requirement_id: String,
     request_id: String,
-    location: String,
+    #[serde(default)]
+    location: Option<String>,
+    #[serde(default)]
+    distribution: Option<String>,
 }
 
 fn run_source_bound(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
@@ -1365,9 +1368,7 @@ fn hotseat_apply_player_supply_group_command(
     contract: &VerifiedSetupHotseat,
     command: HotseatPreparedPlayerSupplyGroupCommand,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if command.schema != "cna-local-hotseat-command/v3"
-        || command.operation != "player-supply-group-location"
-    {
+    if command.schema != "cna-local-hotseat-command/v3" {
         return Err(invalid_input(
             "prepared player-supply command schema or operation is unsupported",
         )
@@ -1377,15 +1378,56 @@ fn hotseat_apply_player_supply_group_command(
         return Err(invalid_input("prepared player-supply actor must be axis or cw").into());
     }
 
-    if !contract.allows_player_supply_group_location(
-        &command.requirement_id,
-        &command.actor,
-        &command.location,
-    ) {
-        return Err(invalid_input(
-            "prepared player-supply command is not an offered choice for its owner",
-        )
-        .into());
+    let choice = match command.operation.as_str() {
+        "player-supply-group-location" => {
+            let Some(location) = command.location.as_deref() else {
+                return Err(
+                    invalid_input("prepared supply-location command has no location").into(),
+                );
+            };
+            if command.distribution.is_some()
+                || !contract.allows_player_supply_group_location(
+                    &command.requirement_id,
+                    &command.actor,
+                    location,
+                )
+            {
+                return Err(invalid_input(
+                    "prepared player-supply command is not an offered choice for its owner",
+                )
+                .into());
+            }
+            location
+        }
+        "player-supply-group-distribution" => {
+            let Some(distribution) = command.distribution.as_deref() else {
+                return Err(
+                    invalid_input("prepared Cairo supply command has no distribution").into(),
+                );
+            };
+            if command.location.is_some()
+                || !contract.allows_player_supply_group_distribution(
+                    &command.requirement_id,
+                    &command.actor,
+                    distribution,
+                )
+            {
+                return Err(invalid_input(
+                    "prepared player-supply distribution is not offered for its owner",
+                )
+                .into());
+            }
+            distribution
+        }
+        _ => {
+            return Err(invalid_input(
+                "prepared player-supply command schema or operation is unsupported",
+            )
+            .into());
+        }
+    };
+    if choice.is_empty() {
+        return Err(invalid_input("prepared player-supply command choice is empty").into());
     }
 
     let repository = FileSaveRepository::new(options.save_dir.clone())?;
@@ -1408,7 +1450,7 @@ fn hotseat_apply_player_supply_group_command(
         expected_binding.store_version,
         SessionToken::new(command.actor)?,
         SessionToken::new(command.requirement_id)?,
-        SessionToken::new(command.location)?,
+        SessionToken::new(choice.to_owned())?,
     )
     .map_err(command_error)?;
     match receipt.publication {
