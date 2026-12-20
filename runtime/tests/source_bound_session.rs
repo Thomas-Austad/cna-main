@@ -561,6 +561,18 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
                 .to_owned(),
         );
     }
+    for group in contract_document["player_supply_groups"]["groups"]
+        .as_array()
+        .expect("player supply groups")
+    {
+        expected_locations.extend(
+            group["location_options"]
+                .as_array()
+                .expect("complete player supply options")
+                .iter()
+                .map(|location| location.as_str().unwrap().to_owned()),
+        );
+    }
     expected_locations.extend(
         selection
             .initial_supplies
@@ -685,6 +697,10 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         + contract_document["first_line_truck_splits"]["allocations"]
             .as_array()
             .expect("verified first-line split list")
+            .len()
+        + contract_document["player_supply_groups"]["groups"]
+            .as_array()
+            .expect("verified player supply groups")
             .len();
     let save_dir = temporary.path().join("two-side-session");
 
@@ -758,6 +774,10 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     );
     let mut legacy_v10_contract = contract_document.clone();
     legacy_v10_contract["initial_supply_state_schema_version"] = Value::from(1);
+    legacy_v10_contract
+        .as_object_mut()
+        .expect("legacy contract is an object")
+        .remove("player_supply_groups");
     legacy_v10_contract
         .as_object_mut()
         .expect("legacy contract is an object")
@@ -2190,6 +2210,220 @@ fn compiled_hotseat_reopens_a_source_explicit_hq_counter_without_subordinates() 
 }
 
 #[test]
+fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary.path().join("verified-hotseat.json");
+    let selection = produce_first_public_hotseat(root, &contract_path);
+    let contract_bytes = fs::read(&contract_path).expect("read source-verified contract");
+    let contract: Value = serde_json::from_slice(&contract_bytes).expect("parse contract");
+    let groups = contract["player_supply_groups"]["groups"]
+        .as_array()
+        .expect("verified player supply groups");
+    assert_eq!(groups.len(), 1);
+    let group = &groups[0];
+    assert_eq!(group["owner"], "cw");
+    assert_eq!(group["count"], 3);
+    assert_eq!(group["ammo_points"], 40);
+    assert_eq!(group["fuel_points"], 30);
+    assert_eq!(
+        group["placement"],
+        json!({"sheets": ["D"], "west_of": "D3714", "together": true})
+    );
+    let requirement = HotseatRequirement {
+        id: group["requirement_id"].as_str().unwrap().to_owned(),
+        side: "cw".to_owned(),
+        value: group["location_options"][0].as_str().unwrap().to_owned(),
+    };
+    let choices = group["location_options"]
+        .as_array()
+        .expect("source-derived locations");
+    assert!(
+        choices.len() > 512,
+        "real map offers every verified location"
+    );
+    assert!(choices.iter().any(|choice| choice == "D3713"));
+    assert!(!choices.iter().any(|choice| choice == "D3714"));
+    assert!(!choices.iter().any(|choice| choice == "D3715"));
+    assert!(!choices.iter().any(|choice| choice == "C3713"));
+    assert!(choices.iter().any(|choice| choice == "D3613"));
+    assert!(!choices.iter().any(|choice| choice == "D3614"));
+    assert!(choices.iter().any(|choice| choice == "D3813"));
+    assert!(!choices.iter().any(|choice| choice == "D3814"));
+    assert_ne!(
+        requirement.id,
+        "setup.cw.supply.replaces.3.together-location"
+    );
+
+    let save_dir = temporary.path().join("commonwealth-supply-choice");
+    let initialized = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(&initialized, "initialize source-bound setup");
+    let before = capture_tree(&save_dir).expect("capture initial source-bound setup");
+    let snapshot_path = before
+        .keys()
+        .find(|path| path.file_name().is_some_and(|name| name == "snapshot.json"))
+        .unwrap();
+    let initial_snapshot: Value =
+        serde_json::from_slice(&before[snapshot_path]).expect("parse initial snapshot");
+    let initial_stock = initial_snapshot["initial_state"]["policy"]["initial_supplies"].clone();
+
+    let wrong_owner = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &requirement,
+            "cw-supply-wrong-owner",
+            0,
+            "axis",
+            &requirement.value,
+        ),
+    );
+    assert_failure_contains(&wrong_owner, "does not own setup requirement");
+    assert_eq!(capture_tree(&save_dir).unwrap(), before);
+
+    for (request, invalid_location) in [
+        ("cw-supply-wrong-sheet", "C3713"),
+        ("cw-supply-equal-boundary", "D3714"),
+        ("cw-supply-east-of-boundary", "D3715"),
+    ] {
+        let rejected = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-record",
+            &hotseat_record_arguments(&requirement, request, 0, "cw", invalid_location),
+        );
+        assert_failure_contains(&rejected, "is not allowed for setup requirement");
+        assert_eq!(capture_tree(&save_dir).unwrap(), before);
+    }
+
+    let accepted = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &requirement,
+            "cw-supply-choice",
+            0,
+            "cw",
+            &requirement.value,
+        ),
+    );
+    assert_success(&accepted, "record one legal whole-group destination");
+    let accepted_bytes = capture_tree(&save_dir).expect("capture accepted placement");
+    let accepted_snapshot_path = accepted_bytes
+        .keys()
+        .find(|path| path.file_name().is_some_and(|name| name == "snapshot.json"))
+        .unwrap();
+    let accepted_snapshot: Value = serde_json::from_slice(&accepted_bytes[accepted_snapshot_path])
+        .expect("parse accepted snapshot");
+    assert_eq!(
+        accepted_snapshot["state"]["policy"]["initial_supplies"], initial_stock,
+        "a player choice is separate from and does not duplicate fixed opening stock"
+    );
+
+    let duplicate = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &requirement,
+            "cw-supply-repeat",
+            1,
+            "cw",
+            &requirement.value,
+        ),
+    );
+    assert_failure_contains(&duplicate, "already has a record");
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+    let stale = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(&requirement, "cw-supply-stale", 0, "cw", &requirement.value),
+    );
+    assert_failure_contains(&stale, "stale");
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+
+    let reopen = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(
+        &reopen,
+        "reopen recorded supply choice in a separate process",
+    );
+    let view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(&view, "show the recorded destination to its owning side");
+    let view_text = String::from_utf8_lossy(&view.stdout);
+    let parsed = validate_client_hotseat_view(root, &view_text, "cw");
+    let visible_requirement = parsed["own"]["requirements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == requirement.id)
+        .expect("owner view contains the recorded source requirement");
+    assert_eq!(visible_requirement["recorded_value"], requirement.value);
+    assert_eq!(parsed["start_eligible"], false);
+    let axis_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("axis"),
+    );
+    assert_success(
+        &axis_view,
+        "show only coarse readiness to the opposing side",
+    );
+    let axis_view: Value = serde_json::from_slice(&axis_view.stdout).unwrap();
+    assert!(
+        axis_view["own"]["requirements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["id"] != requirement.id)
+    );
+    assert!(!axis_view.to_string().contains(&requirement.value));
+    assert_eq!(axis_view["start_eligible"], false);
+
+    let blocked_start = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-start",
+        &start_arguments("cw-supply-premature-start", 1),
+    );
+    assert_failure_contains(
+        &blocked_start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+}
+
+#[test]
 fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -3454,6 +3688,10 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
         + contract["first_line_truck_splits"]["allocations"]
             .as_array()
             .expect("first-line split requirements")
+            .len()
+        + contract["player_supply_groups"]["groups"]
+            .as_array()
+            .expect("player supply group requirements")
             .len();
 
     let save_dir = temporary.path().join("fixed-group-session");
@@ -4213,6 +4451,12 @@ fn assert_hotseat_side_view(
         .iter()
         .filter(|split| split["side"].as_str() == Some(viewer_side))
         .collect::<Vec<_>>();
+    let own_player_supply_groups = contract["player_supply_groups"]["groups"]
+        .as_array()
+        .expect("verified player supply group list")
+        .iter()
+        .filter(|group| group["owner"].as_str() == Some(viewer_side))
+        .collect::<Vec<_>>();
     let expected_hq = contract["opening_headquarters"]["units"]
         .as_array()
         .expect("opening HQ projection list")
@@ -4245,7 +4489,10 @@ fn assert_hotseat_side_view(
         .expect("side view includes own setup requirements");
     assert_eq!(
         own_requirements.len(),
-        own_contract_requirements.len() + own_contract_groups.len() + own_truck_splits.len()
+        own_contract_requirements.len()
+            + own_contract_groups.len()
+            + own_truck_splits.len()
+            + own_player_supply_groups.len()
     );
     for requirement in own_contract_requirements {
         let id = requirement["id"].as_str().expect("own requirement ID");
@@ -4328,6 +4575,16 @@ fn assert_hotseat_side_view(
                 .map(|choice| choice["value"].clone())
                 .collect::<Vec<_>>()
         );
+    }
+    for group in own_player_supply_groups {
+        let id = group["requirement_id"]
+            .as_str()
+            .expect("player supply requirement ID");
+        let visible = own_requirements
+            .iter()
+            .find(|visible| visible["id"].as_str() == Some(id))
+            .expect("own player supply choice is visible to its side");
+        assert_eq!(visible["allowed_values"], group["location_options"]);
     }
     let serialized =
         serde_json::to_string(&view).expect("serialize side view for redaction checks");

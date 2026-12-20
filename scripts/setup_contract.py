@@ -13,7 +13,8 @@ stock or selecting a player branch. Schema v8 adds a source-derived choice to
 split one supported fixed-hex first-line truck allotment into Land-only
 motorisation points. Schema v9 adds supported HQ-counter-only opening rows.
 Schema v10 adds a directly authored opening attachment relation distinct from
-its assigned OA parent. No schema establishes
+its assigned OA parent, plus an optional v1 source-derived player choice for
+one together-placed regular-supply group. No schema establishes
 that the whole scenario setup is valid or ready to start.
 """
 
@@ -52,6 +53,7 @@ LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 1
 HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION = 1
 HOTSEAT_FIRST_LINE_TRUCK_SPLIT_SCHEMA_VERSION = 1
 HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 2
+HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION = 1
 # Keep the partial contract bounded while adding one additional opening
 # attachment row to the previously supported first row. This is a coverage
 # limit, not a game rule or a claim that later source rows are absent.
@@ -1165,6 +1167,238 @@ def _derive_first_line_truck_splits(
     return result
 
 
+def _derive_player_supply_group_placements(
+    selection: HotseatSelection,
+    source_document: dict[str, Any],
+    scenario_source: dict[str, Any],
+    bundle_manifest: dict[str, Any],
+    *,
+    root: Path,
+) -> dict[str, Any]:
+    """Derive one together-placement from its authored locators and map."""
+    result: dict[str, Any] = {
+        "schema_version": HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION,
+        "kind": "direct-together-player-supply-group-placements",
+        "groups": [],
+        "complete": False,
+        "start_eligible": False,
+    }
+    if (
+        selection.scenario_id != "scenario:grazianis-offensive"
+        or selection.mode != "land-only"
+    ):
+        return result
+
+    abstraction = source_document.get("abstractions", {}).get("air_and_logistics")
+    replacements = (
+        abstraction.get("replaces") if isinstance(abstraction, dict) else None
+    )
+    additions = abstraction.get("adds") if isinstance(abstraction, dict) else None
+    cw = replacements.get("cw") if isinstance(replacements, dict) else None
+    rows = cw.get("supply") if isinstance(cw, dict) else None
+    if (
+        not isinstance(abstraction, dict)
+        or "CNA1979:60.92" not in abstraction.get("sources", [])
+        or not isinstance(rows, list)
+        or len(rows) <= 3
+    ):
+        raise SetupContractError(
+            "Graziani Land-only first Commonwealth supply choice is absent"
+        )
+    row = rows[2]
+    placement = row.get("placement") if isinstance(row, dict) else None
+    if (
+        not isinstance(row, dict)
+        or row.get("kind") != "supply-unit"
+        or type(row.get("count")) is not int
+        or row["count"] != 3
+        or type(row.get("ammo")) is not int
+        or row["ammo"] != 40
+        or type(row.get("fuel")) is not int
+        or row["fuel"] != 30
+        or row.get("notes") != ["Dump I."]
+        or not isinstance(placement, dict)
+        or set(placement) != {"sheets", "west_of", "together"}
+        or placement.get("sheets") != ["D"]
+        or placement.get("west_of") != "D3714"
+        or placement.get("together") is not True
+    ):
+        raise SetupContractError(
+            "Graziani Land-only first Commonwealth supply row differs from its verified form"
+        )
+
+    scenario_path = scenario_source.get("path")
+    scenario_sha256 = scenario_source.get("sha256")
+    if (
+        scenario_path != "data/scenarios/grazianis-offensive.json"
+        or not isinstance(scenario_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", scenario_sha256) is None
+    ):
+        raise SetupContractError(
+            "player supply choice has malformed scenario provenance"
+        )
+    scenario_bytes, scenario_record = _verified_bundle_bytes(
+        bundle_manifest, root, scenario_path, "player supply choice scenario"
+    )
+    if (
+        content_bundle._sha256(scenario_bytes) != scenario_sha256
+        or scenario_record.get("sha256") != scenario_sha256
+    ):
+        raise SetupContractError(
+            "player supply choice scenario differs from its bundle"
+        )
+
+    map_bytes, map_record = _verified_bundle_bytes(
+        bundle_manifest, root, MAP_HEXES_PATH, "player supply choice map"
+    )
+    places_bytes, _places_record = _verified_bundle_bytes(
+        bundle_manifest, root, MAP_PLACES_PATH, "player supply choice places"
+    )
+    map_document = _strict_json_bytes(map_bytes, "player supply choice map")
+    places_document = _strict_json_bytes(places_bytes, "player supply choice places")
+    hex_rows = map_document.get("hexes") if isinstance(map_document, dict) else None
+    place_rows = (
+        places_document.get("places") if isinstance(places_document, dict) else None
+    )
+    if not isinstance(hex_rows, list) or not isinstance(place_rows, list):
+        raise SetupContractError("player supply choice map inputs are malformed")
+    hexes = {item.get("id"): item for item in hex_rows if isinstance(item, dict)}
+    places = {item.get("id"): item for item in place_rows if isinstance(item, dict)}
+    if len(hexes) != len(hex_rows) or len(places) != len(place_rows):
+        raise SetupContractError("player supply choice map inputs have duplicate rows")
+
+    target_pointer = "/abstractions/air_and_logistics/replaces/cw/supply/2"
+    fixed_counts: dict[str, int] = {}
+    source_rows: list[tuple[str, dict[str, Any]]] = []
+    for block_name, sides in (("replaces", replacements), ("adds", additions)):
+        if not isinstance(sides, dict):
+            continue
+        for side, side_data in sides.items():
+            side_rows = (
+                side_data.get("supply", []) if isinstance(side_data, dict) else None
+            )
+            if not isinstance(side_rows, list):
+                raise SetupContractError("source supply rows are malformed")
+            for index, source_row in enumerate(side_rows):
+                if not isinstance(source_row, dict):
+                    raise SetupContractError("source supply row is malformed")
+                source_rows.append(
+                    (
+                        f"/abstractions/air_and_logistics/{block_name}/{side}/supply/{index}",
+                        source_row,
+                    )
+                )
+    if sum(pointer == target_pointer for pointer, _row in source_rows) != 1:
+        raise SetupContractError("player supply choice pointer is not unique")
+
+    for pointer, source_row in source_rows:
+        if pointer == target_pointer or source_row.get("kind") not in {
+            "supply-unit",
+            "dummy-supply-unit",
+        }:
+            continue
+        count = source_row.get("count", 1)
+        source_placement = source_row.get("placement")
+        if (
+            type(count) is not int
+            or count < 1
+            or not isinstance(source_placement, dict)
+        ):
+            raise SetupContractError("fixed supply occupancy is malformed")
+        fixed_locations: list[str] = []
+        if set(source_placement) == {"place"}:
+            place = places.get(source_placement["place"])
+            if not isinstance(place, dict):
+                raise SetupContractError("fixed supply place is not in the map catalog")
+            place_hexes = place.get("hexes", [place.get("hex")])
+            if not isinstance(place_hexes, list) or any(
+                not isinstance(hex_id, str) or hex_id not in hexes
+                for hex_id in place_hexes
+            ):
+                raise SetupContractError("fixed supply place has invalid map cells")
+            if len(place_hexes) == 1:
+                fixed_locations = place_hexes
+        elif set(source_placement) == {"hexes"}:
+            locations = source_placement["hexes"]
+            if not isinstance(locations, list) or any(
+                not isinstance(hex_id, str) or hex_id not in hexes
+                for hex_id in locations
+            ):
+                raise SetupContractError("fixed supply hex list is invalid")
+            if len(locations) == 1:
+                fixed_locations = locations
+        elif set(source_placement) == {"box"}:
+            fixed_locations = []
+        elif "sheets" in source_placement or "air_facility" in source_placement:
+            # Other owner-chosen rows do not occupy a hex before their own
+            # explicit record; they are never merged into this group.
+            fixed_locations = []
+        else:
+            raise SetupContractError("supply placement form is not supported")
+        for location in fixed_locations:
+            fixed_counts[location] = fixed_counts.get(location, 0) + count
+
+    candidate_ids: list[str] = []
+    for location_id, cell in hexes.items():
+        if (
+            not isinstance(location_id, str)
+            or HEX_ID.fullmatch(location_id) is None
+            or cell.get("id") != location_id
+            or cell.get("sheet") != location_id[0]
+            or not isinstance(cell.get("terrain"), str)
+        ):
+            raise SetupContractError(
+                "bundle map contains a malformed supply destination"
+            )
+        # Hex IDs are sheet + row RR + column CC. Both authored locators
+        # apply: Map D, with a column strictly below D3714's column 14.
+        if location_id[0] != "D" or int(location_id[3:5]) >= 14:
+            continue
+        settlement = cell.get("settlement")
+        if settlement not in {None, "major-city", "village", "bir", "oasis"}:
+            raise SetupContractError(
+                "map supply destination has an unknown settlement type"
+            )
+        limit = 5 if settlement == "major-city" else 3
+        if fixed_counts.get(location_id, 0) + row["count"] <= limit:
+            candidate_ids.append(location_id)
+    candidate_ids.sort()
+    if len(candidate_ids) < 2:
+        raise SetupContractError(
+            "source placement has fewer than two legal map choices"
+        )
+
+    return {
+        "schema_version": HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION,
+        "kind": "direct-together-player-supply-group-placements",
+        "groups": [
+            {
+                "requirement_id": "setup.cw.supply.replaces.2.together-location",
+                "owner": "cw",
+                "source_pointer": target_pointer,
+                "count": row["count"],
+                "ammo_points": row["ammo"],
+                "fuel_points": row["fuel"],
+                "placement": {
+                    "sheets": ["D"],
+                    "west_of": "D3714",
+                    "together": True,
+                },
+                "location_options": candidate_ids,
+                "source": {
+                    "scenario_path": scenario_path,
+                    "scenario_sha256": scenario_record["sha256"],
+                    "map_path": MAP_HEXES_PATH,
+                    "map_sha256": map_record["sha256"],
+                    "rule_references": ["CNA1979:59.2", "CNA1979:32.11", "R-189"],
+                },
+            }
+        ],
+        "complete": False,
+        "start_eligible": False,
+    }
+
+
 def verify_selection_contract(
     contract: Any,
     scope: SelectionScope,
@@ -1417,6 +1651,13 @@ def _derive_hotseat_contract(
         bundle_manifest=bundle_manifest,
         root=root,
     )
+    player_supply_groups = _derive_player_supply_group_placements(
+        selection,
+        source_document,
+        first["source"],
+        bundle_manifest,
+        root=root,
+    )
     reserve_candidates = _derive_conditional_opening_reserve_candidates(
         selection,
         source_document,
@@ -1452,6 +1693,7 @@ def _derive_hotseat_contract(
         },
         "conditional_opening_reserve_candidates": reserve_candidates,
         "first_line_truck_splits": first_line_truck_splits,
+        "player_supply_groups": player_supply_groups,
         "opening_headquarters": opening_headquarters,
         "coverage": {
             "kind": "paired-side-fixed-single-unit-rows",
@@ -1475,6 +1717,9 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    legacy_v10 = _legacy_hotseat_v10_without_player_supply_groups(expected)
+    if contract == legacy_v10:
+        return legacy_v10["contract_sha256"]
     legacy_v10_supply = _legacy_hotseat_v10_supply_contract(expected)
     if contract == legacy_v10_supply:
         return legacy_v10_supply["contract_sha256"]
@@ -1508,6 +1753,21 @@ def _legacy_hotseat_v10_supply_contract(current: dict[str, Any]) -> dict[str, An
     legacy["initial_supply_state_schema_version"] = (
         LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
     )
+    legacy.pop("player_supply_groups", None)
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
+def _legacy_hotseat_v10_without_player_supply_groups(
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """Reconstruct the pre-choice v10 contract without changing its policy."""
+    legacy = copy.deepcopy(
+        {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    legacy.pop("player_supply_groups", None)
     legacy["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(legacy)
     )
@@ -1524,6 +1784,7 @@ def _legacy_hotseat_v9_contract(current: dict[str, Any]) -> dict[str, Any]:
     legacy = copy.deepcopy(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
+    legacy.pop("player_supply_groups", None)
     for groups in legacy.get("fixed_groups", {}).get("by_side", {}).values():
         for group in groups:
             group.pop("attachments", None)
@@ -1612,7 +1873,7 @@ def _legacy_hotseat_v7_reserve_candidate_contract(
 
 
 def _hotseat_fixed_hex_ids(contract: dict[str, Any]) -> list[str]:
-    """Collect only fixed hexes already present in a verified hotseat contract."""
+    """Collect fixed hexes and source-derived offered locations in a contract."""
     locations: set[str] = set()
     for side in sorted(SIDES):
         side_contract = contract["side_inputs"][side]
@@ -1622,6 +1883,11 @@ def _hotseat_fixed_hex_ids(contract: dict[str, Any]) -> list[str]:
         )
         for group in contract.get("fixed_groups", {}).get("by_side", {}).get(side, []):
             locations.add(group["location"]["id"])
+    for group in contract.get("player_supply_groups", {}).get("groups", []):
+        options = group.get("location_options") if isinstance(group, dict) else None
+        if not isinstance(options, list):
+            raise SetupContractError("player supply choice has no map options")
+        locations.update(options)
     if any(
         not isinstance(location, str) or HEX_ID.fullmatch(location) is None
         for location in locations
@@ -2001,11 +2267,15 @@ def _resolve_hotseat_map_cells(
             or row.get("sheet") != cell_id[0]
             or not isinstance(terrain, str)
             or not terrain
+            or row.get("settlement")
+            not in {None, "major-city", "village", "bir", "oasis"}
         ):
             raise SetupContractError(
                 "a fixed setup location has no valid authored terrain"
             )
-        result.append({"id": cell_id, "terrain": terrain})
+        result.append(
+            {"id": cell_id, "terrain": terrain, "settlement": row.get("settlement")}
+        )
     return result, ledger_record
 
 
@@ -4223,6 +4493,7 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
+                legacy_v10 = _legacy_hotseat_v10_without_player_supply_groups(computed)
                 legacy_v10_supply = _legacy_hotseat_v10_supply_contract(computed)
                 legacy_v9 = _legacy_hotseat_v9_contract(computed)
                 legacy_v8 = _legacy_hotseat_v8_contract(legacy_v9)
@@ -4230,7 +4501,9 @@ def main(argv: list[str] | None = None) -> int:
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_v10_supply:
+                if submitted == legacy_v10:
+                    verified = legacy_v10
+                elif submitted == legacy_v10_supply:
                     verified = legacy_v10_supply
                 elif submitted == legacy_v9:
                     verified = legacy_v9

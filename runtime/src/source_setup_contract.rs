@@ -39,6 +39,7 @@ const LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 1;
 const HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION: u64 = 2;
 const HOTSEAT_OPENING_HEADQUARTERS_SCHEMA_VERSION: u64 = 1;
 const HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION: u64 = 2;
+const HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION: u64 = 1;
 const LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION: u64 = 1;
 const LEGACY_HOTSEAT_V6_VERSION: u64 = 6;
 const LEGACY_HOTSEAT_V6_KIND: &str =
@@ -138,6 +139,7 @@ pub struct VerifiedSetupHotseat {
     initial_supplies: Vec<VerifiedInitialSupply>,
     conditional_opening_reserve_candidates: Vec<VerifiedConditionalOpeningReserveCandidate>,
     first_line_truck_splits: Vec<VerifiedFirstLineTruckSplit>,
+    player_supply_groups: Vec<VerifiedPlayerSupplyGroup>,
     opening_headquarters: Vec<VerifiedOpeningHeadquarters>,
     scheduled_opening_arrivals: Vec<VerifiedScheduledOpeningArrival>,
     opening_initiative: Option<VerifiedOpeningInitiative>,
@@ -348,6 +350,27 @@ pub(crate) struct VerifiedConditionalReserveSource {
 pub struct VerifiedMapCell {
     id: HexId,
     terrain: String,
+    settlement: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VerifiedPlayerSupplyGroup {
+    pub(crate) requirement_id: String,
+    pub(crate) owner: String,
+    pub(crate) source_pointer: String,
+    pub(crate) count: u32,
+    pub(crate) ammo_points: u32,
+    pub(crate) fuel_points: u32,
+    pub(crate) location_options: Vec<String>,
+    pub(crate) source: VerifiedPlayerSupplyGroupSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VerifiedPlayerSupplyGroupSource {
+    pub(crate) scenario_path: String,
+    pub(crate) scenario_sha256: String,
+    pub(crate) map_path: String,
+    pub(crate) map_sha256: String,
 }
 
 /// A source-derived typed starting unit. The current TOE count is distinct
@@ -695,6 +718,16 @@ impl VerifiedSetupHotseat {
         &self.first_line_truck_splits
     }
 
+    pub(crate) fn player_supply_groups(&self) -> &[VerifiedPlayerSupplyGroup] {
+        &self.player_supply_groups
+    }
+
+    pub fn has_player_supply_group_requirement(&self, requirement_id: &str) -> bool {
+        self.player_supply_groups
+            .iter()
+            .any(|group| group.requirement_id == requirement_id)
+    }
+
     pub(crate) fn opening_headquarters(&self) -> &[VerifiedOpeningHeadquarters] {
         &self.opening_headquarters
     }
@@ -980,6 +1013,8 @@ struct HotseatContractDocument {
     first_line_truck_splits: Option<HotseatFirstLineTruckSplits>,
     #[serde(default)]
     opening_headquarters: Option<HotseatOpeningHeadquarters>,
+    #[serde(default)]
+    player_supply_groups: Option<HotseatPlayerSupplyGroups>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1078,6 +1113,48 @@ struct HotseatOpeningHeadquartersRuleSource {
     reference: String,
     path: String,
     sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatPlayerSupplyGroups {
+    schema_version: u64,
+    kind: String,
+    groups: Vec<HotseatPlayerSupplyGroupDocument>,
+    complete: bool,
+    start_eligible: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatPlayerSupplyGroupDocument {
+    requirement_id: String,
+    owner: String,
+    source_pointer: String,
+    count: u32,
+    ammo_points: u32,
+    fuel_points: u32,
+    placement: HotseatPlayerSupplyPlacement,
+    location_options: Vec<String>,
+    source: HotseatPlayerSupplyGroupSourceDocument,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatPlayerSupplyPlacement {
+    sheets: Vec<String>,
+    west_of: String,
+    together: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatPlayerSupplyGroupSourceDocument {
+    scenario_path: String,
+    scenario_sha256: String,
+    map_path: String,
+    map_sha256: String,
+    rule_references: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1295,6 +1372,8 @@ struct HotseatMapResolution {
 struct HotseatMapCellDocument {
     id: String,
     terrain: String,
+    #[serde(default)]
+    settlement: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1559,6 +1638,33 @@ pub fn verify_setup_hotseat_contract(
         &verified,
         &verified.map_cells,
     )?;
+    for group in &verified.player_supply_groups {
+        if group.source.map_sha256 != resolved_map_sha256 {
+            return Err(
+                "player supply group map provenance differs from the verified map".to_owned(),
+            );
+        }
+        for location in &group.location_options {
+            let cell = verified
+                .map_cells
+                .iter()
+                .find(|cell| cell.id.as_str() == location)
+                .ok_or_else(|| "player supply option is absent from the verified map".to_owned())?;
+            let fixed_count = verified
+                .initial_supplies
+                .iter()
+                .filter(|supply| supply.location.as_str() == location)
+                .count();
+            let limit = if cell.settlement.as_deref() == Some("major-city") {
+                5
+            } else {
+                3
+            };
+            if fixed_count + group.count as usize > limit {
+                return Err("player supply option exceeds its verified hex capacity".to_owned());
+            }
+        }
+    }
     verified.scheduled_opening_arrivals = scheduled_opening_arrivals;
     verified.opening_initiative =
         validate_hotseat_opening_initiative(envelope.opening_initiative, &verified)?;
@@ -2240,6 +2346,9 @@ fn validate_hotseat_map_resolution(
     for candidate in &contract.conditional_opening_reserve_candidates {
         expected_ids.insert(candidate.location.hex_id.clone());
     }
+    for group in &contract.player_supply_groups {
+        expected_ids.extend(group.location_options.iter().cloned());
+    }
     expected_ids.extend(
         supplies
             .units
@@ -2251,6 +2360,9 @@ fn validate_hotseat_map_resolution(
     for cell in map.cells {
         if !is_valid_hex_id(&cell.id)
             || !is_valid_terrain_id(&cell.terrain)
+            || cell.settlement.as_deref().is_some_and(|settlement| {
+                !matches!(settlement, "major-city" | "village" | "bir" | "oasis")
+            })
             || !cell_ids.insert(cell.id.clone())
         {
             return Err("hotseat map resolution contains an invalid or duplicate cell".to_owned());
@@ -2260,6 +2372,7 @@ fn validate_hotseat_map_resolution(
         cells.push(VerifiedMapCell {
             id,
             terrain: cell.terrain,
+            settlement: cell.settlement,
         });
     }
     if cell_ids != expected_ids {
@@ -2661,7 +2774,20 @@ fn validate_hotseat_contract_document(
             == Some(LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
         && parsed.conditional_opening_reserve_candidates.is_some()
         && parsed.first_line_truck_splits.is_some()
-        && parsed.opening_headquarters.is_some();
+        && parsed.opening_headquarters.is_some()
+        && parsed.player_supply_groups.is_none();
+    let is_legacy_v10_player_supply = parsed.schema_version == HOTSEAT_CONTRACT_VERSION
+        && parsed.contract_kind == HOTSEAT_CONTRACT_KIND
+        && parsed.fixed_groups.is_some()
+        && parsed.initial_unit_state_schema_version
+            == Some(HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION)
+        && parsed.initial_supply_state_schema_version
+            == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
+        && parsed.conditional_opening_reserve_candidates.is_some()
+        && parsed.first_line_truck_splits.is_some()
+        && parsed.opening_headquarters.is_some()
+        && parsed.player_supply_groups.is_none();
+    let is_legacy_v10 = is_legacy_v10_supply || is_legacy_v10_player_supply;
     let is_current = parsed.schema_version == HOTSEAT_CONTRACT_VERSION
         && parsed.contract_kind == HOTSEAT_CONTRACT_KIND
         && parsed.fixed_groups.is_some()
@@ -2671,7 +2797,8 @@ fn validate_hotseat_contract_document(
             == Some(HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION)
         && parsed.conditional_opening_reserve_candidates.is_some()
         && parsed.first_line_truck_splits.is_some()
-        && parsed.opening_headquarters.is_some();
+        && parsed.opening_headquarters.is_some()
+        && parsed.player_supply_groups.is_some();
     if !(is_legacy_v3
         || is_legacy_v4
         || is_legacy_v5
@@ -2679,7 +2806,7 @@ fn validate_hotseat_contract_document(
         || is_legacy_v7
         || is_legacy_v8
         || is_legacy_v9
-        || is_legacy_v10_supply
+        || is_legacy_v10
         || is_current)
         || parsed.selection.scenario_id != scenario_id
         || parsed.selection.mode != mode
@@ -2690,7 +2817,7 @@ fn validate_hotseat_contract_document(
         .conditional_opening_reserve_candidates
         .clone()
         .unwrap_or_default();
-    if is_current || is_legacy_v10_supply || is_legacy_v7 || is_legacy_v8 || is_legacy_v9 {
+    if is_current || is_legacy_v10 || is_legacy_v7 || is_legacy_v8 || is_legacy_v9 {
         validate_conditional_opening_reserve_candidates(
             &reserve_candidates,
             scenario_id,
@@ -2866,7 +2993,7 @@ fn validate_hotseat_contract_document(
                     return Err("hotseat contains an invalid fixed-group requirement".to_owned());
                 }
                 let verified_attachments = match group.attachments.as_ref() {
-                    Some(attachments) if is_current || is_legacy_v10_supply => {
+                    Some(attachments) if is_current || is_legacy_v10 => {
                         if attachments.len() > 1 {
                             return Err(
                                 "hotseat fixed group has too many opening attachments".to_owned()
@@ -2914,7 +3041,7 @@ fn validate_hotseat_contract_document(
                         }
                         verified
                     }
-                    None if !is_current && !is_legacy_v10_supply => Vec::new(),
+                    None if !is_current && !is_legacy_v10 => Vec::new(),
                     _ => {
                         return Err(
                             "hotseat fixed-group attachment schema is unsupported".to_owned()
@@ -2945,21 +3072,27 @@ fn validate_hotseat_contract_document(
     };
 
     let first_line_truck_splits = match parsed.first_line_truck_splits {
-        Some(splits) if is_current || is_legacy_v10_supply || is_legacy_v8 || is_legacy_v9 => {
+        Some(splits) if is_current || is_legacy_v10 || is_legacy_v8 || is_legacy_v9 => {
             validate_first_line_truck_splits(splits, &groups, scenario_id, mode, &parsed.source)?
         }
-        None if !is_current && !is_legacy_v10_supply && !is_legacy_v8 && !is_legacy_v9 => {
-            Vec::new()
-        }
+        None if !is_current && !is_legacy_v10 && !is_legacy_v8 && !is_legacy_v9 => Vec::new(),
         _ => return Err("first-line truck splits do not match the hotseat schema".to_owned()),
     };
 
     let opening_headquarters = match parsed.opening_headquarters {
-        Some(document) if is_current || is_legacy_v10_supply || is_legacy_v9 => {
+        Some(document) if is_current || is_legacy_v10 || is_legacy_v9 => {
             validate_opening_headquarters(document, scenario_id, mode, &parsed.source)?
         }
-        None if !is_current && !is_legacy_v10_supply && !is_legacy_v9 => Vec::new(),
+        None if !is_current && !is_legacy_v10 && !is_legacy_v9 => Vec::new(),
         _ => return Err("opening headquarters do not match the hotseat schema".to_owned()),
+    };
+
+    let player_supply_groups = match parsed.player_supply_groups {
+        Some(document) if is_current => {
+            validate_player_supply_groups(document, scenario_id, mode, &parsed.source)?
+        }
+        None if !is_current => Vec::new(),
+        _ => return Err("player supply groups do not match the hotseat schema".to_owned()),
     };
 
     let digest = &parsed.contract_sha256;
@@ -2994,6 +3127,7 @@ fn validate_hotseat_contract_document(
         initial_supplies: Vec::new(),
         conditional_opening_reserve_candidates: reserve_candidates,
         first_line_truck_splits,
+        player_supply_groups,
         opening_headquarters,
         scheduled_opening_arrivals: Vec::new(),
         opening_initiative: None,
@@ -3181,6 +3315,82 @@ fn validate_opening_headquarters(
         });
     }
     Ok(verified)
+}
+
+fn validate_player_supply_groups(
+    document: HotseatPlayerSupplyGroups,
+    scenario_id: &str,
+    mode: &str,
+    scenario_source: &SelectionContractSource,
+) -> Result<Vec<VerifiedPlayerSupplyGroup>, String> {
+    if document.schema_version != HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION
+        || document.kind != "direct-together-player-supply-group-placements"
+        || document.complete
+        || document.start_eligible
+    {
+        return Err("player supply group coverage is malformed or Start-eligible".to_owned());
+    }
+    let is_target = scenario_id == "scenario:grazianis-offensive" && mode == "land-only";
+    if document.groups.len() != usize::from(is_target) {
+        return Err("player supply groups do not match the verified selection".to_owned());
+    }
+    let mut result = Vec::with_capacity(document.groups.len());
+    let mut requirement_ids = BTreeSet::new();
+    for group in document.groups {
+        let expected_pointer = "/abstractions/air_and_logistics/replaces/cw/supply/2";
+        let expected_id = "setup.cw.supply.replaces.2.together-location";
+        let expected_rules = ["CNA1979:59.2", "CNA1979:32.11", "R-189"];
+        let mut previous = None;
+        let options_valid = group.location_options.len() >= 2
+            && group.location_options.iter().all(|location| {
+                if !is_valid_hex_id(location)
+                    || location.as_bytes()[0] != b'D'
+                    || location[3..5]
+                        .parse::<u8>()
+                        .map_or(true, |column| column >= 14)
+                    || previous.is_some_and(|prior| prior >= location.as_str())
+                {
+                    return false;
+                }
+                previous = Some(location.as_str());
+                true
+            });
+        if group.requirement_id != expected_id
+            || group.owner != "cw"
+            || group.source_pointer != expected_pointer
+            || group.count != 3
+            || group.ammo_points != 40
+            || group.fuel_points != 30
+            || group.placement.sheets != vec!["D".to_owned()]
+            || group.placement.west_of != "D3714"
+            || !group.placement.together
+            || !options_valid
+            || group.source.scenario_path != scenario_source.path
+            || group.source.scenario_sha256 != scenario_source.sha256
+            || group.source.map_path != "data/map/hexes.json"
+            || !is_lower_hex(&group.source.map_sha256, 64)
+            || group.source.rule_references != expected_rules.map(str::to_owned).to_vec()
+            || !requirement_ids.insert(group.requirement_id.clone())
+        {
+            return Err("player supply group differs from its verified source row".to_owned());
+        }
+        result.push(VerifiedPlayerSupplyGroup {
+            requirement_id: group.requirement_id,
+            owner: group.owner,
+            source_pointer: group.source_pointer,
+            count: group.count,
+            ammo_points: group.ammo_points,
+            fuel_points: group.fuel_points,
+            location_options: group.location_options,
+            source: VerifiedPlayerSupplyGroupSource {
+                scenario_path: group.source.scenario_path,
+                scenario_sha256: group.source.scenario_sha256,
+                map_path: group.source.map_path,
+                map_sha256: group.source.map_sha256,
+            },
+        });
+    }
+    Ok(result)
 }
 
 fn validate_printed_cell(document: PrintedCellDocument) -> Result<PrintedCell, String> {

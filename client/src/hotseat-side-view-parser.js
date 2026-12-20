@@ -84,7 +84,7 @@ function validateOwnState(own, viewerSide, schema) {
       throw new Error("A setup requirement has an unsupported shape.");
     }
     const id = boundedId(requirement.id, "requirement ID");
-    const allowedValues = uniqueStrings(requirement.allowed_values, "allowed value", 512);
+    const allowedValues = uniqueStrings(requirement.allowed_values, "allowed value", 2048);
     let recordedValue = null;
     if (requirement.recorded_value !== null) {
       recordedValue = boundedId(requirement.recorded_value, "recorded value");
@@ -349,7 +349,7 @@ function validateOwnState(own, viewerSide, schema) {
     : [];
   const setupCoverage = v6OrLater ? validateSetupCoverage(own.setup_coverage) : null;
   const readinessReasons = v6OrLater
-    ? validateReadinessReasons(own.readiness_reasons, setupCoverage, firstLineTruckSplits, conditionalReserves)
+    ? validateReadinessReasons(own.readiness_reasons, setupCoverage, firstLineTruckSplits, conditionalReserves, requirements)
     : null;
   const openingHeadquarters = v7OrLater
     ? validateOpeningHeadquarters(own.opening_headquarters, viewerSide)
@@ -609,7 +609,7 @@ function validateSetupCoverage(value) {
   };
 }
 
-function validateReadinessReasons(value, coverage, truckSplits, reserves) {
+function validateReadinessReasons(value, coverage, truckSplits, reserves, requirements) {
   if (!Array.isArray(value) || value.length > MAX_ITEMS) {
     throw new Error("The setup readiness reasons are invalid or too large.");
   }
@@ -630,6 +630,11 @@ function validateReadinessReasons(value, coverage, truckSplits, reserves) {
     ...truckSplits.filter((split) => split.recorded_value === null).map((split) => ({
       code: "modeled_opening_choice_pending", reference_id: split.requirement_id,
     })),
+    ...requirements.filter((requirement) =>
+      requirement.id === "setup.cw.supply.replaces.2.together-location" && requirement.recorded_value === null)
+      .map((requirement) => ({
+        code: "modeled_opening_choice_pending", reference_id: requirement.id,
+      })),
     ...reserves.filter((candidate) => candidate.state === "conditional" && candidate.allocation_status === "unresolved")
       .map((candidate) => ({ code: "known_source_choice_unresolved", reference_id: candidate.candidate_id })),
   ];

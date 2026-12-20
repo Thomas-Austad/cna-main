@@ -553,8 +553,18 @@ test("prepares an unapplied truck command bound to the parsed session and explic
       },
       readiness_reasons: [
         { code: "modeled_opening_choice_pending", reference_id: "synthetic-split" },
+        { code: "modeled_opening_choice_pending", reference_id: "setup.cw.supply.replaces.2.together-location" },
         { code: "setup_coverage_unverified", reference_id: null },
       ],
+      requirements: [
+        ...sourceView.own.requirements,
+        {
+          id: "setup.cw.supply.replaces.2.together-location",
+          allowed_values: Array.from({ length: 513 }, (_, index) => `D${String(index).padStart(4, "0")}`),
+          recorded_value: null,
+        },
+      ],
+      required: sourceView.own.requirements.length + 1,
     },
   };
   const parsedReadiness = parseHotseatSideView(readinessView, "axis");
@@ -563,6 +573,11 @@ test("prepares an unapplied truck command bound to the parsed session and explic
     prepareFirstLineTruckCommand(parsedReadiness, "axis", "synthetic-split", "split-1-1", "request-three").value,
     "split-1-1",
   );
+  const missingSupplyReason = structuredClone(readinessView);
+  missingSupplyReason.own.readiness_reasons = missingSupplyReason.own.readiness_reasons.filter(
+    ({ reference_id }) => reference_id !== "setup.cw.supply.replaces.2.together-location",
+  );
+  assert.throws(() => parseHotseatSideView(missingSupplyReason, "axis"), /do not match the verified source/);
   const hqView = {
     ...readinessView,
     schema: "cna-local-hotseat-view/v7",

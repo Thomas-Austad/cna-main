@@ -1389,6 +1389,188 @@ def test_hotseat_verifier_resolves_pinned_later_arrival_against_fixed_opening(
     assert unsupported_mode["events"] == []
 
 
+def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
+    tmp_path: Path,
+) -> None:
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    contract, bundle = setup_contract._produce_hotseat_from_project(selection)
+    groups = contract["player_supply_groups"]["groups"]
+    assert len(groups) == 1
+    group = groups[0]
+    assert group["requirement_id"] == "setup.cw.supply.replaces.2.together-location"
+    assert group["owner"] == "cw"
+    assert (
+        group["source_pointer"]
+        == "/abstractions/air_and_logistics/replaces/cw/supply/2"
+    )
+    assert group["placement"] == {
+        "sheets": ["D"],
+        "west_of": "D3714",
+        "together": True,
+    }
+    assert group["count"] == 3
+    assert group["ammo_points"] == 40
+    assert group["fuel_points"] == 30
+
+    source = json.loads(
+        (
+            setup_contract.ROOT / "vendor/cna/data/scenarios/grazianis-offensive.json"
+        ).read_text(encoding="utf-8")
+    )
+    rows = source["abstractions"]["air_and_logistics"]
+    map_document = json.loads(
+        (setup_contract.ROOT / "vendor/cna/data/map/hexes.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    map_cells = {cell["id"]: cell for cell in map_document["hexes"]}
+    places = setup_contract._verified_single_cell_named_places(
+        bundle, setup_contract.ROOT
+    )
+    occupied: dict[str, int] = {}
+    target_pointer = group["source_pointer"]
+    for block_name in ("replaces", "adds"):
+        sides = rows.get(block_name, {})
+        for side, side_rows in sides.items():
+            for index, row in enumerate(side_rows.get("supply", [])):
+                pointer = f"/abstractions/air_and_logistics/{block_name}/{side}/supply/{index}"
+                if pointer == target_pointer or row.get("kind") not in {
+                    "supply-unit",
+                    "dummy-supply-unit",
+                }:
+                    continue
+                placement = row.get("placement", {})
+                locations: list[str] = []
+                if set(placement) == {"place"}:
+                    resolved = places.get(placement["place"])
+                    if resolved is not None:
+                        locations = [resolved[1]]
+                elif set(placement) == {"hexes"} and len(placement["hexes"]) == 1:
+                    locations = placement["hexes"]
+                for location in locations:
+                    occupied[location] = occupied.get(location, 0) + row.get("count", 1)
+
+    expected = {
+        location
+        for location, cell in map_cells.items()
+        if location[0] == "D"
+        and int(location[3:5]) < 14
+        and occupied.get(location, 0) + group["count"]
+        <= (5 if cell.get("settlement") == "major-city" else 3)
+    }
+    assert set(group["location_options"]) == expected
+    assert group["location_options"] == sorted(expected)
+    assert "D3713" in expected
+    assert "D3714" not in expected
+    assert "D3715" not in expected
+    assert "C3713" not in expected
+    assert "D3613" in expected
+    assert "D3614" not in expected
+    assert "D3813" in expected
+    assert "D3814" not in expected
+
+    edited = copy.deepcopy(contract)
+    edited["player_supply_groups"]["groups"][0]["location_options"].append("D3714")
+    _reseal(edited)
+    path = tmp_path / "test-hotseat-player-supply-tamper.json"
+    path.write_text(json.dumps(edited), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(path),
+            ]
+        )
+        == 1
+    )
+
+
+def test_hotseat_player_supply_group_options_exclude_fixed_capacity_conflicts(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "project"
+    data_root = root / "vendor/cna/data"
+    scenario_path = "data/scenarios/grazianis-offensive.json"
+    map_path = setup_contract.MAP_HEXES_PATH
+    places_path = setup_contract.MAP_PLACES_PATH
+    target_placement = {"sheets": ["D"], "west_of": "D3714", "together": True}
+    scenario = {
+        "abstractions": {
+            "air_and_logistics": {
+                "sources": ["CNA1979:60.92"],
+                "replaces": {
+                    "cw": {
+                        "supply": [
+                            {},
+                            {},
+                            {
+                                "kind": "supply-unit",
+                                "count": 3,
+                                "ammo": 40,
+                                "fuel": 30,
+                                "notes": ["Dump I."],
+                                "placement": target_placement,
+                            },
+                            {
+                                "kind": "dummy-supply-unit",
+                                "count": 3,
+                                "placement": target_placement,
+                            },
+                            {
+                                "kind": "supply-unit",
+                                "count": 1,
+                                "placement": {"hexes": ["D0010"]},
+                            },
+                        ]
+                    }
+                },
+                "adds": {},
+            }
+        }
+    }
+    map_document = {
+        "hexes": [
+            {
+                "id": location,
+                "sheet": "D",
+                "terrain": "clear",
+                "settlement": None,
+            }
+            for location in ("D0010", "D0011", "D0012")
+        ]
+    }
+    places_document = {"places": []}
+    inputs = {
+        scenario_path: json.dumps(scenario, sort_keys=True).encode(),
+        map_path: json.dumps(map_document, sort_keys=True).encode(),
+        places_path: json.dumps(places_document, sort_keys=True).encode(),
+    }
+    for path, data in inputs.items():
+        destination = data_root / path.removeprefix("data/")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+    bundle = _manifest([_file_record(path, data) for path, data in inputs.items()])
+    scenario_sha = content_bundle._sha256(inputs[scenario_path])
+    group_projection = setup_contract._derive_player_supply_group_placements(
+        setup_contract.HotseatSelection("scenario:grazianis-offensive", "land-only"),
+        scenario,
+        {"path": scenario_path, "sha256": scenario_sha},
+        bundle,
+        root=root,
+    )
+    options = group_projection["groups"][0]["location_options"]
+    assert "D0010" not in options, "one fixed counter would make this a 4/3 hex"
+    assert options == ["D0011", "D0012"]
+    assert group_projection["groups"][0]["source_pointer"].endswith("/supply/2")
+
+
 def test_hotseat_conditional_recipient_identity_projection_is_source_bound(
     tmp_path: Path,
 ) -> None:
@@ -1539,7 +1721,7 @@ def test_hotseat_map_lookup_is_bound_to_ledger_and_resolves_authored_cell(
     cells, ledger_record = setup_contract._resolve_hotseat_map_cells(
         contract, bundle, root
     )
-    assert cells == [{"id": "A0001", "terrain": "clear"}]
+    assert cells == [{"id": "A0001", "terrain": "clear", "settlement": None}]
     assert ledger_record["sha256"] == content_bundle._sha256(map_bytes)
 
     absent_contract = copy.deepcopy(contract)

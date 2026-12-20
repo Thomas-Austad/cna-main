@@ -1358,9 +1358,15 @@ fn hotseat_record(
         .first_line_truck_splits()
         .iter()
         .any(|split| split.requirement_id == requirement_id.as_str());
-    if !selection_requirement && !fixed_group_requirement && !truck_split_requirement {
+    let player_supply_group_requirement =
+        contract.has_player_supply_group_requirement(requirement_id);
+    if !selection_requirement
+        && !fixed_group_requirement
+        && !truck_split_requirement
+        && !player_supply_group_requirement
+    {
         return Err(invalid_input(
-            "requirement ID is not in the recomputed hotseat selection, groups, or truck splits",
+            "requirement ID is not in the recomputed hotseat selection, groups, truck splits, or player supply groups",
         )
         .into());
     }

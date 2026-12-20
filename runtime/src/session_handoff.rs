@@ -221,6 +221,23 @@ impl SessionPolicy {
                 })
                 .collect::<Result<Vec<_>, EventLogError>>()?,
         );
+        requirements.extend(
+            contract
+                .player_supply_groups()
+                .iter()
+                .map(|group| {
+                    Ok(SetupRequirement::new(
+                        SessionToken::new(group.requirement_id.clone())?,
+                        SessionToken::new(group.owner.clone())?,
+                        group
+                            .location_options
+                            .iter()
+                            .map(|location| SessionToken::new(location.clone()))
+                            .collect::<Result<Vec<_>, EventLogError>>()?,
+                    ))
+                })
+                .collect::<Result<Vec<_>, EventLogError>>()?,
+        );
         let first_choice_side = contract
             .opening_initiative()
             .map(|initiative| SessionToken::new(initiative.holder_side.clone()))
@@ -1489,6 +1506,22 @@ impl SessionState {
                 code: LocalHotseatReadinessCode::ModeledOpeningChoicePending,
                 reference_id: Some(split.requirement_id.clone()),
             })
+            .chain(
+                contract
+                    .player_supply_groups()
+                    .iter()
+                    .filter(|group| {
+                        group.owner == viewer_side.as_str()
+                            && !self
+                                .records
+                                .keys()
+                                .any(|requirement| requirement.as_str() == group.requirement_id)
+                    })
+                    .map(|group| LocalHotseatReadinessReason {
+                        code: LocalHotseatReadinessCode::ModeledOpeningChoicePending,
+                        reference_id: Some(group.requirement_id.clone()),
+                    }),
+            )
             .chain(
                 contract
                     .conditional_opening_reserve_candidates()
@@ -2902,7 +2935,30 @@ fn validate_hotseat_setup_contract(
             .and_then(Value::as_array)
             .is_some()
         && object.get("first_line_truck_splits").is_some()
-        && object.get("opening_headquarters").is_some();
+        && object.get("opening_headquarters").is_some()
+        && !object.contains_key("player_supply_groups");
+    let is_v10_legacy_player_supply = schema_version == Some(10)
+        && object.get("contract_kind").and_then(Value::as_str)
+            == Some(
+                "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-opening-hq-and-attachments.v10",
+            )
+        && object.contains_key("fixed_groups")
+        && object
+            .get("initial_unit_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(1)
+        && object
+            .get("initial_supply_state_schema_version")
+            .and_then(Value::as_u64)
+            == Some(2)
+        && object
+            .get("conditional_opening_reserve_candidates")
+            .and_then(Value::as_array)
+            .is_some()
+        && object.get("first_line_truck_splits").is_some()
+        && object.get("opening_headquarters").is_some()
+        && !object.contains_key("player_supply_groups");
+    let is_v10_legacy = is_v10_legacy_supply || is_v10_legacy_player_supply;
     let is_current = schema_version == Some(10)
         && object.get("contract_kind").and_then(Value::as_str)
             == Some(
@@ -2922,7 +2978,8 @@ fn validate_hotseat_setup_contract(
             .and_then(Value::as_array)
             .is_some()
         && object.get("first_line_truck_splits").is_some()
-        && object.get("opening_headquarters").is_some();
+        && object.get("opening_headquarters").is_some()
+        && object.contains_key("player_supply_groups");
     let legacy_keys = [
         "schema_version",
         "contract_kind",
@@ -3021,7 +3078,27 @@ fn validate_hotseat_setup_contract(
         "coverage",
         "contract_sha256",
     ];
-    let expected_keys: &[&str] = if is_current || is_v10_legacy_supply || is_v9_legacy {
+    let v10_keys = [
+        "schema_version",
+        "contract_kind",
+        "selection",
+        "mode_authority",
+        "content_bundle",
+        "source",
+        "side_inputs",
+        "fixed_groups",
+        "initial_unit_state_schema_version",
+        "initial_supply_state_schema_version",
+        "conditional_opening_reserve_candidates",
+        "first_line_truck_splits",
+        "opening_headquarters",
+        "player_supply_groups",
+        "coverage",
+        "contract_sha256",
+    ];
+    let expected_keys: &[&str] = if is_current {
+        &v10_keys
+    } else if is_v10_legacy || is_v9_legacy {
         &v9_keys
     } else if is_v8_legacy {
         &v8_keys
@@ -3042,7 +3119,7 @@ fn validate_hotseat_setup_contract(
         || is_v7_legacy
         || is_v8_legacy
         || is_v9_legacy
-        || is_v10_legacy_supply
+        || is_v10_legacy
         || is_current;
     if !(is_legacy || has_groups)
         || object.len() != expected_keys.len()
@@ -3348,7 +3425,7 @@ fn validate_hotseat_setup_contract(
                     .get("ignored_fields")
                     .and_then(Value::as_array)
                     .ok_or_else(|| "hotseat fixed-group ignored fields are malformed".to_owned())?;
-                let attachments = if is_current || is_v10_legacy_supply {
+                let attachments = if is_current || is_v10_legacy {
                     Some(
                         item.get("attachments")
                             .and_then(Value::as_array)
@@ -3364,12 +3441,7 @@ fn validate_hotseat_setup_contract(
                     }
                     None
                 };
-                if item.len()
-                    != if is_current || is_v10_legacy_supply {
-                        7
-                    } else {
-                        6
-                    }
+                if item.len() != if is_current || is_v10_legacy { 7 } else { 6 }
                     || id != expected_id
                     || owner != side
                     || pointer != expected_pointer
@@ -3481,7 +3553,7 @@ fn validate_hotseat_setup_contract(
         }
     }
 
-    if is_current || is_v10_legacy_supply || is_v9_legacy {
+    if is_current || is_v10_legacy || is_v9_legacy {
         let split_projection = object
             .get("first_line_truck_splits")
             .and_then(Value::as_object)
@@ -3576,6 +3648,110 @@ fn validate_hotseat_setup_contract(
                     .is_some()
             {
                 return Err("first-line truck split requirement is inconsistent".to_owned());
+            }
+        }
+    }
+
+    if is_current {
+        let projection = object
+            .get("player_supply_groups")
+            .and_then(Value::as_object)
+            .ok_or_else(|| "player supply group projection is absent".to_owned())?;
+        let groups = projection
+            .get("groups")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "player supply group list is malformed".to_owned())?;
+        let is_target = scenario_id == "scenario:grazianis-offensive" && mode == "land-only";
+        if projection.len() != 5
+            || projection.get("schema_version").and_then(Value::as_u64) != Some(1)
+            || projection.get("kind").and_then(Value::as_str)
+                != Some("direct-together-player-supply-group-placements")
+            || projection.get("complete").and_then(Value::as_bool) != Some(false)
+            || projection.get("start_eligible").and_then(Value::as_bool) != Some(false)
+            || groups.len() != usize::from(is_target)
+        {
+            return Err("player supply group projection is malformed or Start-eligible".to_owned());
+        }
+        for group in groups {
+            let id = group
+                .get("requirement_id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "player supply group requirement ID is malformed".to_owned())?;
+            let owner = group
+                .get("owner")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "player supply group owner is malformed".to_owned())?;
+            let pointer = group
+                .get("source_pointer")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "player supply group source pointer is malformed".to_owned())?;
+            let options = group
+                .get("location_options")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "player supply group options are malformed".to_owned())?
+                .iter()
+                .map(|value| {
+                    value
+                        .as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| "player supply group option is malformed".to_owned())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let placement = group
+                .get("placement")
+                .and_then(Value::as_object)
+                .ok_or_else(|| "player supply group placement is malformed".to_owned())?;
+            let source = group
+                .get("source")
+                .and_then(Value::as_object)
+                .ok_or_else(|| "player supply group source is malformed".to_owned())?;
+            let rules = source
+                .get("rule_references")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "player supply group rule references are malformed".to_owned())?;
+            let expected_scenario_path = format!(
+                "data/scenarios/{}.json",
+                scenario_id.trim_start_matches("scenario:")
+            );
+            let placement_sheets_valid = placement
+                .get("sheets")
+                .and_then(Value::as_array)
+                .is_some_and(|sheets| sheets.len() == 1 && sheets[0].as_str() == Some("D"));
+            if group.as_object().map(serde_json::Map::len) != Some(9)
+                || id != "setup.cw.supply.replaces.2.together-location"
+                || owner != "cw"
+                || pointer != "/abstractions/air_and_logistics/replaces/cw/supply/2"
+                || group.get("count").and_then(Value::as_u64) != Some(3)
+                || group.get("ammo_points").and_then(Value::as_u64) != Some(40)
+                || group.get("fuel_points").and_then(Value::as_u64) != Some(30)
+                || placement.len() != 3
+                || !placement_sheets_valid
+                || placement.get("west_of").and_then(Value::as_str) != Some("D3714")
+                || placement.get("together").and_then(Value::as_bool) != Some(true)
+                || options.len() < 2
+                || options.iter().any(|option| !is_valid_hex_id(option))
+                || options.iter().collect::<BTreeSet<_>>().len() != options.len()
+                || options.windows(2).any(|pair| pair[0] >= pair[1])
+                || source.len() != 5
+                || source.get("scenario_path").and_then(Value::as_str)
+                    != Some(expected_scenario_path.as_str())
+                || source.get("scenario_sha256")
+                    != object.get("source").and_then(|value| value.get("sha256"))
+                || source.get("map_path").and_then(Value::as_str) != Some("data/map/hexes.json")
+                || !source
+                    .get("map_sha256")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| is_lower_hex(value, 64))
+                || rules.iter().filter_map(Value::as_str).collect::<Vec<_>>()
+                    != ["CNA1979:59.2", "CNA1979:32.11", "R-189"]
+            {
+                return Err("player supply group differs from its verified source row".to_owned());
+            }
+            if expected_policy
+                .insert((id.to_owned(), owner.to_owned()), options)
+                .is_some()
+            {
+                return Err("player supply group duplicates a setup requirement".to_owned());
             }
         }
     }
