@@ -7,6 +7,7 @@ const HOTSEAT_VIEW_SCHEMAS = new Set([
   "cna-local-hotseat-view/v6",
   "cna-local-hotseat-view/v7",
   "cna-local-hotseat-view/v8",
+  "cna-local-hotseat-view/v9",
 ]);
 const SIDES = new Set(["axis", "cw"]);
 const MAX_ITEMS = 10000;
@@ -52,7 +53,8 @@ function uniqueStrings(values, field, maximum) {
 }
 
 function validateOwnState(own, viewerSide, schema) {
-  const v8 = schema === "cna-local-hotseat-view/v8";
+  const v9 = schema === "cna-local-hotseat-view/v9";
+  const v8 = schema === "cna-local-hotseat-view/v8" || v9;
   const v7OrLater = schema === "cna-local-hotseat-view/v7" || v8;
   const v6OrLater = schema === "cna-local-hotseat-view/v6" || v7OrLater;
   const v5OrLater = schema === "cna-local-hotseat-view/v5" || v6OrLater;
@@ -65,6 +67,7 @@ function validateOwnState(own, viewerSide, schema) {
   if (v4OrLater) ownKeys.push("first_line_truck_splits");
   if (v6OrLater) ownKeys.push("setup_coverage", "readiness_reasons");
   if (v7OrLater) ownKeys.push("opening_headquarters");
+  if (v9) ownKeys.push("scheduled_opening_arrivals");
   if (!hasExactKeys(own, ownKeys)) {
     throw new Error("The selected side's setup details have an unsupported shape.");
   }
@@ -351,6 +354,9 @@ function validateOwnState(own, viewerSide, schema) {
   const openingHeadquarters = v7OrLater
     ? validateOpeningHeadquarters(own.opening_headquarters, viewerSide)
     : [];
+  const scheduledOpeningArrivals = v9
+    ? validateScheduledOpeningArrivals(own.scheduled_opening_arrivals, viewerSide)
+    : [];
   const recorded = requirements.filter(({ recorded_value }) => recorded_value !== null).length;
   if (!boundedCount(own.required) || own.required !== requirements.length ||
       !boundedCount(own.recorded) || own.recorded !== recorded) {
@@ -371,6 +377,46 @@ function validateOwnState(own, viewerSide, schema) {
     normalized.readiness_reasons = readinessReasons;
   }
   if (v7OrLater) normalized.opening_headquarters = openingHeadquarters;
+  if (v9) normalized.scheduled_opening_arrivals = scheduledOpeningArrivals;
+  return normalized;
+}
+
+function validateScheduledOpeningArrivals(arrivals, viewerSide) {
+  if (!Array.isArray(arrivals) || arrivals.length > 128) {
+    throw new Error("The selected side's scheduled-arrival list is invalid or too large.");
+  }
+  const normalized = arrivals.map((arrival) => {
+    if (!hasExactKeys(arrival, [
+      "event_id", "unit_id", "game_turn", "opstage", "opening_location",
+      "opening_status", "schedule_status", "ruling_reference",
+    ])) {
+      throw new Error("A scheduled opening arrival has an unsupported shape.");
+    }
+    const eventId = boundedId(arrival.event_id, "scheduled event ID");
+    const unitId = boundedId(arrival.unit_id, "scheduled unit ID");
+    const expectedNation = viewerSide === "cw" ? /^unit:cw:/ : /^unit:(?:de|it):/;
+    if (!/^reinforcement-schedule:row-\d{4}$/.test(eventId) || !expectedNation.test(unitId) ||
+        !Number.isSafeInteger(arrival.game_turn) || arrival.game_turn < 1 || arrival.game_turn > 111 ||
+        !Number.isSafeInteger(arrival.opstage) || arrival.opstage < 1 || arrival.opstage > 3 ||
+        !["opening_not_confirmed", "confirmed_on_map_no_repeat_arrival"].includes(arrival.opening_status) ||
+        arrival.schedule_status !== "not_applied" || arrival.ruling_reference !== "R-096") {
+      throw new Error("A scheduled opening arrival is invalid or outside the selected side.");
+    }
+    return {
+      event_id: eventId,
+      unit_id: unitId,
+      game_turn: arrival.game_turn,
+      opstage: arrival.opstage,
+      opening_location: boundedId(arrival.opening_location, "opening location"),
+      opening_status: arrival.opening_status,
+      schedule_status: arrival.schedule_status,
+      ruling_reference: arrival.ruling_reference,
+    };
+  });
+  if (new Set(normalized.map(({ event_id }) => event_id)).size !== normalized.length ||
+      new Set(normalized.map(({ unit_id }) => unit_id)).size !== normalized.length) {
+    throw new Error("The selected side's scheduled arrivals repeat an identifier.");
+  }
   return normalized;
 }
 
@@ -702,7 +748,8 @@ function validateFirstLineTruckSplits(value, viewerSide, requirements, fixedGrou
 /** Validate and copy a deliberately small local hotseat handoff snapshot. */
 export function parseHotseatSideView(value, requestedSide) {
   if (!SIDES.has(requestedSide)) throw new Error("Choose a side before loading a local snapshot.");
-  const v8 = isRecord(value) && value.schema === "cna-local-hotseat-view/v8";
+  const v9 = isRecord(value) && value.schema === "cna-local-hotseat-view/v9";
+  const v8 = isRecord(value) && (value.schema === "cna-local-hotseat-view/v8" || v9);
   const v7OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v7" || v8);
   const v6OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v6" || v7OrLater);
   const v5OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v5" || v6OrLater);
@@ -833,8 +880,8 @@ export function recordedFixedGroupExcerpts(snapshot) {
 export function prepareFirstLineTruckCommand(snapshot, selectedSide, requirementId, value, requestId) {
   if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
   const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
-  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6" && verifiedShape.schema !== "cna-local-hotseat-view/v7" && verifiedShape.schema !== "cna-local-hotseat-view/v8") || !verifiedShape.session_binding) {
-    throw new Error("Load a current compiled v5, v6, v7, or v8 snapshot for the selected side first.");
+  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6" && verifiedShape.schema !== "cna-local-hotseat-view/v7" && verifiedShape.schema !== "cna-local-hotseat-view/v8" && verifiedShape.schema !== "cna-local-hotseat-view/v9") || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v5, v6, v7, v8, or v9 snapshot for the selected side first.");
   }
   const split = verifiedShape.own.first_line_truck_splits.find((candidate) => candidate.requirement_id === requirementId);
   if (!split || split.recorded_value !== null || !split.choices.some((choice) => choice.value === value)) {

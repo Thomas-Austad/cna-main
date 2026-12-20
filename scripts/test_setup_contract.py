@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import content_bundle
 import scenario_manifest
+import schedule_manifest
 import setup_contract
 
 SOURCE_PIN = {
@@ -1208,6 +1209,141 @@ def test_hotseat_cli_exports_and_recomputes_two_side_contract(
     assert "recomputed source-backed hotseat result" in capsys.readouterr().err
 
 
+def test_hotseat_verifier_resolves_pinned_later_arrival_against_fixed_opening(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    contract, bundle = setup_contract._produce_hotseat_from_project(selection)
+    contract_path = tmp_path / "verified-hotseat.json"
+    contract_path.write_text(json.dumps(contract), encoding="utf-8")
+    before_schedule = schedule_manifest.load_catalog(
+        setup_contract.ROOT / "vendor/cna/data",
+        source_hashes_path=setup_contract.ROOT
+        / "docs/evidence/P00-02-source-file-hashes.csv",
+        rule_root=setup_contract.ROOT / "vendor/cna",
+    ).land_events
+
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(contract_path),
+                "--json",
+                "--resolve-map-cells",
+            ]
+        )
+        == 0
+    )
+    output = json.loads(capsys.readouterr().out)
+    projection = output["scheduled_opening_arrivals"]
+    assert projection["supported"] is True
+    assert projection["scenario_id"] == selection.scenario_id
+    assert projection["mode"] == selection.mode
+    assert projection["contract_sha256"] == contract["contract_sha256"]
+    assert projection["bundle_id"] == bundle["bundle_id"]
+    assert projection["source_pin"] == bundle["source_pin"]
+    assert projection["scenario_start"] == {"game_turn": 1, "opstage": 1}
+    assert projection["events"], (
+        "the pinned selected scenario has a verified direct opening match"
+    )
+    requirements = {
+        requirement["id"]: (side, requirement)
+        for side, side_input in contract["side_inputs"].items()
+        for requirement in side_input["requirements"]
+    }
+    for event in projection["events"]:
+        side, requirement = requirements[event["setup_requirement_id"]]
+        assert side == event["side"]
+        assert requirement["unit_id"] == event["unit_id"]
+        assert requirement["location"]["id"] == event["opening_location"]
+        assert requirement["source_pointer"] == event["setup_source_pointer"]
+        assert event["setup_source"]["path"] == contract["source"]["path"]
+        assert event["setup_source"]["sha256"] == contract["source"]["sha256"]
+        assert event["setup_source"]["pointer"] == requirement["source_pointer"]
+        assert (
+            event["schedule_source"]["path"]
+            == "data/tables/reinforcement-schedule.json"
+        )
+        assert event["oa_source"]["path"].startswith("data/oa/")
+        assert event["ruling"] == {
+            "reference": "R-096",
+            "path": "rulings/R-096.md",
+            "sha256": setup_contract._ledger_record(bundle, "rulings/R-096.md")[
+                "sha256"
+            ],
+        }
+        assert (event["game_turn"], event["opstage"]) > (1, 1)
+
+    after_schedule = schedule_manifest.load_catalog(
+        setup_contract.ROOT / "vendor/cna/data",
+        source_hashes_path=setup_contract.ROOT
+        / "docs/evidence/P00-02-source-file-hashes.csv",
+        rule_root=setup_contract.ROOT / "vendor/cna",
+    ).land_events
+    assert after_schedule == before_schedule, (
+        "read-only resolution leaves the full catalog unchanged"
+    )
+
+    edited_source = copy.deepcopy(contract)
+    edited_source["source"]["sha256"] = "0" * 64
+    with pytest.raises(setup_contract.SetupContractError, match="scenario pin differs"):
+        setup_contract._resolve_hotseat_scheduled_opening_arrivals(
+            edited_source, bundle, setup_contract.ROOT
+        )
+
+    source_catalog = schedule_manifest.load_catalog(
+        setup_contract.ROOT / "vendor/cna/data",
+        source_hashes_path=setup_contract.ROOT
+        / "docs/evidence/P00-02-source-file-hashes.csv",
+        rule_root=setup_contract.ROOT / "vendor/cna",
+    )
+    for alteration in ("entity", "clock"):
+        rows = [copy.deepcopy(event) for event in source_catalog.land_events]
+        target = next(
+            event
+            for event in rows
+            if event["event_id"] == projection["events"][0]["event_id"]
+        )
+        if alteration == "entity":
+            target["unit_references"] = []
+        else:
+            target["original_time"]["game_turn"] -= 1
+        monkeypatch.setattr(
+            setup_contract.schedule_manifest,
+            "load_catalog",
+            lambda *_args, _rows=tuple(rows), **_kwargs: replace(
+                source_catalog, land_events=_rows
+            ),
+        )
+        mismatched = setup_contract._resolve_hotseat_scheduled_opening_arrivals(
+            contract, bundle, setup_contract.ROOT
+        )
+        assert mismatched["events"] == [], (
+            f"mismatched source {alteration} is not projected"
+        )
+    monkeypatch.setattr(
+        setup_contract.schedule_manifest,
+        "load_catalog",
+        lambda *_args, **_kwargs: source_catalog,
+    )
+    changed_mode = copy.deepcopy(contract)
+    changed_mode["selection"]["mode"] = "land-air"
+    unsupported_mode = setup_contract._resolve_hotseat_scheduled_opening_arrivals(
+        changed_mode, bundle, setup_contract.ROOT
+    )
+    assert unsupported_mode["supported"] is False
+    assert unsupported_mode["events"] == []
+
+
 def test_hotseat_conditional_recipient_identity_projection_is_source_bound(
     tmp_path: Path,
 ) -> None:
@@ -1404,7 +1540,10 @@ def test_hotseat_verifier_can_return_ephemeral_map_resolution(
         ]
     )
     expected = _derive_hotseat(fixture, tmp_path / "project")
-    bundle = {"bundle_id": expected["content_bundle"]["bundle_id"]}
+    bundle = {
+        "bundle_id": expected["content_bundle"]["bundle_id"],
+        "source_pin": expected["content_bundle"]["source_pin"],
+    }
     fixed_hexes = {
         requirement["location"]["id"]
         for side in ["axis", "cw"]
@@ -1461,6 +1600,21 @@ def test_hotseat_verifier_can_return_ephemeral_map_resolution(
             "units": [],
         },
     )
+    monkeypatch.setattr(
+        setup_contract,
+        "_resolve_hotseat_scheduled_opening_arrivals",
+        lambda contract, source_bundle, _root: {
+            "schema_version": 1,
+            "scenario_id": contract["selection"]["scenario_id"],
+            "mode": contract["selection"]["mode"],
+            "contract_sha256": contract["contract_sha256"],
+            "bundle_id": source_bundle["bundle_id"],
+            "source_pin": source_bundle["source_pin"],
+            "supported": True,
+            "scenario_start": {"game_turn": 1, "opstage": 1},
+            "events": [],
+        },
+    )
     contract_path = tmp_path / "hotseat.json"
     contract_path.write_text(json.dumps(expected), encoding="utf-8")
     result = setup_contract.main(
@@ -1486,6 +1640,8 @@ def test_hotseat_verifier_can_return_ephemeral_map_resolution(
     assert output["initial_supplies"]["schema_version"] == 1
     assert output["initial_supplies"]["complete"] is False
     assert output["initial_supplies"]["units"] == []
+    assert output["scheduled_opening_arrivals"]["supported"] is True
+    assert output["scheduled_opening_arrivals"]["events"] == []
 
 
 def test_initial_unit_projection_uses_explicit_understrength_and_never_maximum() -> (

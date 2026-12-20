@@ -417,7 +417,8 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         .expect("runtime has project root");
     let temporary = TestDirectory::new();
     let contract_path = temporary.path().join("verified-hotseat.json");
-    let selection = produce_first_public_hotseat(root, &contract_path);
+    let selection =
+        produce_public_hotseat(root, &contract_path, Some("scenario:grazianis-offensive"));
     let verified_contract =
         verify_setup_hotseat_contract(&contract_path, &selection.scenario, &selection.mode)
             .expect("resolve hotseat cells from the verified bundle map");
@@ -558,11 +559,22 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         .iter()
         .find(|requirement| requirement.side == "axis")
         .expect("validated selection contains an Axis row");
+    let cw_arrival = selection
+        .scheduled_arrivals
+        .iter()
+        .find(|arrival| arrival["side"].as_str() == Some("cw"))
+        .expect("validated source includes a Commonwealth later arrival with a fixed opening row");
     let cw_requirement = selection
         .requirements
         .iter()
-        .find(|requirement| requirement.side == "cw")
-        .expect("validated selection contains a Commonwealth row");
+        .find(|requirement| {
+            requirement.side == "cw"
+                && requirement.id
+                    == cw_arrival["setup_requirement_id"]
+                        .as_str()
+                        .expect("arrival setup requirement ID")
+        })
+        .expect("arrival row maps to the exact fixed Commonwealth setup requirement");
     let initial_missing_count = selection.requirements.len()
         + verified_contract.groups().len()
         + contract_document["first_line_truck_splits"]["allocations"]
@@ -1181,6 +1193,43 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     assert_hotseat_output_redacted(&axis_output, &contract_document);
     assert!(axis_output.contains("accepted version=1 phase=session.setup started=false"));
     assert!(axis_output.contains(&format!("missing_count={}", initial_missing_count - 1)));
+    let axis_recorded_bytes =
+        capture_tree(&save_dir).expect("capture Axis record before arrival view");
+
+    let pending_arrival_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(&pending_arrival_view, "view the unconfirmed later arrival");
+    let pending_arrival_view: Value = serde_json::from_slice(&pending_arrival_view.stdout)
+        .expect("pending arrival view is structured JSON");
+    assert_eq!(
+        pending_arrival_view["own"]["scheduled_opening_arrivals"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        pending_arrival_view["own"]["scheduled_opening_arrivals"][0]["event_id"],
+        cw_arrival["event_id"]
+    );
+    assert_eq!(
+        pending_arrival_view["own"]["scheduled_opening_arrivals"][0]["opening_status"],
+        "opening_not_confirmed"
+    );
+    assert_eq!(
+        pending_arrival_view["own"]["scheduled_opening_arrivals"][0]["schedule_status"],
+        "not_applied"
+    );
+    assert_eq!(
+        capture_tree(&save_dir).expect("capture after pending arrival view"),
+        axis_recorded_bytes,
+        "read-only schedule projection must not advance or rewrite the save"
+    );
 
     let cw_record = invoke_hotseat(
         &save_dir,
@@ -1263,6 +1312,41 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
             client_view, view,
             "client accepts the compiled reopened view unchanged"
         );
+        let expected_arrivals = selection
+            .scheduled_arrivals
+            .iter()
+            .filter(|arrival| arrival["side"].as_str() == Some(viewer_side))
+            .collect::<Vec<_>>();
+        for hidden_arrival in selection
+            .scheduled_arrivals
+            .iter()
+            .filter(|arrival| arrival["side"].as_str() != Some(viewer_side))
+        {
+            let hidden_unit_id = hidden_arrival["unit_id"]
+                .as_str()
+                .expect("verified arrival has an exact unit identity");
+            assert!(
+                !view_output.contains(hidden_unit_id),
+                "a side-scoped view must not expose the other side's arrival identity"
+            );
+        }
+        let visible_arrivals = view["own"]["scheduled_opening_arrivals"]
+            .as_array()
+            .expect("own-side scheduled arrivals are an array");
+        assert_eq!(visible_arrivals.len(), expected_arrivals.len());
+        for (visible, expected) in visible_arrivals.iter().zip(expected_arrivals) {
+            assert_eq!(visible["event_id"], expected["event_id"]);
+            assert_eq!(visible["unit_id"], expected["unit_id"]);
+            assert_eq!(visible["game_turn"], expected["game_turn"]);
+            assert_eq!(visible["opstage"], expected["opstage"]);
+            assert_eq!(visible["opening_location"], expected["opening_location"]);
+            assert_eq!(
+                visible["opening_status"],
+                "confirmed_on_map_no_repeat_arrival"
+            );
+            assert_eq!(visible["schedule_status"], "not_applied");
+            assert_eq!(visible["ruling_reference"], "R-096");
+        }
         assert_eq!(view["own"]["recorded"].as_u64(), Some(1));
         assert_eq!(view["opponent_readiness"]["recorded"].as_u64(), Some(1));
         assert_eq!(view["started"].as_bool(), Some(false));
@@ -1425,7 +1509,7 @@ fn compiled_hotseat_reopens_a_source_explicit_hq_counter_without_subordinates() 
     );
     assert_success(&axis_view, "emit owning-side HQ view");
     let axis_view: Value = serde_json::from_slice(&axis_view.stdout).expect("parse axis HQ view");
-    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v8");
+    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v9");
     assert_eq!(
         axis_view["own"]["opening_headquarters"]
             .as_array()
@@ -1687,7 +1771,7 @@ fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split(
     assert_success(&side_view, "emit current compiled side snapshot");
     let view_text = String::from_utf8_lossy(&side_view.stdout);
     let pending_view: Value = serde_json::from_str(view_text.trim()).expect("parse readiness view");
-    assert_eq!(pending_view["schema"], "cna-local-hotseat-view/v8");
+    assert_eq!(pending_view["schema"], "cna-local-hotseat-view/v9");
     assert_eq!(pending_view["own"]["setup_coverage"]["complete"], false);
     assert_eq!(
         pending_view["own"]["setup_coverage"]["start_eligible"],
@@ -2982,7 +3066,7 @@ fn compiled_hotseat_reopens_detached_counter_with_roles_and_redaction() {
     );
     assert_success(&axis_view, "emit owning-side attachment view");
     let axis_view: Value = serde_json::from_slice(&axis_view.stdout).expect("parse owner view");
-    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v8");
+    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v9");
     let visible_group = axis_view["own"]["fixed_groups"]
         .as_array()
         .unwrap()
@@ -3206,7 +3290,7 @@ fn assert_hotseat_side_view(
         .map(str::to_owned)
         .collect()
     );
-    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v8"));
+    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v9"));
     assert_eq!(view["viewer_side"].as_str(), Some(viewer_side));
     assert_eq!(view["phase"].as_str(), Some("session.setup"));
     assert_eq!(
@@ -3222,7 +3306,8 @@ fn assert_hotseat_side_view(
             "first_line_truck_splits",
             "setup_coverage",
             "readiness_reasons",
-            "opening_headquarters"
+            "opening_headquarters",
+            "scheduled_opening_arrivals"
         ]
         .into_iter()
         .map(str::to_owned)
@@ -3720,9 +3805,18 @@ struct HotseatSelection {
     requirements: Vec<HotseatRequirement>,
     initial_supplies: Vec<Value>,
     conditional_reserve_candidates: Vec<Value>,
+    scheduled_arrivals: Vec<Value>,
 }
 
 fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection {
+    produce_public_hotseat(root, output, None)
+}
+
+fn produce_public_hotseat(
+    root: &Path,
+    output: &Path,
+    required_scenario: Option<&str>,
+) -> HotseatSelection {
     let catalog: Value = serde_json::from_slice(
         &fs::read(root.join("docs/data/scenario-manifest.json")).expect("read scenario catalog"),
     )
@@ -3737,6 +3831,9 @@ fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection 
         let Some(scenario_id) = scenario["id"].as_str() else {
             continue;
         };
+        if required_scenario.is_some_and(|required| required != scenario_id) {
+            continue;
+        }
         if ["axis", "cw"].iter().any(|side| {
             scenario["block_provenance"]["sides"][side]["deployments"].as_str() != Some(scenario_id)
         }) {
@@ -3791,6 +3888,10 @@ fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection 
             .as_array()
             .expect("conditional reserve candidates")
             .clone();
+        let scheduled_arrivals = resolved["scheduled_opening_arrivals"]["events"]
+            .as_array()
+            .expect("verified schedule arrival projection")
+            .clone();
         if initial_supplies.is_empty() || conditional_reserve_candidates.is_empty() {
             continue;
         }
@@ -3837,6 +3938,7 @@ fn produce_first_public_hotseat(root: &Path, output: &Path) -> HotseatSelection 
             requirements,
             initial_supplies,
             conditional_reserve_candidates,
+            scheduled_arrivals,
         };
     }
     panic!("the validated public catalog has no compatible direct two-side selection");
@@ -3977,6 +4079,7 @@ fn produce_first_public_inherited_hotseat(
                 requirements,
                 initial_supplies: Vec::new(),
                 conditional_reserve_candidates: Vec::new(),
+                scheduled_arrivals: Vec::new(),
             },
             inherited_requirement_id,
         );

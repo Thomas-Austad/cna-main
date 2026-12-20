@@ -166,6 +166,16 @@ type HotseatSideViewBase = {
         rules: Array<{ reference: string; path: string; sha256: string }>;
       };
     }>;
+    scheduled_opening_arrivals?: Array<{
+      event_id: string;
+      unit_id: string;
+      game_turn: number;
+      opstage: number;
+      opening_location: string;
+      opening_status: "opening_not_confirmed" | "confirmed_on_map_no_repeat_arrival";
+      schedule_status: "not_applied";
+      ruling_reference: "R-096";
+    }>;
   };
   opponent_readiness: { required: number; recorded: number; complete: boolean };
 };
@@ -263,6 +273,25 @@ export type HotseatSideView =
         setup_coverage: NonNullable<HotseatSideViewBase["own"]["setup_coverage"]>;
         readiness_reasons: NonNullable<HotseatSideViewBase["own"]["readiness_reasons"]>;
         opening_headquarters: NonNullable<HotseatSideViewBase["own"]["opening_headquarters"]>;
+      };
+    })
+  | (HotseatSideViewBase & {
+      schema: "cna-local-hotseat-view/v9";
+      session_binding: HotseatSessionBinding;
+      own: HotseatSideViewBase["own"] & {
+        fixed_groups: Array<{
+          id: string;
+          location: string;
+          unit_ids: string[];
+          attachments: Array<{ unit_id: string; attached_to: string; assigned_parent: string }>;
+        }>;
+        initial_supplies: NonNullable<HotseatSideViewBase["own"]["initial_supplies"]>;
+        conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
+        first_line_truck_splits: NonNullable<HotseatSideViewBase["own"]["first_line_truck_splits"]>;
+        setup_coverage: NonNullable<HotseatSideViewBase["own"]["setup_coverage"]>;
+        readiness_reasons: NonNullable<HotseatSideViewBase["own"]["readiness_reasons"]>;
+        opening_headquarters: NonNullable<HotseatSideViewBase["own"]["opening_headquarters"]>;
+        scheduled_opening_arrivals: NonNullable<HotseatSideViewBase["own"]["scheduled_opening_arrivals"]>;
       };
     });
 

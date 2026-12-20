@@ -138,6 +138,19 @@ pub struct VerifiedSetupHotseat {
     conditional_opening_reserve_candidates: Vec<VerifiedConditionalOpeningReserveCandidate>,
     first_line_truck_splits: Vec<VerifiedFirstLineTruckSplit>,
     opening_headquarters: Vec<VerifiedOpeningHeadquarters>,
+    scheduled_opening_arrivals: Vec<VerifiedScheduledOpeningArrival>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VerifiedScheduledOpeningArrival {
+    pub(crate) event_id: String,
+    pub(crate) side: String,
+    pub(crate) unit_id: String,
+    pub(crate) game_turn: u32,
+    pub(crate) opstage: u8,
+    pub(crate) setup_requirement_id: String,
+    pub(crate) opening_location: String,
+    pub(crate) ruling_reference: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -619,6 +632,10 @@ impl VerifiedSetupHotseat {
         &self.opening_headquarters
     }
 
+    pub(crate) fn scheduled_opening_arrivals(&self) -> &[VerifiedScheduledOpeningArrival] {
+        &self.scheduled_opening_arrivals
+    }
+
     pub(crate) fn document(&self) -> &Value {
         &self.document
     }
@@ -999,6 +1016,68 @@ struct HotseatVerificationEnvelope {
     map: HotseatMapResolution,
     initial_units: HotseatInitialUnitsResolution,
     initial_supplies: HotseatInitialSuppliesResolution,
+    scheduled_opening_arrivals: HotseatScheduledOpeningArrivalsResolution,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatScheduledOpeningArrivalsResolution {
+    schema_version: u64,
+    scenario_id: String,
+    mode: String,
+    contract_sha256: String,
+    bundle_id: String,
+    source_pin: HotseatScheduleSourcePin,
+    supported: bool,
+    scenario_start: Option<HotseatScheduleTime>,
+    events: Vec<HotseatScheduledOpeningArrivalDocument>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatScheduleSourcePin {
+    commit: String,
+    tree: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatScheduleTime {
+    game_turn: u32,
+    opstage: u8,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatScheduledOpeningArrivalDocument {
+    event_id: String,
+    side: String,
+    unit_id: String,
+    game_turn: u32,
+    opstage: u8,
+    setup_requirement_id: String,
+    opening_location: String,
+    setup_source_pointer: String,
+    setup_source: HotseatScheduleInputSource,
+    schedule_source: HotseatScheduleInputSource,
+    oa_source: HotseatScheduleInputSource,
+    ruling: HotseatScheduleRulingSource,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatScheduleInputSource {
+    path: String,
+    sha256: String,
+    pointer: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatScheduleRulingSource {
+    reference: String,
+    path: String,
+    sha256: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1337,6 +1416,10 @@ pub fn verify_setup_hotseat_contract(
     let parsed: HotseatContractDocument = serde_json::from_value(document.clone())
         .map_err(|error| format!("verified hotseat output has an invalid shape: {error}"))?;
     let mut verified = validate_hotseat_contract_document(parsed, document, scenario_id, mode)?;
+    let scheduled_opening_arrivals = validate_hotseat_scheduled_opening_arrivals(
+        envelope.scheduled_opening_arrivals,
+        &verified,
+    )?;
     verified.map_cells = validate_hotseat_map_resolution(envelope.map, &verified)?;
     for headquarters in &verified.opening_headquarters {
         if !verified
@@ -1374,7 +1457,156 @@ pub fn verify_setup_hotseat_contract(
         &verified,
         &verified.map_cells,
     )?;
+    verified.scheduled_opening_arrivals = scheduled_opening_arrivals;
     Ok(verified)
+}
+
+fn validate_hotseat_scheduled_opening_arrivals(
+    resolution: HotseatScheduledOpeningArrivalsResolution,
+    contract: &VerifiedSetupHotseat,
+) -> Result<Vec<VerifiedScheduledOpeningArrival>, String> {
+    let source_pin = contract
+        .document
+        .get("content_bundle")
+        .and_then(|bundle| bundle.get("source_pin"))
+        .ok_or_else(|| "scheduled-arrival contract source pin is absent".to_owned())?;
+    let expected_commit = source_pin
+        .get("commit")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "scheduled-arrival contract source commit is absent".to_owned())?;
+    let expected_tree = source_pin
+        .get("tree")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "scheduled-arrival contract source tree is absent".to_owned())?;
+    let supported = contract.mode == "land-only";
+    if resolution.schema_version != 1
+        || resolution.scenario_id != contract.scenario_id
+        || resolution.mode != contract.mode
+        || resolution.contract_sha256 != contract.contract_sha256
+        || resolution.bundle_id != contract.bundle_identity.bundle_id()
+        || resolution.source_pin.commit != expected_commit
+        || resolution.source_pin.tree != expected_tree
+        || resolution.supported != supported
+        || resolution.events.len() > 128
+        || (supported != resolution.scenario_start.is_some())
+        || (!supported && !resolution.events.is_empty())
+    {
+        return Err("scheduled-arrival projection binding or scope is invalid".to_owned());
+    }
+    let scenario_source = contract
+        .document
+        .get("source")
+        .ok_or_else(|| "scheduled-arrival scenario source binding is absent".to_owned())?;
+    let expected_scenario_path = scenario_source
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "scheduled-arrival scenario path is absent".to_owned())?;
+    let expected_scenario_sha = scenario_source
+        .get("sha256")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "scheduled-arrival scenario digest is absent".to_owned())?;
+    let scenario_start = resolution
+        .scenario_start
+        .as_ref()
+        .map(|time| (time.game_turn, time.opstage));
+    if scenario_start.is_some_and(|(turn, stage)| turn == 0 || !(1..=3).contains(&stage)) {
+        return Err("scheduled-arrival scenario start is invalid".to_owned());
+    }
+
+    let mut event_ids = BTreeSet::new();
+    let mut unit_ids = BTreeSet::new();
+    let mut requirement_ids = BTreeSet::new();
+    let mut arrivals = Vec::with_capacity(resolution.events.len());
+    for event in resolution.events {
+        let expected_oa_path = match event.unit_id.split(':').nth(1) {
+            Some("cw") => "data/oa/cw.json",
+            Some("de") => "data/oa/de.json",
+            Some("it") => "data/oa/it.json",
+            _ => return Err("scheduled-arrival unit nation is invalid".to_owned()),
+        };
+        let expected_side = if expected_oa_path == "data/oa/cw.json" {
+            "cw"
+        } else {
+            "axis"
+        };
+        let event_row = event
+            .event_id
+            .strip_prefix("reinforcement-schedule:row-")
+            .and_then(|value| value.parse::<u32>().ok())
+            .ok_or_else(|| "scheduled-arrival event ID is malformed".to_owned())?;
+        let setup_requirement = contract
+            .selections
+            .iter()
+            .find(|selection| selection.side.as_str() == event.side)
+            .and_then(|selection| {
+                selection
+                    .requirements
+                    .iter()
+                    .find(|requirement| requirement.id == event.setup_requirement_id)
+            })
+            .ok_or_else(|| {
+                "scheduled-arrival setup requirement is not source-verified".to_owned()
+            })?;
+        let (start_turn, start_stage) = scenario_start
+            .ok_or_else(|| "scheduled-arrival scope has no verified start time".to_owned())?;
+        if !is_lower_hex(&event.schedule_source.sha256, 64)
+            || !is_lower_hex(&event.oa_source.sha256, 64)
+            || !is_lower_hex(&event.ruling.sha256, 64)
+            || event.event_id != format!("reinforcement-schedule:row-{event_row:04}")
+            || event_row == 0
+            || event.schedule_source.path != "data/tables/reinforcement-schedule.json"
+            || event.schedule_source.pointer != format!("/rows/{}", event_row - 1)
+            || event.setup_source.path != expected_scenario_path
+            || event.setup_source.sha256 != expected_scenario_sha
+            || event.setup_source.pointer != setup_requirement.source_pointer
+            || event.oa_source.path != expected_oa_path
+            || !is_oa_unit_pointer(&event.oa_source.pointer)
+            || event.ruling.reference != "R-096"
+            || event.ruling.path != "rulings/R-096.md"
+            || event.side != expected_side
+            || !(1..=111).contains(&event.game_turn)
+            || !(1..=3).contains(&event.opstage)
+            || (event.game_turn, event.opstage) <= (start_turn, start_stage)
+            || event.setup_source_pointer != setup_requirement.source_pointer
+            || setup_requirement.unit_id != event.unit_id
+            || setup_requirement.location_id != event.opening_location
+            || !is_valid_hex_id(&event.opening_location)
+            || !event_ids.insert(event.event_id.clone())
+            || !unit_ids.insert(event.unit_id.clone())
+            || !requirement_ids.insert(event.setup_requirement_id.clone())
+            || event.setup_requirement_id.is_empty()
+            || event.setup_requirement_id.len() > 192
+            || expected_scenario_path.is_empty()
+            || !is_lower_hex(expected_scenario_sha, 64)
+        {
+            return Err("scheduled-arrival source identity or event shape is invalid".to_owned());
+        }
+        arrivals.push(VerifiedScheduledOpeningArrival {
+            event_id: event.event_id,
+            side: event.side,
+            unit_id: event.unit_id,
+            game_turn: event.game_turn,
+            opstage: event.opstage,
+            setup_requirement_id: event.setup_requirement_id,
+            opening_location: event.opening_location,
+            ruling_reference: event.ruling.reference,
+        });
+    }
+    Ok(arrivals)
+}
+
+fn is_oa_unit_pointer(pointer: &str) -> bool {
+    let mut parts = pointer.split('/');
+    matches!(parts.next(), Some(""))
+        && matches!(parts.next(), Some("formations"))
+        && parts
+            .next()
+            .is_some_and(|value| value.parse::<usize>().is_ok())
+        && matches!(parts.next(), Some("units"))
+        && parts
+            .next()
+            .is_some_and(|value| value.parse::<usize>().is_ok())
+        && parts.next().is_none()
 }
 
 fn validate_hotseat_initial_units(
@@ -2436,6 +2668,7 @@ fn validate_hotseat_contract_document(
         conditional_opening_reserve_candidates: reserve_candidates,
         first_line_truck_splits,
         opening_headquarters,
+        scheduled_opening_arrivals: Vec::new(),
     })
 }
 

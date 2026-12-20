@@ -93,6 +93,73 @@ test("v8 exposes only one typed active attachment distinct from assigned parent"
   }, "axis"), /invalid/);
 });
 
+test("v9 shows only the selected side's verified scheduled opening cross-check", () => {
+  const event = {
+    event_id: "reinforcement-schedule:row-0001",
+    unit_id: "unit:it:synthetic-opening-unit",
+    game_turn: 65,
+    opstage: 3,
+    opening_location: "synthetic-hex-one",
+    opening_status: "confirmed_on_map_no_repeat_arrival",
+    schedule_status: "not_applied",
+    ruling_reference: "R-096",
+  };
+  const v9 = {
+    ...fixture,
+    schema: "cna-local-hotseat-view/v9",
+    session_binding: {
+      scenario_id: "scenario:synthetic",
+      mode: "land-only",
+      contract_sha256: "a".repeat(64),
+      bundle_id: `sha256:${"b".repeat(64)}`,
+      content_sha256: "c".repeat(64),
+      source_commit: "d".repeat(40),
+      source_tree: "e".repeat(40),
+      policy_fingerprint: `sha256:${"f".repeat(64)}`,
+      snapshot_digest: `sha256:${"1".repeat(64)}`,
+      store_version: 1,
+    },
+    own: {
+      required: 0,
+      recorded: 0,
+      requirements: [],
+      fixed_groups: [],
+      initial_units: [],
+      initial_supplies: [],
+      conditional_opening_reserve_candidates: [],
+      first_line_truck_splits: [],
+      setup_coverage: {
+        single_unit_deployment_rows: 0,
+        single_unit_supported_rows: 0,
+        single_unit_uninterpreted_rows: 0,
+        verified_fixed_groups: 0,
+        complete: false,
+        start_eligible: false,
+      },
+      readiness_reasons: [{ code: "setup_coverage_unverified", reference_id: null }],
+      opening_headquarters: [],
+      scheduled_opening_arrivals: [event],
+    },
+  };
+  const parsed = parseHotseatSideView(v9, "axis");
+  assert.deepEqual(parsed.own.scheduled_opening_arrivals, [event]);
+  assert.throws(() => parseHotseatSideView(v9, "cw"), /does not match/);
+  assert.throws(() => parseHotseatSideView({
+    ...v9,
+    own: {
+      ...v9.own,
+      scheduled_opening_arrivals: [{ ...event, unit_id: "unit:cw:wrong-owner" }],
+    },
+  }, "axis"), /outside the selected side/);
+  assert.throws(() => parseHotseatSideView({
+    ...v9,
+    own: {
+      ...v9.own,
+      scheduled_opening_arrivals: [{ ...event, schedule_status: "applied" }],
+    },
+  }, "axis"), /invalid/);
+});
+
 test("accepts typed opening supply stock only in the v2 local snapshot", () => {
   const v2 = {
     ...fixture,

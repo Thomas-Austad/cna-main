@@ -32,6 +32,7 @@ import cna_source_import
 import content_bundle
 import oa_manifest
 import scenario_manifest
+import schedule_manifest
 
 TOOLS_DIR = Path(__file__).resolve().parents[1] / "vendor/cna/tools"
 if str(TOOLS_DIR) not in sys.path:
@@ -3049,6 +3050,331 @@ def _resolve_hotseat_initial_supplies(
     }
 
 
+def _resolve_hotseat_scheduled_opening_arrivals(
+    contract: dict[str, Any], bundle: dict[str, Any], root: Path
+) -> dict[str, Any]:
+    """Bind later land arrivals to directly fixed opening rows, without applying them."""
+    selection = contract["selection"]
+    scenario_id = selection["scenario_id"]
+    mode = selection["mode"]
+    result: dict[str, Any] = {
+        "schema_version": 1,
+        "scenario_id": scenario_id,
+        "mode": mode,
+        "contract_sha256": contract["contract_sha256"],
+        "bundle_id": bundle["bundle_id"],
+        "source_pin": dict(bundle["source_pin"]),
+        "supported": mode == "land-only",
+        "scenario_start": None,
+        "events": [],
+    }
+    # This narrow consumer is intentionally limited to the already qualified
+    # Land-only setup path. Other modes keep their schedule catalog untouched.
+    if mode != "land-only":
+        return result
+
+    scenario_path = contract["source"]["path"]
+    scenario_bytes, scenario_ledger = _verified_bundle_bytes(
+        bundle, root, scenario_path, "selected scenario source"
+    )
+    if scenario_ledger["sha256"] != contract["source"]["sha256"]:
+        raise SetupContractError(
+            "scheduled-arrival scenario pin differs from setup contract"
+        )
+    scenario = _strict_json_bytes(scenario_bytes, "selected scenario source")
+    start = scenario.get("start") if isinstance(scenario, dict) else None
+    if (
+        not isinstance(start, dict)
+        or type(start.get("game_turn")) is not int
+        or type(start.get("opstage")) is not int
+        or start["game_turn"] < 1
+        or start["opstage"] not in (1, 2, 3)
+    ):
+        raise SetupContractError("scheduled-arrival scenario start is unsupported")
+    start_time = (start["game_turn"], start["opstage"])
+    result["scenario_start"] = {
+        "game_turn": start_time[0],
+        "opstage": start_time[1],
+    }
+
+    try:
+        schedule = schedule_manifest.load_catalog(
+            root / "vendor/cna/data",
+            source_hashes_path=root / "docs/evidence/P00-02-source-file-hashes.csv",
+            rule_root=root / "vendor/cna",
+        )
+        oa_catalog = oa_manifest.load_catalog(data_dir=root / "vendor/cna/data")
+    except (
+        schedule_manifest.ScheduleManifestError,
+        oa_manifest.OAManifestError,
+    ) as exc:
+        raise SetupContractError(
+            f"scheduled-arrival source catalog is unavailable: {exc}"
+        ) from exc
+    if (
+        schedule.source_pin != bundle["source_pin"]
+        or oa_catalog.source_pin != bundle["source_pin"]
+    ):
+        raise SetupContractError(
+            "scheduled-arrival catalogs and content bundle source pins differ"
+        )
+
+    schedule_path = "data/tables/reinforcement-schedule.json"
+    schedule_bytes, schedule_ledger = _verified_bundle_bytes(
+        bundle, root, schedule_path, "land reinforcement schedule"
+    )
+    schedule_document = _strict_json_bytes(
+        schedule_bytes, "land reinforcement schedule"
+    )
+    schedule_rows = (
+        schedule_document.get("rows") if isinstance(schedule_document, dict) else None
+    )
+    if not isinstance(schedule_rows, list):
+        raise SetupContractError("land reinforcement schedule has no source rows")
+    schedule_summary = next(
+        (
+            item
+            for item in schedule.source_tables
+            if item["table_id"] == "reinforcement-schedule"
+        ),
+        None,
+    )
+    if (
+        schedule_summary is None
+        or schedule_summary["source_path"] != schedule_path
+        or schedule_summary["source_sha256"] != schedule_ledger["sha256"]
+    ):
+        raise SetupContractError(
+            "land schedule source differs from the verified content bundle"
+        )
+
+    ruling_path = "rulings/R-096.md"
+    ruling_bytes, ruling_ledger = _verified_bundle_bytes(
+        bundle, root, ruling_path, "opening-placement arrival ruling"
+    )
+    try:
+        ruling_text = ruling_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise SetupContractError(
+            "opening-placement arrival ruling is not UTF-8"
+        ) from exc
+    header = re.match(r"\A---\n(.*?)\n---\n", ruling_text, re.DOTALL)
+    if (
+        header is None
+        or re.search(r"(?m)^id: R-096\s*$", header.group(1)) is None
+        or re.search(r"(?m)^status: accepted\s*$", header.group(1)) is None
+    ):
+        raise SetupContractError(
+            "opening-placement arrival ruling is not accepted R-096"
+        )
+
+    oa_records = {record.unit_id: record for record in oa_catalog.records}
+    oa_documents: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+
+    requirements_by_unit: dict[str, list[dict[str, Any]]] = {}
+    for side, side_input in contract["side_inputs"].items():
+        if side not in SIDES or not isinstance(side_input, dict):
+            raise SetupContractError(
+                "hotseat side input is malformed for arrival resolution"
+            )
+        requirements = side_input.get("requirements")
+        if not isinstance(requirements, list):
+            raise SetupContractError(
+                "hotseat requirements are unavailable for arrival resolution"
+            )
+        for requirement in requirements:
+            if not isinstance(requirement, dict):
+                raise SetupContractError(
+                    "hotseat requirement is malformed for arrival resolution"
+                )
+            location = requirement.get("location")
+            if not isinstance(location, dict) or location.get("kind") != "fixed-hex":
+                continue
+            if requirement.get("side") != side:
+                raise SetupContractError(
+                    "hotseat requirement owner differs from its side input"
+                )
+            pointer = requirement.get("source_pointer")
+            pointer_match = (
+                re.fullmatch(rf"/sides/{side}/deployments/(\d+)", pointer)
+                if isinstance(pointer, str)
+                else None
+            )
+            source_side = scenario.get("sides", {}).get(side)
+            rows = (
+                source_side.get("deployments")
+                if isinstance(source_side, dict)
+                else None
+            )
+            if pointer_match is None or not isinstance(rows, list):
+                continue
+            row_index = int(pointer_match.group(1))
+            if row_index >= len(rows):
+                continue
+            authored = rows[row_index]
+            unit_id = requirement.get("unit_id")
+            location_id = location.get("id")
+            # A directly fixed row may also carry an independently modeled
+            # first-line truck pool. This projection consumes only its exact
+            # unit/location pair and never interprets that separate field.
+            if (
+                not isinstance(authored, dict)
+                or set(authored)
+                not in (
+                    {"placement", "units"},
+                    {"placement", "units", "trucks"},
+                )
+                or authored.get("placement") != {"hexes": [location_id]}
+                or authored.get("units") != [{"unit": unit_id}]
+            ):
+                continue
+            requirements_by_unit.setdefault(requirement.get("unit_id"), []).append(
+                requirement
+            )
+
+    events_by_unit: dict[str, list[dict[str, Any]]] = {}
+    for event in schedule.land_events:
+        if event["kind"] != "arrives":
+            continue
+        referenced = [
+            *event["unit_references"],
+            *event["less_unit_references"],
+            *event["hq_only_unit_references"],
+        ]
+        for unit_id in set(referenced) & requirements_by_unit.keys():
+            events_by_unit.setdefault(unit_id, []).append(event)
+
+    projected: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for unit_id, matching_events in events_by_unit.items():
+        requirements = requirements_by_unit[unit_id]
+        if len(requirements) != 1 or len(matching_events) != 1:
+            continue
+        event = matching_events[0]
+        requirement = requirements[0]
+        event_time = event["original_time"]
+        game_turn = event_time.get("game_turn")
+        opstage = event_time.get("opstage")
+        source_row_number = event.get("source_row")
+        source_row = (
+            schedule_rows[source_row_number - 1]
+            if type(source_row_number) is int
+            and 1 <= source_row_number <= len(schedule_rows)
+            else None
+        )
+        if (
+            event["unit_references"] != [unit_id]
+            or event["less_unit_references"]
+            or event["hq_only_unit_references"]
+            or event["transport_from"]
+            or event["side"] != requirement["side"]
+            or type(game_turn) is not int
+            or type(opstage) is not int
+            or opstage not in (1, 2, 3)
+            or (game_turn, opstage) <= start_time
+            or not isinstance(source_row, dict)
+            or event["event_id"] != f"reinforcement-schedule:row-{source_row_number:04}"
+            or event["source_pointer"] != f"/rows/{source_row_number - 1}"
+            or source_row.get("kind") != "arrives"
+            or source_row.get("side") != event["side"]
+            or source_row.get("units") != [unit_id]
+            or source_row.get("less", [])
+            or source_row.get("hq_only", [])
+            or source_row.get("transport_from", [])
+            or (source_row.get("game_turn"), source_row.get("opstage"))
+            != (game_turn, opstage)
+        ):
+            continue
+        oa_record = oa_records.get(unit_id)
+        if oa_record is None:
+            continue
+        oa_path = oa_record.source_file
+        if oa_path not in oa_documents:
+            oa_bytes, oa_ledger = _verified_bundle_bytes(
+                bundle, root, oa_path, "organization source"
+            )
+            oa_document = _strict_json_bytes(oa_bytes, "organization source")
+            if not isinstance(oa_document, dict) or not isinstance(
+                oa_document.get("formations"), list
+            ):
+                raise SetupContractError("organization source has no formations")
+            oa_documents[oa_path] = (oa_document, oa_ledger)
+        oa_document, oa_ledger = oa_documents[oa_path]
+        oa_matches = []
+        for formation_index, formation in enumerate(oa_document["formations"]):
+            if not isinstance(formation, dict) or not isinstance(
+                formation.get("units"), list
+            ):
+                continue
+            for unit_index, row in enumerate(formation["units"]):
+                if isinstance(row, dict) and row.get("id") == unit_id:
+                    if (
+                        row != oa_record.payload
+                        or formation.get("id") != oa_record.formation_id
+                    ):
+                        raise SetupContractError(
+                            "organization row differs from validated catalog"
+                        )
+                    oa_matches.append(
+                        {
+                            "source_pointer": f"/formations/{formation_index}/units/{unit_index}",
+                            "payload": row,
+                        }
+                    )
+        if oa_record is None or len(oa_matches) != 1:
+            continue
+        oa_row = oa_matches[0]
+        if (
+            oa_record.nation not in {"cw", "de", "it"}
+            or ("cw" if oa_record.nation == "cw" else "axis") != event["side"]
+            or oa_row["payload"].get("arrives") != event_time
+        ):
+            continue
+        event_id = event["event_id"]
+        if not isinstance(event_id, str) or event_id in seen_ids:
+            raise SetupContractError("scheduled opening event identity is duplicated")
+        seen_ids.add(event_id)
+        projected.append(
+            {
+                "event_id": event_id,
+                "side": event["side"],
+                "unit_id": unit_id,
+                "game_turn": game_turn,
+                "opstage": opstage,
+                "setup_requirement_id": requirement["id"],
+                "opening_location": requirement["location"]["id"],
+                "setup_source_pointer": requirement["source_pointer"],
+                "setup_source": {
+                    "path": scenario_path,
+                    "sha256": scenario_ledger["sha256"],
+                    "pointer": requirement["source_pointer"],
+                },
+                "schedule_source": {
+                    "path": schedule_path,
+                    "sha256": schedule_ledger["sha256"],
+                    "pointer": event["source_pointer"],
+                },
+                "oa_source": {
+                    "path": oa_path,
+                    "sha256": oa_ledger["sha256"],
+                    "pointer": oa_row["source_pointer"],
+                },
+                "ruling": {
+                    "reference": "R-096",
+                    "path": ruling_path,
+                    "sha256": ruling_ledger["sha256"],
+                },
+            }
+        )
+    projected.sort(key=lambda event: event["event_id"])
+    if len(projected) > 128:
+        raise SetupContractError(
+            "scheduled opening arrival projection exceeds its bounded size"
+        )
+    result["events"] = projected
+    return result
+
+
 def _legacy_hotseat_v6_contract(contract_v7: dict[str, Any]) -> dict[str, Any]:
     """Reconstruct the exact v6 contract for read-only legacy sessions."""
     if (
@@ -3650,6 +3976,9 @@ def main(argv: list[str] | None = None) -> int:
                         "complete": False,
                         "units": [],
                     }
+                scheduled_opening_arrivals = (
+                    _resolve_hotseat_scheduled_opening_arrivals(verified, bundle, ROOT)
+                )
                 result = {
                     "contract": verified,
                     "map": {
@@ -3663,6 +3992,7 @@ def main(argv: list[str] | None = None) -> int:
                     },
                     "initial_units": initial_units,
                     "initial_supplies": initial_supplies,
+                    "scheduled_opening_arrivals": scheduled_opening_arrivals,
                 }
                 if args.json:
                     print(json.dumps(result, sort_keys=True, separators=(",", ":")))

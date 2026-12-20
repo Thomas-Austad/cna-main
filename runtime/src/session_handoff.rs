@@ -864,6 +864,19 @@ pub struct LocalHotseatOwnState {
     pub conditional_opening_reserve_candidates: Vec<LocalHotseatConditionalReserveCandidate>,
     pub first_line_truck_splits: Vec<LocalHotseatFirstLineTruckSplit>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
+    pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatScheduledOpeningArrival {
+    pub event_id: String,
+    pub unit_id: String,
+    pub game_turn: u32,
+    pub opstage: u8,
+    pub opening_location: String,
+    pub opening_status: &'static str,
+    pub schedule_status: &'static str,
+    pub ruling_reference: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1355,6 +1368,40 @@ impl SessionState {
                 }),
             )
             .collect::<Vec<_>>();
+        let scheduled_opening_arrivals = contract
+            .scheduled_opening_arrivals()
+            .iter()
+            .filter(|arrival| arrival.side == viewer_side.as_str())
+            .map(|arrival| {
+                let recorded = self.records.iter().find(|(requirement, _record)| {
+                    requirement.as_str() == arrival.setup_requirement_id
+                });
+                let opening_status = match recorded {
+                    Some((_requirement, record))
+                        if record.value.as_str() == arrival.opening_location =>
+                    {
+                        "confirmed_on_map_no_repeat_arrival"
+                    }
+                    Some(_) => {
+                        return Err(
+                            "saved opening placement conflicts with its scheduled arrival binding"
+                                .to_owned(),
+                        );
+                    }
+                    None => "opening_not_confirmed",
+                };
+                Ok(LocalHotseatScheduledOpeningArrival {
+                    event_id: arrival.event_id.clone(),
+                    unit_id: arrival.unit_id.clone(),
+                    game_turn: arrival.game_turn,
+                    opstage: arrival.opstage,
+                    opening_location: arrival.opening_location.clone(),
+                    opening_status,
+                    schedule_status: "not_applied",
+                    ruling_reference: arrival.ruling_reference.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let own_selections = contract
             .selections()
             .iter()
@@ -1531,10 +1578,11 @@ impl SessionState {
                     },
                 })
                 .collect(),
+            scheduled_opening_arrivals,
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
-            schema: "cna-local-hotseat-view/v8",
+            schema: "cna-local-hotseat-view/v9",
             viewer_side: viewer_side.as_str().to_owned(),
             phase: self.phase.current().as_str().to_owned(),
             started: self.started,
