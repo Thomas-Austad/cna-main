@@ -2805,11 +2805,25 @@ fn expected_player_supply_group_promotion(
         {
             return Ok(None);
         }
-        if source_pointer == "/abstractions/air_and_logistics/replaces/axis/supply/5" {
-            if count != 3 || choice.as_str() != "C0101" {
-                return Err("Axis Dump 1 differs from its verified three-counter choice".to_owned());
+        let axis_dump_location = match source_pointer.as_str() {
+            "/abstractions/air_and_logistics/replaces/axis/supply/5" => Some("C0101"),
+            "/abstractions/air_and_logistics/replaces/axis/supply/6" => Some("C0102"),
+            _ => None,
+        };
+        if let Some(verified_location) = axis_dump_location {
+            if count != 3 || choice.as_str() != verified_location {
+                return Err(format!(
+                    "Axis dump differs from its verified three-counter choice at {verified_location}"
+                ));
             }
-            ensure_player_supply_hex_capacity(policy, state, &requirement, "C0101", count, 3)?;
+            ensure_player_supply_hex_capacity(
+                policy,
+                state,
+                &requirement,
+                verified_location,
+                count,
+                3,
+            )?;
         }
     } else {
         if !distribution_options
@@ -4583,13 +4597,14 @@ fn validate_hotseat_setup_contract(
             && projection.get("kind").and_then(Value::as_str)
                 == Some("direct-player-supply-group-placements");
         let previous_city_groups = current_groups && groups.len() == 2;
-        let complete_current_groups = current_groups && matches!(groups.len(), 3 | 4);
-        let includes_axis_dump1 = current_groups && groups.len() == 4;
+        let complete_current_groups = current_groups && matches!(groups.len(), 3..=5);
+        let includes_axis_dump1 = current_groups && groups.len() >= 4;
+        let includes_axis_dump2 = current_groups && groups.len() == 5;
         let expected_count = if !is_target {
             0
         } else if current_groups {
             match groups.len() {
-                2..=4 => groups.len(),
+                2..=5 => groups.len(),
                 _ => usize::MAX,
             }
         } else if legacy_groups {
@@ -4726,6 +4741,24 @@ fn validate_hotseat_setup_contract(
                             "together": true
                         })
                     && options == ["C0101".to_owned()]
+                    && distribution_options.is_empty()
+                    && rules.iter().filter_map(Value::as_str).collect::<Vec<_>>()
+                        == ["CNA1979:60.92", "CNA1979:59.2", "CNA1979:32.11", "R-189"];
+                ("axis", options.clone(), valid)
+            } else if pointer == "/abstractions/air_and_logistics/replaces/axis/supply/6" {
+                let valid = includes_axis_dump2
+                    && group.as_object().map(serde_json::Map::len) == Some(10)
+                    && index == 4
+                    && id == "setup.axis.supply.replaces.6.dump2-location"
+                    && group.get("fuel_points").and_then(Value::as_u64) == Some(50)
+                    && placement
+                        == &serde_json::json!({
+                            "sheets": ["C"],
+                            "not_within": {"of": "enemy-unit", "hexes": 4},
+                            "region": "libya",
+                            "together": true
+                        })
+                    && options == ["C0102".to_owned()]
                     && distribution_options.is_empty()
                     && rules.iter().filter_map(Value::as_str).collect::<Vec<_>>()
                         == ["CNA1979:60.92", "CNA1979:59.2", "CNA1979:32.11", "R-189"];

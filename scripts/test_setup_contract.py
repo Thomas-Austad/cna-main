@@ -1416,7 +1416,7 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     )
     contract, bundle = setup_contract._produce_hotseat_from_project(selection)
     groups = contract["player_supply_groups"]["groups"]
-    assert len(groups) == 4
+    assert len(groups) == 5
     group = next(
         item
         for item in groups
@@ -1572,6 +1572,30 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     ][5]
     assert axis_row["kind"] == "supply-unit"
     assert axis_row["notes"] == ["Dump 1."]
+    axis_dump2 = next(
+        item
+        for item in groups
+        if item["requirement_id"] == "setup.axis.supply.replaces.6.dump2-location"
+    )
+    assert axis_dump2["owner"] == "axis"
+    assert (
+        axis_dump2["source_pointer"]
+        == "/abstractions/air_and_logistics/replaces/axis/supply/6"
+    )
+    assert axis_dump2["placement"] == axis_dump1["placement"]
+    assert axis_dump2["location_options"] == ["C0102"]
+    assert axis_dump2["count"] == 3
+    assert axis_dump2["ammo_points"] == 40
+    assert axis_dump2["fuel_points"] == 50
+    assert (
+        axis_dump2["source"]["rule_references"]
+        == axis_dump1["source"]["rule_references"]
+    )
+    axis_dump2_row = source["abstractions"]["air_and_logistics"]["replaces"]["axis"][
+        "supply"
+    ][6]
+    assert axis_dump2_row["kind"] == "supply-unit"
+    assert axis_dump2_row["notes"] == ["Dump 2."]
     regions = json.loads(
         (setup_contract.ROOT / "vendor/cna/data/map/regions.json").read_text(
             encoding="utf-8"
@@ -1586,6 +1610,10 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     assert map_cells["C0101"]["sheet"] == "C"
     assert map_cells["C0101"]["terrain"] == "desert"
     assert map_cells["C0101"].get("settlement") != "major-city"
+    assert setup_contract.map_geom.country("C0102", regions) == "libya"
+    assert map_cells["C0102"]["sheet"] == "C"
+    assert map_cells["C0102"]["terrain"] == "desert"
+    assert map_cells["C0102"].get("settlement") != "major-city"
     cw_cells = set()
     for deployment in source["sides"]["cw"]["deployments"]:
         if not deployment.get("units"):
@@ -1635,6 +1663,13 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
         )
         > 4
     )
+    assert (
+        min(
+            setup_contract.map_geom.distance("C0102", cell, sheets) for cell in cw_cells
+        )
+        > 4
+    )
+    assert "C0101" != axis_dump2["location_options"][0]
     fixed_source_locations = set()
     for block in ("replaces", "adds"):
         for side_rows in (
@@ -1654,8 +1689,28 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
                             place.get("hexes", [place.get("hex")])
                         )
     assert "C0101" not in fixed_source_locations
+    assert "C0102" not in fixed_source_locations
 
-    prior_axis = setup_contract._legacy_hotseat_v10_without_axis_dump1_group(contract)
+    prior_dump1 = setup_contract._legacy_hotseat_v10_without_axis_dump2_group(contract)
+    assert len(prior_dump1["player_supply_groups"]["groups"]) == 4
+    prior_dump1_path = tmp_path / "prior-axis-dump1-hotseat-contract.json"
+    prior_dump1_path.write_text(json.dumps(prior_dump1), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(prior_dump1_path),
+            ]
+        )
+        == 0
+    )
+
+    prior_axis = setup_contract._legacy_hotseat_v10_without_axis_dump_groups(contract)
     assert len(prior_axis["player_supply_groups"]["groups"]) == 3
     prior_axis_path = tmp_path / "prior-axis-dump1-hotseat-contract.json"
     prior_axis_path.write_text(json.dumps(prior_axis), encoding="utf-8")
@@ -1741,6 +1796,25 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     edited["player_supply_groups"]["groups"][3]["location_options"] = ["C0102"]
     _reseal(edited)
     path = tmp_path / "test-hotseat-axis-dump1-location-tamper.json"
+    path.write_text(json.dumps(edited), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(path),
+            ]
+        )
+        == 1
+    )
+    edited = copy.deepcopy(contract)
+    edited["player_supply_groups"]["groups"][4]["location_options"] = ["C0101"]
+    _reseal(edited)
+    path = tmp_path / "test-hotseat-axis-dump2-location-tamper.json"
     path.write_text(json.dumps(edited), encoding="utf-8")
     assert (
         setup_contract.main(

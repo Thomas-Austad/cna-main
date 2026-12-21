@@ -3705,13 +3705,14 @@ fn validate_player_supply_groups(
     }
     let is_target = scenario_id == "scenario:grazianis-offensive" && mode == "land-only";
     let previous_city_groups = current_groups && document.groups.len() == 2;
-    let complete_current_groups = current_groups && matches!(document.groups.len(), 3 | 4);
-    let includes_axis_dump1 = current_groups && document.groups.len() == 4;
+    let complete_current_groups = current_groups && matches!(document.groups.len(), 3..=5);
+    let includes_axis_dump1 = current_groups && document.groups.len() >= 4;
+    let includes_axis_dump2 = current_groups && document.groups.len() == 5;
     let expected_count = if !is_target {
         0
     } else if legacy_together {
         1
-    } else if current_groups && matches!(document.groups.len(), 2..=4) {
+    } else if current_groups && matches!(document.groups.len(), 2..=5) {
         document.groups.len()
     } else {
         usize::MAX
@@ -3799,6 +3800,26 @@ fn validate_player_supply_groups(
                         && group.location_options == ["C0101".to_owned()]
                         && group.distribution_options.is_empty(),
                 )
+            } else if group.source_pointer
+                == "/abstractions/air_and_logistics/replaces/axis/supply/6"
+            {
+                (
+                    "setup.axis.supply.replaces.6.dump2-location",
+                    "/abstractions/air_and_logistics/replaces/axis/supply/6",
+                    "axis",
+                    vec!["CNA1979:60.92", "CNA1979:59.2", "CNA1979:32.11", "R-189"],
+                    includes_axis_dump2
+                        && index == 4
+                        && group.placement
+                            == serde_json::json!({
+                                "sheets": ["C"],
+                                "not_within": {"of": "enemy-unit", "hexes": 4},
+                                "region": "libya",
+                                "together": true
+                            })
+                        && group.location_options == ["C0102".to_owned()]
+                        && group.distribution_options.is_empty(),
+                )
             } else {
                 return Err("player supply group has an unsupported source pointer".to_owned());
             };
@@ -3808,7 +3829,9 @@ fn validate_player_supply_groups(
             || group.count != 3
             || group.ammo_points != 40
             || group.fuel_points
-                != if expected_pointer == "/abstractions/air_and_logistics/replaces/axis/supply/5" {
+                != if expected_pointer
+                    .starts_with("/abstractions/air_and_logistics/replaces/axis/supply/")
+                {
                     50
                 } else if expected_pointer
                     .starts_with("/abstractions/air_and_logistics/adds/cw/supply/")

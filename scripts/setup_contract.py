@@ -1471,11 +1471,28 @@ def _derive_player_supply_group_placements(
         city_name="Cairo",
     )
 
-    axis_dump1_group = _derive_axis_dump1_supply_group(
+    axis_dump1_group = _derive_axis_player_supply_group(
         selection,
         source_document,
         scenario_source,
         bundle_manifest,
+        source_index=5,
+        dump_name="Dump 1.",
+        requirement_suffix="dump1",
+        candidate_id="C0101",
+        reserved_locations=(),
+        root=root,
+    )
+    axis_dump2_group = _derive_axis_player_supply_group(
+        selection,
+        source_document,
+        scenario_source,
+        bundle_manifest,
+        source_index=6,
+        dump_name="Dump 2.",
+        requirement_suffix="dump2",
+        candidate_id="C0102",
+        reserved_locations=("C0101",),
         root=root,
     )
     groups = [
@@ -1550,6 +1567,8 @@ def _derive_player_supply_group_placements(
     ]
     if axis_dump1_group is not None:
         groups.append(axis_dump1_group)
+    if axis_dump2_group is not None:
+        groups.append(axis_dump2_group)
     return {
         "schema_version": HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION,
         "kind": HOTSEAT_PLAYER_SUPPLY_GROUP_KIND,
@@ -1559,19 +1578,26 @@ def _derive_player_supply_group_placements(
     }
 
 
-def _derive_axis_dump1_supply_group(
+def _derive_axis_player_supply_group(
     selection: HotseatSelection,
     source_document: dict[str, Any],
     scenario_source: dict[str, Any],
     bundle_manifest: dict[str, Any],
     *,
+    source_index: int,
+    dump_name: str,
+    requirement_suffix: str,
+    candidate_id: str,
+    reserved_locations: tuple[str, ...],
     root: Path,
 ) -> dict[str, Any] | None:
-    """Offer one verified safe cell for Axis's directly authored Dump 1.
+    """Offer one verified safe cell for a directly authored Axis dump group.
 
-    This is deliberately a conservative subset. C0101 is checked against
-    every source-permitted Commonwealth opening cell using the seam-aware
-    map geometry; live supply occupancy is checked again on command apply.
+    This deliberately offers one conservative subset cell per source row.
+    Candidates are checked against every source-permitted Commonwealth
+    opening cell using seam-aware map geometry; live supply occupancy is
+    checked again on command apply. `reserved_locations` keeps separate
+    source-authored dump groups in distinct cells.
     """
     if (
         selection.scenario_id != "scenario:grazianis-offensive"
@@ -1585,7 +1611,9 @@ def _derive_axis_dump1_supply_group(
     )
     axis = replacements.get("axis") if isinstance(replacements, dict) else None
     axis_rows = axis.get("supply") if isinstance(axis, dict) else None
-    source_pointer = "/abstractions/air_and_logistics/replaces/axis/supply/5"
+    source_pointer = (
+        f"/abstractions/air_and_logistics/replaces/axis/supply/{source_index}"
+    )
     expected_placement = {
         "sheets": ["C"],
         "not_within": {"of": "enemy-unit", "hexes": 4},
@@ -1596,21 +1624,21 @@ def _derive_axis_dump1_supply_group(
         "sources", []
     ):
         raise SetupContractError("Graziani Land-only Axis supply source is absent")
-    if not isinstance(axis_rows, list) or len(axis_rows) <= 5:
+    if not isinstance(axis_rows, list) or len(axis_rows) <= source_index:
         # The v10 producer is also used by exact historical projections and
         # by scoped synthetic fixtures that predate the Axis group.  Absence
         # is not treated as an inferred row; the contract remains unextended.
         return None
-    row = axis_rows[5]
+    row = axis_rows[source_index]
     if row != {
         "placement": expected_placement,
         "kind": "supply-unit",
         "count": 3,
         "ammo": 40,
         "fuel": 50,
-        "notes": ["Dump 1."],
+        "notes": [dump_name],
     }:
-        raise SetupContractError("Axis Dump 1 differs from its pinned source row")
+        raise SetupContractError(f"Axis {dump_name} differs from its pinned source row")
 
     scenario_path = scenario_source.get("path")
     scenario_sha256 = scenario_source.get("sha256")
@@ -1694,7 +1722,6 @@ def _derive_axis_dump1_supply_group(
     if len(hexes) != len(hex_rows) or len(places) != len(place_rows):
         raise SetupContractError("Axis Dump 1 map inputs contain duplicate rows")
 
-    candidate_id = "C0101"
     candidate = hexes.get(candidate_id)
     if (
         not isinstance(candidate, dict)
@@ -1705,8 +1732,10 @@ def _derive_axis_dump1_supply_group(
         or map_geom.country(candidate_id, regions_document) != "libya"
     ):
         raise SetupContractError(
-            "Axis Dump 1 candidate is not a verified ordinary Libyan hex"
+            f"Axis {dump_name} candidate is not a verified ordinary Libyan hex"
         )
+    if candidate_id in reserved_locations:
+        raise SetupContractError(f"Axis {dump_name} overlaps another dump group")
 
     def placement_cells(placement: Any, *, combat_group: bool) -> list[str]:
         if not isinstance(placement, dict):
@@ -1814,7 +1843,7 @@ def _derive_axis_dump1_supply_group(
         for location in possible_commonwealth_cells
     ):
         raise SetupContractError(
-            "Axis Dump 1 candidate is not beyond every Commonwealth opening location"
+            f"Axis {dump_name} candidate is not beyond every Commonwealth opening location"
         )
 
     source_rows: list[tuple[str, dict[str, Any]]] = []
@@ -1835,7 +1864,7 @@ def _derive_axis_dump1_supply_group(
                 if isinstance(source_row, dict)
             )
     if sum(pointer == source_pointer for pointer, _source_row in source_rows) != 1:
-        raise SetupContractError("Axis Dump 1 source pointer is not unique")
+        raise SetupContractError(f"Axis {dump_name} source pointer is not unique")
     for pointer, source_row in source_rows:
         if pointer == source_pointer or source_row.get("kind") not in {
             "supply-unit",
@@ -1848,7 +1877,7 @@ def _derive_axis_dump1_supply_group(
         if set(placement) in ({"hexes"}, {"place"}):
             if candidate_id in placement_cells(placement, combat_group=False):
                 raise SetupContractError(
-                    "Axis Dump 1 candidate overlaps fixed opening stock"
+                    f"Axis {dump_name} candidate overlaps fixed opening stock"
                 )
         elif set(placement) == {"box"}:
             continue
@@ -1862,7 +1891,9 @@ def _derive_axis_dump1_supply_group(
             )
 
     return {
-        "requirement_id": "setup.axis.supply.replaces.5.dump1-location",
+        "requirement_id": (
+            f"setup.axis.supply.replaces.{source_index}.{requirement_suffix}-location"
+        ),
         "owner": "axis",
         "source_pointer": source_pointer,
         "count": row["count"],
@@ -2739,7 +2770,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    legacy_before_axis_dump1 = _legacy_hotseat_v10_without_axis_dump1_group(expected)
+    legacy_before_axis_dump2 = _legacy_hotseat_v10_without_axis_dump2_group(expected)
+    if contract == legacy_before_axis_dump2:
+        return legacy_before_axis_dump2["contract_sha256"]
+    legacy_before_axis_dump1 = _legacy_hotseat_v10_without_axis_dump_groups(expected)
     if contract == legacy_before_axis_dump1:
         return legacy_before_axis_dump1["contract_sha256"]
     legacy_without_rail = _legacy_hotseat_v10_without_opening_rail_terminal(
@@ -2822,10 +2856,10 @@ def verify_hotseat_contract(
     )
 
 
-def _legacy_hotseat_v10_without_axis_dump1_group(
+def _legacy_hotseat_v10_without_axis_dump2_group(
     current: dict[str, Any],
 ) -> dict[str, Any]:
-    """Preserve the v10 supply-group contract issued before Axis Dump 1."""
+    """Preserve the v10 contract that already offered Dump 1 but not Dump 2."""
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -2840,11 +2874,65 @@ def _legacy_hotseat_v10_without_axis_dump1_group(
     groups = projection.get("groups")
     if not isinstance(groups, list):
         raise SetupContractError("current player supply group list is malformed")
-    axis_pointer = "/abstractions/air_and_logistics/replaces/axis/supply/5"
+    axis_dump2_pointer = "/abstractions/air_and_logistics/replaces/axis/supply/6"
+    axis_dump2_groups = [
+        group
+        for group in groups
+        if isinstance(group, dict) and group.get("source_pointer") == axis_dump2_pointer
+    ]
+    prior_groups = [group for group in groups if group not in axis_dump2_groups]
+    selection = legacy.get("selection", {})
+    is_target = (
+        isinstance(selection, dict)
+        and selection.get("scenario_id") == "scenario:grazianis-offensive"
+        and selection.get("mode") == "land-only"
+    )
+    expected_current_count = 5 if is_target else 0
+    expected_prior_count = 4 if is_target else 0
+    if not (
+        len(groups) == expected_current_count
+        and len(axis_dump2_groups) == int(is_target)
+        or len(groups) == expected_prior_count
+        and not axis_dump2_groups
+    ):
+        raise SetupContractError("prior v10 Axis Dump 2 group count differs")
+    if len(prior_groups) != expected_prior_count:
+        raise SetupContractError("prior v10 Axis Dump 2 group count differs")
+    if not axis_dump2_groups:
+        return current
+    projection["groups"] = prior_groups
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
+def _legacy_hotseat_v10_without_axis_dump_groups(
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """Preserve the v10 supply-group contract issued before Axis dump groups."""
+    if (
+        current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v10")
+    legacy = copy.deepcopy(
+        {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    projection = legacy.get("player_supply_groups")
+    if not isinstance(projection, dict):
+        raise SetupContractError("current player supply group projection is absent")
+    groups = projection.get("groups")
+    if not isinstance(groups, list):
+        raise SetupContractError("current player supply group list is malformed")
+    axis_pointers = {
+        "/abstractions/air_and_logistics/replaces/axis/supply/5",
+        "/abstractions/air_and_logistics/replaces/axis/supply/6",
+    }
     axis_groups = [
         group
         for group in groups
-        if isinstance(group, dict) and group.get("source_pointer") == axis_pointer
+        if isinstance(group, dict) and group.get("source_pointer") in axis_pointers
     ]
     prior_groups = [group for group in groups if group not in axis_groups]
     selection = legacy.get("selection", {})
@@ -2853,17 +2941,17 @@ def _legacy_hotseat_v10_without_axis_dump1_group(
         and selection.get("scenario_id") == "scenario:grazianis-offensive"
         and selection.get("mode") == "land-only"
     )
-    expected_current_count = 4 if is_target else 0
+    expected_current_count = 5 if is_target else 0
     expected_prior_count = 3 if is_target else 0
     if not (
         len(groups) == expected_current_count
-        and len(axis_groups) == int(is_target)
+        and len(axis_groups) == 2 * int(is_target)
         or len(groups) == expected_prior_count
         and not axis_groups
     ):
-        raise SetupContractError("prior v10 Axis Dump 1 group count differs")
+        raise SetupContractError("prior v10 Axis dump-group count differs")
     if len(prior_groups) != expected_prior_count:
-        raise SetupContractError("prior v10 Axis Dump 1 group count differs")
+        raise SetupContractError("prior v10 Axis dump-group count differs")
     if not axis_groups:
         return current
     projection["groups"] = prior_groups
@@ -2896,7 +2984,7 @@ def _legacy_hotseat_v10_without_dummy_supply_groups(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct the exact earlier v10 contract without the optional dummy choice."""
-    current = _legacy_hotseat_v10_without_axis_dump1_group(current)
+    current = _legacy_hotseat_v10_without_axis_dump_groups(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -2940,7 +3028,7 @@ def _legacy_hotseat_v10_player_supply_groups_contract(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct v10's single together-choice groups before Cairo support."""
-    current = _legacy_hotseat_v10_without_axis_dump1_group(current)
+    current = _legacy_hotseat_v10_without_axis_dump_groups(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -2994,7 +3082,7 @@ def _legacy_hotseat_v10_before_alexandria_supply_group_contract(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct the v10 group contract before Alexandria was selectable."""
-    current = _legacy_hotseat_v10_without_axis_dump1_group(current)
+    current = _legacy_hotseat_v10_without_axis_dump_groups(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -6275,7 +6363,10 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
-                legacy_before_axis_dump1 = _legacy_hotseat_v10_without_axis_dump1_group(
+                legacy_before_axis_dump2 = _legacy_hotseat_v10_without_axis_dump2_group(
+                    computed
+                )
+                legacy_before_axis_dump1 = _legacy_hotseat_v10_without_axis_dump_groups(
                     computed
                 )
                 legacy_without_rail = _legacy_hotseat_v10_without_opening_rail_terminal(
@@ -6333,7 +6424,9 @@ def main(argv: list[str] | None = None) -> int:
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_before_axis_dump1:
+                if submitted == legacy_before_axis_dump2:
+                    verified = legacy_before_axis_dump2
+                elif submitted == legacy_before_axis_dump1:
                     verified = legacy_before_axis_dump1
                 elif submitted == legacy_without_rail:
                     verified = legacy_without_rail
