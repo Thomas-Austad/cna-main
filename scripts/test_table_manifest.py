@@ -212,8 +212,12 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     assert len(rows) == 1736
     clock_cases = {"5.1", "5.2"}
     opening_initiative_cases = {"7.11", "60.6"}
+    opening_rail_terminal_cases = {"60.7"}
     partially_implemented = (
-        clock_cases | opening_initiative_cases | {"32.11", "59.2", "59.65", "60.92"}
+        clock_cases
+        | opening_initiative_cases
+        | opening_rail_terminal_cases
+        | {"32.11", "59.2", "59.65", "60.92"}
     )
     assert {
         case
@@ -245,6 +249,28 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         assert "source_bound_session.rs" in row["tests"]
         assert row["review_evidence"] == (
             "docs/evidence/P02-06-source-bound-opening-order-2026-12-20.md"
+        )
+    for case in opening_rail_terminal_cases:
+        row = by_case[case]
+        assert row["owner_or_issue"] == (
+            "P07-01 (#86; opening rail endpoint fact only)"
+        )
+        assert all(
+            token in row["code_path"]
+            for token in (
+                "scripts/setup_contract.py::_derive_opening_rail_terminal",
+                "runtime/src/source_setup_contract.rs::validate_opening_rail_terminal",
+                "runtime/src/session_handoff.rs::SessionState::local_hotseat_side_view",
+                "client/src/HotseatSideView.tsx",
+            )
+        )
+        assert row["tests"] == (
+            "runtime/tests/source_bound_session.rs::"
+            "compiled_hotseat_records_and_reopens_three_nonspendable_dummy_markers_after_real_supply; "
+            "client/test/hotseatSideView.test.mjs"
+        )
+        assert row["review_evidence"] == (
+            "docs/evidence/P07-01-opening-rail-terminus-2026-12-21.md"
         )
     assert len(references) == 119
     overlay_cases = {
