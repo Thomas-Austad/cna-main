@@ -2937,12 +2937,9 @@ fn opening_dummy_supply_ready(
         return Ok(false);
     }
     let dummy_id = requirement_id;
-    if state.records.iter().any(|(id, record)| {
+    Ok(!state.records.iter().any(|(id, record)| {
         id.as_str() != dummy_id && record_value_mentions_location(record.value.as_str(), CANDIDATE)
-    }) {
-        return Ok(false);
-    }
-    Ok(true)
+    }))
 }
 
 fn record_value_mentions_location(value: &str, location: &str) -> bool {
