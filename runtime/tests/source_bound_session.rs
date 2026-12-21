@@ -732,6 +732,68 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     assert_hotseat_output_redacted(&initialized_output, &contract_document);
     let initial_bytes = capture_tree(&save_dir).expect("capture initialized hotseat save");
 
+    let mut previous_v11_contract = contract_document.clone();
+    remove_opening_rail_terminal_extension(&mut previous_v11_contract);
+    refresh_hotseat_contract_digest(&mut previous_v11_contract);
+    assert!(
+        previous_v11_contract
+            .get("opening_dummy_supply_groups")
+            .is_some()
+    );
+    assert!(previous_v11_contract.get("opening_rail_terminal").is_none());
+    let previous_v11_contract_path = temporary.path().join("previous-v11-hotseat.json");
+    fs::write(
+        &previous_v11_contract_path,
+        serde_json::to_vec(&previous_v11_contract).unwrap(),
+    )
+    .unwrap();
+    let previous_v11_save = temporary.path().join("previous-v11-session");
+    let previous_v11_init = invoke_hotseat(
+        &previous_v11_save,
+        &previous_v11_contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(
+        &previous_v11_init,
+        "initialize prior view schema v11 without rail",
+    );
+    let previous_v11_view = invoke_hotseat(
+        &previous_v11_save,
+        &previous_v11_contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(&previous_v11_view, "show the preserved v11 projection");
+    let previous_v11_view: Value = serde_json::from_slice(&previous_v11_view.stdout).unwrap();
+    assert_eq!(previous_v11_view["schema"], "cna-local-hotseat-view/v11");
+    assert!(
+        previous_v11_view["own"]
+            .get("opening_dummy_supply_groups")
+            .is_some()
+    );
+    assert!(
+        previous_v11_view["own"]
+            .get("opening_rail_terminal")
+            .is_none()
+    );
+    let previous_v11_bytes = capture_tree(&previous_v11_save).unwrap();
+    let previous_v11_reopen = invoke_hotseat(
+        &previous_v11_save,
+        &previous_v11_contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(&previous_v11_reopen, "reopen the preserved v11 setup");
+    assert_eq!(
+        capture_tree(&previous_v11_save).unwrap(),
+        previous_v11_bytes,
+        "v11 replay must not acquire the newer rail fact"
+    );
+
     let snapshot_relative = initial_bytes
         .keys()
         .find(|path| path.file_name().is_some_and(|name| name == "snapshot.json"))
@@ -948,7 +1010,7 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     );
     let mut legacy_v10_contract = contract_document.clone();
     legacy_v10_contract["initial_supply_state_schema_version"] = Value::from(1);
-    remove_opening_dummy_supply_extension(&mut legacy_v10_contract);
+    remove_opening_dummy_and_rail_extensions(&mut legacy_v10_contract);
     legacy_v10_contract
         .as_object_mut()
         .expect("legacy contract is an object")
@@ -1013,7 +1075,7 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     );
     let mut legacy_v10_player_supply_contract = contract_document.clone();
     legacy_v10_player_supply_contract["initial_supply_state_schema_version"] = Value::from(2);
-    remove_opening_dummy_supply_extension(&mut legacy_v10_player_supply_contract);
+    remove_opening_dummy_and_rail_extensions(&mut legacy_v10_player_supply_contract);
     downgrade_player_supply_group_projection(&mut legacy_v10_player_supply_contract);
     legacy_v10_player_supply_contract
         .as_object_mut()
@@ -1084,7 +1146,7 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     );
     let mut legacy_v3_supply_contract = contract_document.clone();
     legacy_v3_supply_contract["initial_supply_state_schema_version"] = Value::from(3);
-    remove_opening_dummy_supply_extension(&mut legacy_v3_supply_contract);
+    remove_opening_dummy_and_rail_extensions(&mut legacy_v3_supply_contract);
     downgrade_player_supply_group_projection(&mut legacy_v3_supply_contract);
     refresh_hotseat_contract_digest(&mut legacy_v3_supply_contract);
     let legacy_v3_supply_path = temporary.path().join("legacy-v10-named-supply.json");
@@ -1141,7 +1203,7 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     );
     let mut legacy_v4_supply_contract = contract_document.clone();
     legacy_v4_supply_contract["initial_supply_state_schema_version"] = Value::from(4);
-    remove_opening_dummy_supply_extension(&mut legacy_v4_supply_contract);
+    remove_opening_dummy_and_rail_extensions(&mut legacy_v4_supply_contract);
     downgrade_player_supply_group_projection(&mut legacy_v4_supply_contract);
     refresh_hotseat_contract_digest(&mut legacy_v4_supply_contract);
     let legacy_v4_supply_path = temporary.path().join("legacy-v4-tripoli-supply.json");
@@ -3811,13 +3873,10 @@ fn compiled_hotseat_records_and_reopens_alexandria_and_cairo_in_either_order() {
     }
 
     let mut prior_contract = contract.clone();
-    // The historical Cairo-only projection predates both Alexandria and the
-    // opening-dummy extension. Do not test a hybrid current contract with one
-    // requirement deleted as though it were a valid prior schema.
-    prior_contract
-        .as_object_mut()
-        .expect("historical hotseat contract is an object")
-        .remove("opening_dummy_supply_groups");
+    // Match Python's historical projection: the Cairo-only contract predates
+    // Alexandria, the dummy-group extension, and the rail fact. Do not test a
+    // hybrid current contract as though it were a valid prior schema.
+    remove_opening_dummy_and_rail_extensions(&mut prior_contract);
     prior_contract["player_supply_groups"]["groups"] = json!(
         groups
             .iter()
@@ -3826,6 +3885,16 @@ fn compiled_hotseat_records_and_reopens_alexandria_and_cairo_in_either_order() {
             })
             .cloned()
             .collect::<Vec<_>>()
+    );
+    assert!(prior_contract.get("opening_dummy_supply_groups").is_none());
+    assert!(prior_contract.get("opening_rail_terminal").is_none());
+    assert_eq!(
+        prior_contract["player_supply_groups"]["groups"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "the historical projection retains the together-supply and Cairo choices only"
     );
     refresh_hotseat_contract_digest(&mut prior_contract);
     let prior_contract_path = temporary.path().join("prior-cairo-hotseat-contract.json");
@@ -3843,6 +3912,7 @@ fn compiled_hotseat_records_and_reopens_alexandria_and_cairo_in_either_order() {
         &[],
     );
     assert_success(&prior_init, "initialize a preserved earlier Cairo contract");
+    let prior_initial_bytes = capture_tree(&prior_save).expect("capture historical Cairo setup");
     let prior_initial_view = invoke_hotseat(
         &prior_save,
         &prior_contract_path,
@@ -3852,12 +3922,40 @@ fn compiled_hotseat_records_and_reopens_alexandria_and_cairo_in_either_order() {
     );
     assert_success(&prior_initial_view, "show the earlier Cairo-only offer");
     let prior_initial_view: Value = serde_json::from_slice(&prior_initial_view.stdout).unwrap();
+    assert_eq!(prior_initial_view["schema"], "cna-local-hotseat-view/v10");
+    assert!(
+        prior_initial_view["own"]
+            .get("opening_rail_terminal")
+            .is_none()
+    );
     let prior_cairo = prior_initial_view["own"]["player_supply_groups"]
         .as_array()
         .unwrap()
         .iter()
         .find(|group| group["requirement_id"] == "setup.cw.supply.adds.1.cairo-distribution")
         .expect("the earlier Cairo group remains offered");
+    let mut hybrid_contract = prior_contract.clone();
+    hybrid_contract["opening_rail_terminal"] = contract["opening_rail_terminal"].clone();
+    refresh_hotseat_contract_digest(&mut hybrid_contract);
+    let hybrid_contract_path = temporary.path().join("hybrid-cairo-hotseat-contract.json");
+    fs::write(
+        &hybrid_contract_path,
+        serde_json::to_vec(&hybrid_contract).unwrap(),
+    )
+    .unwrap();
+    let rejected_hybrid = invoke_hotseat(
+        &prior_save,
+        &hybrid_contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_failure_contains(&rejected_hybrid, "source-bound hotseat verification failed");
+    assert_eq!(
+        capture_tree(&prior_save).unwrap(),
+        prior_initial_bytes,
+        "a historical Cairo contract carrying the newer rail extension must be rejected without rewriting"
+    );
     let prior_choice = prior_cairo["distribution_options"][0]
         .as_str()
         .unwrap()
@@ -6956,7 +7054,14 @@ fn assert_hotseat_side_view(
             "side-scoped view must not reveal the other side's supply identity"
         );
         let location = supply["location"].as_str().expect("stock location");
-        if !own_allowed_values.contains(&location) && !own_group_locations.contains(&location) {
+        let is_public_rail_terminal = contract
+            .get("opening_rail_terminal")
+            .and_then(|terminal| terminal["hex_id"].as_str())
+            == Some(location);
+        if !own_allowed_values.contains(&location)
+            && !own_group_locations.contains(&location)
+            && !is_public_rail_terminal
+        {
             assert!(
                 !serialized.contains(location),
                 "side-scoped view must not reveal an opponent-only stock location"
@@ -6992,11 +7097,17 @@ fn assert_hotseat_side_view(
         .iter()
         .filter(|candidate| candidate["owner"].as_str() == Some(other))
     {
+        let public_scenario_sha256 = contract["opening_rail_terminal"]["source"]["scenario_sha256"]
+            .as_str()
+            .expect("the current public rail fact binds the shared scenario bytes");
+        assert_eq!(
+            candidate["source"]["scenario_sha256"], public_scenario_sha256,
+            "the opponent reserve is bound to the same public scenario identity"
+        );
         for protected in [
             candidate["candidate_id"].as_str().unwrap(),
             candidate["location"]["hex_id"].as_str().unwrap(),
             candidate["equipment_model"].as_str().unwrap(),
-            candidate["source"]["scenario_sha256"].as_str().unwrap(),
         ] {
             assert!(
                 !serialized.contains(protected),
@@ -7903,11 +8014,22 @@ fn expected_hotseat_view_schema(contract: &Value) -> &'static str {
     }
 }
 
-fn remove_opening_dummy_supply_extension(contract: &mut Value) {
+fn remove_opening_dummy_and_rail_extensions(contract: &mut Value) {
     contract
         .as_object_mut()
         .expect("legacy hotseat contract is an object")
         .remove("opening_dummy_supply_groups");
+    contract
+        .as_object_mut()
+        .expect("legacy hotseat contract is an object")
+        .remove("opening_rail_terminal");
+}
+
+fn remove_opening_rail_terminal_extension(contract: &mut Value) {
+    contract
+        .as_object_mut()
+        .expect("legacy hotseat contract is an object")
+        .remove("opening_rail_terminal");
 }
 
 fn downgrade_player_supply_group_projection(contract: &mut Value) {
