@@ -7,6 +7,7 @@ import {
   prepareConditionalOpeningReserveCommand,
   prepareFirstLineTruckBatchCommand,
   prepareFirstLineTruckCommand,
+  prepareOpeningDummySupplyGroupCommand,
   preparePlayerSupplyGroupCommand,
   recordedFixedGroupExcerpts,
 } from "../src/hotseat-side-view-parser.js";
@@ -232,6 +233,49 @@ test("v10 offers only verified own-side together-supply locations and prepares a
     request_id: "synthetic-request",
     location: locationOptions[1],
   });
+  const dummyId = "setup.cw.supply.replaces.3.dummy-location";
+  const v11 = structuredClone(v10);
+  v11.schema = "cna-local-hotseat-view/v11";
+  v11.own.required = 2;
+  v11.own.requirements.push({ id: dummyId, allowed_values: ["D3613"], recorded_value: null });
+  v11.own.readiness_reasons.unshift({ code: "modeled_opening_choice_pending", reference_id: dummyId });
+  v11.own.opening_dummy_supply_groups = [{
+    requirement_id: dummyId,
+    owner: "cw",
+    count: 3,
+    kind: "dummy-supply-unit",
+    non_spendable: true,
+    location_options: ["D3613"],
+    recorded_value: null,
+    marker_ids: [],
+  }];
+  const parsedDummy = parseHotseatSideView(v11, "cw");
+  const dummyCommand = prepareOpeningDummySupplyGroupCommand(parsedDummy, "cw", dummyId, "D3613", "dummy-request");
+  assert.deepEqual(dummyCommand, {
+    schema: "cna-local-hotseat-command/v1",
+    operation: "opening-dummy-supply-group-location",
+    session: binding,
+    actor: "cw",
+    requirement_id: dummyId,
+    request_id: "dummy-request",
+    value: "D3613",
+  });
+  assert.throws(
+    () => prepareOpeningDummySupplyGroupCommand(parsedDummy, "cw", dummyId, "D3614", "unoffered-dummy"),
+    /offered by the current compiled snapshot/,
+  );
+  const reopenedDummy = structuredClone(v11);
+  reopenedDummy.own.recorded = 1;
+  reopenedDummy.own.requirements[1] = { id: dummyId, allowed_values: [], recorded_value: "D3613" };
+  reopenedDummy.own.readiness_reasons = reopenedDummy.own.readiness_reasons.filter((reason) => reason.reference_id !== dummyId);
+  reopenedDummy.own.opening_dummy_supply_groups[0] = {
+    ...reopenedDummy.own.opening_dummy_supply_groups[0],
+    location_options: [],
+    recorded_value: "D3613",
+    marker_ids: [1, 2, 3].map((index) => `${dummyId}:marker:${index}`),
+  };
+  assert.deepEqual(parseHotseatSideView(reopenedDummy, "cw").own.opening_dummy_supply_groups[0].marker_ids,
+    [1, 2, 3].map((index) => `${dummyId}:marker:${index}`));
   const reserveView = structuredClone(v10);
   reserveView.own.conditional_opening_reserve_candidates = [{
     candidate_id: "synthetic-reserve-candidate",

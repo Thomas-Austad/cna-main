@@ -6,6 +6,7 @@ import {
   prepareConditionalOpeningReserveCommand,
   prepareFirstLineTruckBatchCommand,
   prepareFirstLineTruckCommand,
+  prepareOpeningDummySupplyGroupCommand,
   preparePlayerSupplyGroupCommand,
   recordedFixedGroupExcerpts,
   type HotseatSide,
@@ -25,6 +26,8 @@ export function HotseatSideView() {
   const [preparedCommand, setPreparedCommand] = useState<string | null>(null);
   const [preparedSupplyCommand, setPreparedSupplyCommand] = useState<string | null>(null);
   const [preparedReserveCommand, setPreparedReserveCommand] = useState<string | null>(null);
+  const [selectedDummyLocations, setSelectedDummyLocations] = useState<Record<string, string>>({});
+  const [preparedDummyCommand, setPreparedDummyCommand] = useState<string | null>(null);
   const readGate = useRef(createHotseatReadGate());
 
   function selectSide(event: ChangeEvent<HTMLSelectElement>) {
@@ -37,6 +40,8 @@ export function HotseatSideView() {
     setSelectedSupplyLocations({});
     setPreparedSupplyCommand(null);
     setPreparedReserveCommand(null);
+    setSelectedDummyLocations({});
+    setPreparedDummyCommand(null);
     setRequestedSide(nextSide);
   }
 
@@ -52,6 +57,8 @@ export function HotseatSideView() {
     setSelectedSupplyLocations({});
     setPreparedSupplyCommand(null);
     setPreparedReserveCommand(null);
+    setSelectedDummyLocations({});
+    setPreparedDummyCommand(null);
     input.value = "";
     if (!file) return;
     if (!side) {
@@ -133,6 +140,31 @@ export function HotseatSideView() {
     }
   }
 
+  function prepareDummyCommand(requirementId: string, location: string) {
+    if (!snapshot || !requestedSide) return;
+    try {
+      const command = prepareOpeningDummySupplyGroupCommand(
+        snapshot,
+        requestedSide,
+        requirementId,
+        location,
+        crypto.randomUUID(),
+      );
+      const blob = new Blob([`${JSON.stringify(command, null, 2)}\n`], { type: "application/json" });
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = "cna-hotseat-command.json";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      setPreparedDummyCommand(requirementId);
+      setError(null);
+    } catch (cause) {
+      setPreparedDummyCommand(null);
+      setError(cause instanceof Error ? cause.message : "The local dummy-supply command could not be prepared.");
+    }
+  }
+
   function prepareCommand(requirementId: string, value: string) {
     if (!snapshot || !requestedSide) return;
     try {
@@ -188,10 +220,13 @@ export function HotseatSideView() {
   const pendingTruckSplits = snapshot
     ? snapshot.own.first_line_truck_splits?.filter((split) => split.recorded_value === null) ?? []
     : [];
-  const playerSupplyGroups = snapshot?.schema === "cna-local-hotseat-view/v10"
+  const playerSupplyGroups = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11"
     ? snapshot.own.player_supply_groups
     : [];
-  const hasV10View = snapshot?.schema === "cna-local-hotseat-view/v10";
+  const hasV10View = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11";
+  const openingDummyGroups = snapshot?.schema === "cna-local-hotseat-view/v11"
+    ? snapshot.own.opening_dummy_supply_groups
+    : [];
   const fixedGroups = snapshot
     ? snapshot.own.fixed_groups.map((group) => ({ ...group, recorded: confirmedGroupIds.has(group.id) }))
     : [];
@@ -486,6 +521,50 @@ export function HotseatSideView() {
                           <span>
                             Recorded in the reopened snapshot {group.distribution_options.length > 0 ? "across the selected city cells" : "at"} {group.recorded_value.replaceAll(".", " · ").replaceAll("x", " × ")}: {group.count} supply counters. A prepared file alone does not record a choice.
                           </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {openingDummyGroups.length > 0 && (
+                <>
+                  <h4>Opening dummy supply · separate non-spendable markers</h4>
+                  <ul className="hotseat-view-list">
+                    {openingDummyGroups.map((group) => (
+                      <li key={group.requirement_id}>
+                        <strong>{group.count} dummy markers · no ammo or fuel</strong>
+                        {group.recorded_value !== null ? (
+                          <span>Recorded at {group.recorded_value}. These markers are not regular supply and cannot be spent.</span>
+                        ) : group.location_options.length === 0 ? (
+                          <span>Choice unavailable until all three regular opening supply groups are recorded and the proposed cell remains empty.</span>
+                        ) : (
+                          <>
+                            <span>Choose one offered empty Map D cell for this complete group. This does not create regular supply.</span>
+                            <label>
+                              Location for all {group.count} dummy markers
+                              <select
+                                value={selectedDummyLocations[group.requirement_id] ?? ""}
+                                onChange={(event) => {
+                                  setSelectedDummyLocations((current) => ({ ...current, [group.requirement_id]: event.currentTarget.value }));
+                                  setPreparedDummyCommand(null);
+                                }}
+                              >
+                                <option value="">Choose an offered location</option>
+                                {group.location_options.map((location) => <option key={location} value={location}>{location}</option>)}
+                              </select>
+                            </label>
+                            <button
+                              type="button"
+                              disabled={!selectedDummyLocations[group.requirement_id]}
+                              onClick={() => prepareDummyCommand(group.requirement_id, selectedDummyLocations[group.requirement_id])}
+                            >
+                              Prepare local command file · not applied
+                            </button>
+                            {preparedDummyCommand === group.requirement_id && (
+                              <p role="status">Command file prepared for local review only. It has not been applied or saved; refresh from the compiled runtime after applying it.</p>
+                            )}
+                          </>
                         )}
                       </li>
                     ))}

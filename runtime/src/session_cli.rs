@@ -1132,9 +1132,13 @@ fn hotseat_view(
     let object = output
         .as_object_mut()
         .ok_or_else(|| invalid_input("hotseat view serializer returned a non-object"))?;
+    let view_schema = object
+        .get("schema")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| invalid_input("hotseat view omitted its schema"))?;
     object.insert(
         "schema".to_owned(),
-        serde_json::Value::String("cna-local-hotseat-view/v10".to_owned()),
+        serde_json::Value::String(view_schema.to_owned()),
     );
     object.insert("session_binding".to_owned(), serde_json::to_value(binding)?);
     println!("{}", serde_json::to_string(&output)?);
@@ -1216,7 +1220,9 @@ fn hotseat_apply_command(
     if command.schema != "cna-local-hotseat-command/v1"
         || !matches!(
             command.operation.as_str(),
-            "first-line-truck-split" | "conditional-opening-reserve-choice"
+            "first-line-truck-split"
+                | "conditional-opening-reserve-choice"
+                | "opening-dummy-supply-group-location"
         )
     {
         return Err(invalid_input("prepared command schema or operation is unsupported").into());
@@ -1244,11 +1250,24 @@ fn hotseat_apply_command(
             )
             .into());
         }
-    } else if command.value != "tobruk-replacement-reserve"
-        || !contract.allows_tobruk_replacement_reserve(&command.requirement_id, &command.actor)
+    } else if command.operation == "conditional-opening-reserve-choice" {
+        if command.value != "tobruk-replacement-reserve"
+            || !contract.allows_tobruk_replacement_reserve(&command.requirement_id, &command.actor)
+        {
+            return Err(invalid_input(
+                "prepared command is not the verified owner's explicit Tobruk reserve alternative",
+            )
+            .into());
+        }
+    } else if command.operation == "opening-dummy-supply-group-location"
+        && !contract.allows_opening_dummy_supply_group_location(
+            &command.requirement_id,
+            &command.actor,
+            &command.value,
+        )
     {
         return Err(invalid_input(
-            "prepared command is not the verified owner's explicit Tobruk reserve alternative",
+            "prepared command is not an offered opening dummy group location for its owner",
         )
         .into());
     }
@@ -1501,13 +1520,16 @@ fn hotseat_record(
         .any(|split| split.requirement_id == requirement_id.as_str());
     let player_supply_group_requirement =
         contract.has_player_supply_group_requirement(requirement_id);
+    let opening_dummy_group_requirement =
+        contract.has_opening_dummy_supply_group_requirement(requirement_id);
     if !selection_requirement
         && !fixed_group_requirement
         && !truck_split_requirement
         && !player_supply_group_requirement
+        && !opening_dummy_group_requirement
     {
         return Err(invalid_input(
-            "requirement ID is not in the recomputed hotseat selection, groups, truck splits, or player supply groups",
+            "requirement ID is not in the recomputed hotseat selection, groups, truck splits, or supply groups",
         )
         .into());
     }

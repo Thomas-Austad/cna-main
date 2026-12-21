@@ -144,6 +144,7 @@ pub struct VerifiedSetupHotseat {
     conditional_opening_reserve_candidates: Vec<VerifiedConditionalOpeningReserveCandidate>,
     first_line_truck_splits: Vec<VerifiedFirstLineTruckSplit>,
     player_supply_groups: Vec<VerifiedPlayerSupplyGroup>,
+    opening_dummy_supply_groups: Vec<VerifiedOpeningDummySupplyGroup>,
     opening_headquarters: Vec<VerifiedOpeningHeadquarters>,
     scheduled_opening_arrivals: Vec<VerifiedScheduledOpeningArrival>,
     opening_initiative: Option<VerifiedOpeningInitiative>,
@@ -375,6 +376,49 @@ pub(crate) struct VerifiedPlayerSupplyGroupSource {
     pub(crate) scenario_path: String,
     pub(crate) scenario_sha256: String,
     pub(crate) map_path: String,
+    pub(crate) map_sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningDummySupplyGroups {
+    schema_version: u64,
+    kind: String,
+    groups: Vec<HotseatOpeningDummySupplyGroupDocument>,
+    complete: bool,
+    start_eligible: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningDummySupplyGroupDocument {
+    requirement_id: String,
+    owner: String,
+    source_pointer: String,
+    count: u32,
+    placement: Value,
+    location_options: Vec<String>,
+    source: HotseatOpeningDummySupplyGroupSourceDocument,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningDummySupplyGroupSourceDocument {
+    scenario_path: String,
+    scenario_sha256: String,
+    map_path: String,
+    map_sha256: String,
+    rule_references: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VerifiedOpeningDummySupplyGroup {
+    pub(crate) requirement_id: String,
+    pub(crate) owner: String,
+    pub(crate) source_pointer: String,
+    pub(crate) count: u32,
+    pub(crate) location_options: Vec<String>,
+    pub(crate) scenario_sha256: String,
     pub(crate) map_sha256: String,
 }
 
@@ -781,6 +825,32 @@ impl VerifiedSetupHotseat {
         &self.player_supply_groups
     }
 
+    pub(crate) fn opening_dummy_supply_groups(&self) -> &[VerifiedOpeningDummySupplyGroup] {
+        &self.opening_dummy_supply_groups
+    }
+
+    pub fn has_opening_dummy_supply_group_requirement(&self, requirement_id: &str) -> bool {
+        self.opening_dummy_supply_groups
+            .iter()
+            .any(|group| group.requirement_id == requirement_id)
+    }
+
+    pub fn allows_opening_dummy_supply_group_location(
+        &self,
+        requirement_id: &str,
+        side: &str,
+        location: &str,
+    ) -> bool {
+        self.opening_dummy_supply_groups.iter().any(|group| {
+            group.requirement_id == requirement_id
+                && group.owner == side
+                && group
+                    .location_options
+                    .iter()
+                    .any(|option| option == location)
+        })
+    }
+
     pub fn has_player_supply_group_requirement(&self, requirement_id: &str) -> bool {
         self.player_supply_groups
             .iter()
@@ -1109,6 +1179,8 @@ struct HotseatContractDocument {
     opening_headquarters: Option<HotseatOpeningHeadquarters>,
     #[serde(default)]
     player_supply_groups: Option<HotseatPlayerSupplyGroups>,
+    #[serde(default)]
+    opening_dummy_supply_groups: Option<HotseatOpeningDummySupplyGroups>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1752,6 +1824,30 @@ pub fn verify_setup_hotseat_contract(
             };
             if fixed_count + group.count as usize > limit {
                 return Err("player supply option exceeds its verified hex capacity".to_owned());
+            }
+        }
+    }
+    for group in &verified.opening_dummy_supply_groups {
+        if group.map_sha256 != resolved_map_sha256 {
+            return Err(
+                "opening dummy supply map provenance differs from the verified map".to_owned(),
+            );
+        }
+        for location in &group.location_options {
+            let cell = verified
+                .map_cells
+                .iter()
+                .find(|cell| cell.id.as_str() == location)
+                .ok_or_else(|| "opening dummy option is absent from the verified map".to_owned())?;
+            if cell.id.as_str() != "D3613"
+                || cell.terrain != "clear"
+                || cell.settlement.is_some()
+                || verified
+                    .initial_supplies
+                    .iter()
+                    .any(|supply| supply.location.as_str() == location)
+            {
+                return Err("opening dummy option is not an empty verified supply cell".to_owned());
             }
         }
     }
@@ -2520,6 +2616,9 @@ fn validate_hotseat_map_resolution(
     for group in &contract.player_supply_groups {
         expected_ids.extend(group.location_options.iter().cloned());
     }
+    for group in &contract.opening_dummy_supply_groups {
+        expected_ids.extend(group.location_options.iter().cloned());
+    }
     expected_ids.extend(
         supplies
             .units
@@ -3284,6 +3383,13 @@ fn validate_hotseat_contract_document(
         None if !is_current => Vec::new(),
         _ => return Err("player supply groups do not match the hotseat schema".to_owned()),
     };
+    let opening_dummy_supply_groups = match parsed.opening_dummy_supply_groups {
+        Some(document) if is_current => {
+            validate_opening_dummy_supply_groups(document, scenario_id, mode, &parsed.source)?
+        }
+        None => Vec::new(),
+        _ => return Err("opening dummy supply groups do not match the hotseat schema".to_owned()),
+    };
 
     let digest = &parsed.contract_sha256;
     if !is_lower_hex(digest, 64) {
@@ -3318,6 +3424,7 @@ fn validate_hotseat_contract_document(
         conditional_opening_reserve_candidates: reserve_candidates,
         first_line_truck_splits,
         player_supply_groups,
+        opening_dummy_supply_groups,
         opening_headquarters,
         scheduled_opening_arrivals: Vec::new(),
         opening_initiative: None,
@@ -3636,6 +3743,62 @@ fn validate_player_supply_groups(
                 map_path: group.source.map_path,
                 map_sha256: group.source.map_sha256,
             },
+        });
+    }
+    Ok(result)
+}
+
+fn validate_opening_dummy_supply_groups(
+    document: HotseatOpeningDummySupplyGroups,
+    scenario_id: &str,
+    mode: &str,
+    scenario_source: &SelectionContractSource,
+) -> Result<Vec<VerifiedOpeningDummySupplyGroup>, String> {
+    let is_target = scenario_id == "scenario:grazianis-offensive" && mode == "land-only";
+    if document.schema_version != 1
+        || document.kind != "direct-player-opening-dummy-supply-groups"
+        || document.complete
+        || document.start_eligible
+        || document.groups.len() != if is_target { 1 } else { 0 }
+    {
+        return Err("opening dummy supply projection is malformed or Start-eligible".to_owned());
+    }
+    let mut result = Vec::with_capacity(document.groups.len());
+    let mut requirements = BTreeSet::new();
+    for group in document.groups {
+        if group.requirement_id != "setup.cw.supply.replaces.3.dummy-location"
+            || group.owner != "cw"
+            || group.source_pointer != "/abstractions/air_and_logistics/replaces/cw/supply/3"
+            || group.count != 3
+            || group.placement
+                != serde_json::json!({"sheets": ["D"], "west_of": "D3714", "together": true})
+            || group.location_options != ["D3613".to_owned()]
+            || group.source.scenario_path != scenario_source.path
+            || group.source.scenario_sha256 != scenario_source.sha256
+            || group.source.map_path != "data/map/hexes.json"
+            || !is_lower_hex(&group.source.map_sha256, 64)
+            || group.source.rule_references
+                != [
+                    "CNA1979:60.92",
+                    "CNA1979:32.11",
+                    "CNA1979:32.14",
+                    "CNA1979:32.18",
+                    "R-128",
+                ]
+                .map(str::to_owned)
+                .to_vec()
+            || !requirements.insert(group.requirement_id.clone())
+        {
+            return Err("opening dummy supply differs from its verified source row".to_owned());
+        }
+        result.push(VerifiedOpeningDummySupplyGroup {
+            requirement_id: group.requirement_id,
+            owner: group.owner,
+            source_pointer: group.source_pointer,
+            count: group.count,
+            location_options: group.location_options,
+            scenario_sha256: group.source.scenario_sha256,
+            map_sha256: group.source.map_sha256,
         });
     }
     Ok(result)

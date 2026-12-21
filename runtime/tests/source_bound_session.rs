@@ -3932,6 +3932,556 @@ fn compiled_hotseat_records_and_reopens_alexandria_and_cairo_in_either_order() {
 }
 
 #[test]
+fn compiled_hotseat_records_and_reopens_three_nonspendable_dummy_markers_after_real_supply() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary.path().join("verified-hotseat.json");
+    let selection = produce_first_public_hotseat(root, &contract_path);
+    let contract: Value = serde_json::from_slice(
+        &fs::read(&contract_path).expect("read source-verified dummy projection"),
+    )
+    .expect("parse source-verified dummy projection");
+    let dummy = &contract["opening_dummy_supply_groups"]["groups"][0];
+    let dummy_id = "setup.cw.supply.replaces.3.dummy-location";
+    assert_eq!(dummy["requirement_id"], dummy_id);
+    assert_eq!(dummy["owner"], "cw");
+    assert_eq!(dummy["count"], 3);
+    assert_eq!(
+        dummy["source_pointer"],
+        "/abstractions/air_and_logistics/replaces/cw/supply/3"
+    );
+    assert_eq!(dummy["location_options"], json!(["D3613"]));
+    assert_eq!(
+        dummy["source"]["rule_references"],
+        json!([
+            "CNA1979:60.92",
+            "CNA1979:32.11",
+            "CNA1979:32.14",
+            "CNA1979:32.18",
+            "R-128"
+        ])
+    );
+
+    let mut previous_contract = contract.clone();
+    previous_contract
+        .as_object_mut()
+        .expect("prior hotseat contract is an object")
+        .remove("opening_dummy_supply_groups");
+    refresh_hotseat_contract_digest(&mut previous_contract);
+    let previous_contract_path = temporary.path().join("previous-v10-hotseat.json");
+    fs::write(
+        &previous_contract_path,
+        serde_json::to_vec_pretty(&previous_contract).expect("encode prior hotseat contract"),
+    )
+    .expect("write prior hotseat contract");
+    let previous_save_dir = temporary.path().join("previous-v10-hotseat-save");
+    let previous_initialized = invoke_hotseat(
+        &previous_save_dir,
+        &previous_contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(
+        &previous_initialized,
+        "initialize the previously supported v10 contract without dummy support",
+    );
+    let previous_bytes = capture_tree(&previous_save_dir).expect("capture prior v10 save");
+    let previous_reopened = invoke_hotseat(
+        &previous_save_dir,
+        &previous_contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(
+        &previous_reopened,
+        "reopen the previously supported v10 contract without dummy support",
+    );
+    assert_eq!(
+        capture_tree(&previous_save_dir).unwrap(),
+        previous_bytes,
+        "prior v10 replay must not add a dummy group or rewrite the save"
+    );
+    let previous_view = invoke_hotseat(
+        &previous_save_dir,
+        &previous_contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(
+        &previous_view,
+        "keep the new dummy choice absent from a prior v10 owner view",
+    );
+    let previous_view: Value = serde_json::from_slice(&previous_view.stdout).unwrap();
+    assert_eq!(previous_view["schema"], "cna-local-hotseat-view/v10");
+    assert!(
+        previous_view["own"]
+            .get("opening_dummy_supply_groups")
+            .is_none()
+    );
+    assert!(!previous_view.to_string().contains(dummy_id));
+
+    let save_dir = temporary.path().join("dummy-supply-opening");
+    let initialized = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(&initialized, "initialize source-bound dummy setup");
+    let initial_bytes = capture_tree(&save_dir).expect("capture empty starting setup");
+    let initial_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(&initial_view, "show pending dummy group to its owner");
+    let initial_view =
+        validate_client_hotseat_view(root, &String::from_utf8_lossy(&initial_view.stdout), "cw");
+    assert_eq!(initial_view["schema"], "cna-local-hotseat-view/v11");
+    assert_eq!(
+        initial_view["own"]["initial_supplies"]
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
+    let initial_regular_supply = initial_view["own"]["initial_supplies"].as_array().unwrap();
+    let mersa = initial_regular_supply
+        .iter()
+        .filter(|supply| {
+            supply["inventory_id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("starting-supply-cw-replaces-0-"))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(mersa.len(), 5);
+    assert!(mersa.iter().all(|supply| {
+        supply["kind"] == "regular-supply-unit"
+            && supply["location"] == "D3714"
+            && supply["ammo_points"] == 40
+            && supply["fuel_points"] == 60
+    }));
+    let sidi = initial_regular_supply
+        .iter()
+        .filter(|supply| supply["inventory_id"] == "starting-supply-cw-replaces-1-1")
+        .collect::<Vec<_>>();
+    assert_eq!(sidi.len(), 1);
+    assert_eq!(sidi[0]["kind"], "regular-supply-unit");
+    assert_eq!(sidi[0]["location"], "C4131");
+    assert_eq!(sidi[0]["ammo_points"], 40);
+    assert_eq!(sidi[0]["fuel_points"], 60);
+    let initial_dummy = &initial_view["own"]["opening_dummy_supply_groups"][0];
+    assert_eq!(initial_dummy["location_options"], json!([]));
+    assert_eq!(initial_dummy["recorded_value"], Value::Null);
+    assert_eq!(initial_dummy["marker_ids"], json!([]));
+    let premature = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &HotseatRequirement {
+                id: dummy_id.to_owned(),
+                side: "cw".to_owned(),
+                value: "D3613".to_owned(),
+            },
+            "dummy-before-real-stock",
+            0,
+            "cw",
+            "D3613",
+        ),
+    );
+    assert_failure_contains(&premature, "all three real supply groups");
+    assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
+
+    let real_groups = [
+        ("setup.cw.supply.replaces.2.together-location", "D3713"),
+        (
+            "setup.cw.supply.adds.0.alexandria-distribution",
+            "E3613x2.E3714x1",
+        ),
+        (
+            "setup.cw.supply.adds.1.cairo-distribution",
+            "E1730x1.E1829x2",
+        ),
+    ];
+    let source_groups = contract["player_supply_groups"]["groups"]
+        .as_array()
+        .unwrap();
+    for (version, (requirement_id, location)) in real_groups.iter().enumerate() {
+        assert!(source_groups.iter().any(|group| {
+            group["requirement_id"] == *requirement_id
+                && (group["location_options"]
+                    .as_array()
+                    .is_some_and(|values| values.iter().any(|value| value == location))
+                    || group["distribution_options"]
+                        .as_array()
+                        .is_some_and(|values| values.iter().any(|value| value == location)))
+        }));
+        let accepted = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-record",
+            &hotseat_record_arguments(
+                &HotseatRequirement {
+                    id: (*requirement_id).to_owned(),
+                    side: "cw".to_owned(),
+                    value: (*location).to_owned(),
+                },
+                &format!("real-supply-{version}"),
+                version as u64,
+                "cw",
+                location,
+            ),
+        );
+        assert_success(&accepted, "record one verified real opening supply group");
+    }
+    let ready_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(
+        &ready_view,
+        "recompute dummy eligibility from the saved real stock",
+    );
+    let ready_view =
+        validate_client_hotseat_view(root, &String::from_utf8_lossy(&ready_view.stdout), "cw");
+    let ready_dummy = &ready_view["own"]["opening_dummy_supply_groups"][0];
+    assert_eq!(
+        ready_view["own"]["initial_supplies"]
+            .as_array()
+            .unwrap()
+            .len(),
+        15
+    );
+    let verified_stock = ready_view["own"]["initial_supplies"].as_array().unwrap();
+    for (requirement_id, expected_count, expected_location, expected_ammo, expected_fuel) in [
+        (
+            "setup.cw.supply.replaces.2.together-location",
+            3,
+            "D3713",
+            40,
+            30,
+        ),
+        (
+            "setup.cw.supply.adds.0.alexandria-distribution",
+            3,
+            "",
+            40,
+            60,
+        ),
+        ("setup.cw.supply.adds.1.cairo-distribution", 3, "", 40, 60),
+    ] {
+        let units = verified_stock
+            .iter()
+            .filter(|supply| {
+                supply["inventory_id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with(&format!("{requirement_id}:counter:")))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(units.len(), expected_count);
+        assert!(units.iter().all(|supply| {
+            supply["kind"] == "regular-supply-unit"
+                && (expected_location.is_empty() || supply["location"] == expected_location)
+                && supply["ammo_points"] == expected_ammo
+                && supply["fuel_points"] == expected_fuel
+        }));
+    }
+    assert_eq!(
+        verified_stock
+            .iter()
+            .filter(|supply| {
+                supply["inventory_id"].as_str().is_some_and(|id| {
+                    id.starts_with("setup.cw.supply.adds.0.alexandria-distribution:counter:")
+                })
+            })
+            .map(|supply| supply["location"].as_str().unwrap())
+            .collect::<std::collections::BTreeSet<_>>(),
+        std::collections::BTreeSet::from(["E3613", "E3714"])
+    );
+    assert_eq!(
+        verified_stock
+            .iter()
+            .filter(|supply| {
+                supply["inventory_id"].as_str().is_some_and(|id| {
+                    id.starts_with("setup.cw.supply.adds.1.cairo-distribution:counter:")
+                })
+            })
+            .map(|supply| supply["location"].as_str().unwrap())
+            .collect::<std::collections::BTreeSet<_>>(),
+        std::collections::BTreeSet::from(["E1730", "E1829"])
+    );
+    assert_eq!(ready_dummy["location_options"], json!(["D3613"]));
+    assert_eq!(ready_dummy["recorded_value"], Value::Null);
+    let unchanged_stock = ready_view["own"]["initial_supplies"].clone();
+    let ready_bytes = capture_tree(&save_dir).expect("capture complete real opening stock");
+
+    for (request, actor, location, expected_error) in [
+        (
+            "dummy-wrong-owner",
+            "axis",
+            "D3613",
+            "does not own setup requirement",
+        ),
+        (
+            "dummy-wrong-hex",
+            "cw",
+            "D3614",
+            "is not allowed for setup requirement",
+        ),
+    ] {
+        let rejected = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-record",
+            &hotseat_record_arguments(
+                &HotseatRequirement {
+                    id: dummy_id.to_owned(),
+                    side: "cw".to_owned(),
+                    value: "D3613".to_owned(),
+                },
+                request,
+                3,
+                actor,
+                location,
+            ),
+        );
+        assert_failure_contains(&rejected, expected_error);
+        assert_eq!(capture_tree(&save_dir).unwrap(), ready_bytes);
+    }
+
+    let command_path = temporary.path().join("dummy-choice-command.json");
+    let command = json!({
+        "schema": "cna-local-hotseat-command/v1",
+        "operation": "opening-dummy-supply-group-location",
+        "session": ready_view["session_binding"].clone(),
+        "actor": "cw",
+        "requirement_id": dummy_id,
+        "request_id": "dummy-choice",
+        "value": "D3613"
+    });
+    fs::write(&command_path, serde_json::to_vec(&command).unwrap()).unwrap();
+    let accepted = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_success(&accepted, "apply explicit owner dummy-group command");
+    let accepted_bytes = capture_tree(&save_dir).expect("capture dummy choice");
+    let stale = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            command_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(&stale, "different or stale verified session generation");
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+    let duplicate = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &HotseatRequirement {
+                id: dummy_id.to_owned(),
+                side: "cw".to_owned(),
+                value: "D3613".to_owned(),
+            },
+            "dummy-repeat",
+            4,
+            "cw",
+            "D3613",
+        ),
+    );
+    assert_failure_contains(&duplicate, "already has a record");
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+
+    let reopened = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(
+        &reopened,
+        "reopen three dummy markers in a separate process",
+    );
+    let owner_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(
+        &owner_view,
+        "show recorded dummy markers only to Commonwealth",
+    );
+    let owner_view =
+        validate_client_hotseat_view(root, &String::from_utf8_lossy(&owner_view.stdout), "cw");
+    let recorded_dummy = &owner_view["own"]["opening_dummy_supply_groups"][0];
+    assert_eq!(recorded_dummy["recorded_value"], "D3613");
+    assert_eq!(recorded_dummy["location_options"], json!([]));
+    assert_eq!(recorded_dummy["marker_ids"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        recorded_dummy["marker_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|marker| marker.as_str().unwrap())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        3
+    );
+    assert_eq!(owner_view["own"]["initial_supplies"], unchanged_stock);
+    assert!(
+        owner_view["own"]["initial_supplies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|supply| supply["kind"] == "regular-supply-unit")
+    );
+    let axis_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("axis"),
+    );
+    assert_success(
+        &axis_view,
+        "keep Commonwealth dummy choice out of Axis view",
+    );
+    let axis_view: Value = serde_json::from_slice(&axis_view.stdout).unwrap();
+    assert_eq!(axis_view["own"]["opening_dummy_supply_groups"], json!([]));
+    assert!(!axis_view.to_string().contains(dummy_id));
+    assert!(!axis_view.to_string().contains("D3613"));
+    assert_eq!(owner_view["start_eligible"], false);
+
+    let blocked_start = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-start",
+        &start_arguments("dummy-premature-start", 4),
+    );
+    assert_failure_contains(
+        &blocked_start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+
+    let conflict_dir = temporary.path().join("dummy-conflict-at-dump");
+    let conflict_init = invoke_hotseat(
+        &conflict_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(
+        &conflict_init,
+        "initialize competing real-supply location test",
+    );
+    for (version, (requirement_id, location)) in [
+        ("setup.cw.supply.replaces.2.together-location", "D3613"),
+        (
+            "setup.cw.supply.adds.0.alexandria-distribution",
+            "E3613x2.E3714x1",
+        ),
+        (
+            "setup.cw.supply.adds.1.cairo-distribution",
+            "E1730x1.E1829x2",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let accepted = invoke_hotseat(
+            &conflict_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-record",
+            &hotseat_record_arguments(
+                &HotseatRequirement {
+                    id: requirement_id.to_owned(),
+                    side: "cw".to_owned(),
+                    value: location.to_owned(),
+                },
+                &format!("conflict-real-{version}"),
+                version as u64,
+                "cw",
+                location,
+            ),
+        );
+        assert_success(
+            &accepted,
+            "record a real group before testing same-cell exclusion",
+        );
+    }
+    let conflict_before = capture_tree(&conflict_dir).unwrap();
+    let conflict_view = invoke_hotseat(
+        &conflict_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(
+        &conflict_view,
+        "hide the dummy offer when regular stock occupies its cell",
+    );
+    let conflict_view: Value = serde_json::from_slice(&conflict_view.stdout).unwrap();
+    assert_eq!(
+        conflict_view["own"]["opening_dummy_supply_groups"][0]["location_options"],
+        json!([])
+    );
+    let conflict_record = invoke_hotseat(
+        &conflict_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &HotseatRequirement {
+                id: dummy_id.to_owned(),
+                side: "cw".to_owned(),
+                value: "D3613".to_owned(),
+            },
+            "dummy-conflicts-with-real-stock",
+            3,
+            "cw",
+            "D3613",
+        ),
+    );
+    assert_failure_contains(&conflict_record, "all three real supply groups");
+    assert_eq!(capture_tree(&conflict_dir).unwrap(), conflict_before);
+}
+
+#[test]
 fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -5913,7 +6463,7 @@ fn assert_hotseat_side_view(
         .map(str::to_owned)
         .collect()
     );
-    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v10"));
+    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v11"));
     assert_eq!(view["viewer_side"].as_str(), Some(viewer_side));
     assert_eq!(view["phase"].as_str(), Some("session.setup"));
     assert_eq!(
@@ -5931,7 +6481,8 @@ fn assert_hotseat_side_view(
             "readiness_reasons",
             "opening_headquarters",
             "scheduled_opening_arrivals",
-            "player_supply_groups"
+            "player_supply_groups",
+            "opening_dummy_supply_groups"
         ]
         .into_iter()
         .map(str::to_owned)
@@ -5963,6 +6514,12 @@ fn assert_hotseat_side_view(
     let own_player_supply_groups = contract["player_supply_groups"]["groups"]
         .as_array()
         .expect("verified player supply group list")
+        .iter()
+        .filter(|group| group["owner"].as_str() == Some(viewer_side))
+        .collect::<Vec<_>>();
+    let own_dummy_supply_groups = contract["opening_dummy_supply_groups"]["groups"]
+        .as_array()
+        .expect("verified opening dummy group list")
         .iter()
         .filter(|group| group["owner"].as_str() == Some(viewer_side))
         .collect::<Vec<_>>();
@@ -6002,6 +6559,7 @@ fn assert_hotseat_side_view(
             + own_contract_groups.len()
             + own_truck_splits.len()
             + own_player_supply_groups.len()
+            + own_dummy_supply_groups.len()
     );
     for requirement in own_contract_requirements {
         let id = requirement["id"].as_str().expect("own requirement ID");
@@ -6120,6 +6678,21 @@ fn assert_hotseat_side_view(
         assert_eq!(visible["ammo_points"], group["ammo_points"]);
         assert_eq!(visible["fuel_points"], group["fuel_points"]);
         assert_eq!(visible["location_options"], group["location_options"]);
+    }
+    let visible_dummy_groups = view["own"]["opening_dummy_supply_groups"]
+        .as_array()
+        .expect("v11 view contains the owner-scoped dummy projection");
+    assert_eq!(visible_dummy_groups.len(), own_dummy_supply_groups.len());
+    for group in own_dummy_supply_groups {
+        let visible = visible_dummy_groups
+            .iter()
+            .find(|visible| visible["requirement_id"] == group["requirement_id"])
+            .expect("own dummy group is visible only to its owner");
+        assert_eq!(visible["count"], 3);
+        assert_eq!(visible["kind"], "dummy-supply-unit");
+        assert_eq!(visible["non_spendable"], true);
+        assert_eq!(visible["recorded_value"], Value::Null);
+        assert_eq!(visible["marker_ids"], json!([]));
     }
     let serialized =
         serde_json::to_string(&view).expect("serialize side view for redaction checks");

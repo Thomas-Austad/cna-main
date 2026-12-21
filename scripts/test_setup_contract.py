@@ -745,6 +745,25 @@ def test_hotseat_contract_binds_both_sides_to_one_checked_mode_and_bundle(
         source_document=source_document,
         root=tmp_path,
     )
+    legacy_v10_without_dummy = (
+        setup_contract._legacy_hotseat_v10_without_dummy_supply_groups(contract)
+    )
+    assert "opening_dummy_supply_groups" not in legacy_v10_without_dummy
+    assert (
+        setup_contract.verify_hotseat_contract(
+            legacy_v10_without_dummy,
+            hotseat_selection,
+            scenario_record=record,
+            scenario_source_pin=SOURCE_PIN,
+            source_document=source_document,
+            source_bytes=source_bytes,
+            bundle_manifest=bundle,
+            mode_authority=mode_authority,
+            oa_records={},
+            root=tmp_path,
+        )
+        == legacy_v10_without_dummy["contract_sha256"]
+    )
     legacy_v10_supply = setup_contract._legacy_hotseat_v10_supply_contract(contract)
     assert legacy_v10_supply["schema_version"] == 10
     assert legacy_v10_supply["initial_supply_state_schema_version"] == 1
@@ -1796,6 +1815,7 @@ def test_hotseat_initial_supply_v5_resolves_fixed_axis_cities_tripoli_box_and_c0
                 assert supply["source_group_index"] == group_index
 
     legacy_v4 = copy.deepcopy(contract)
+    legacy_v4.pop("opening_dummy_supply_groups")
     legacy_v4["initial_supply_state_schema_version"] = (
         setup_contract.LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION
     )

@@ -13,9 +13,10 @@ stock or selecting a player branch. Schema v8 adds a source-derived choice to
 split one supported fixed-hex first-line truck allotment into Land-only
 motorisation points. Schema v9 adds supported HQ-counter-only opening rows.
 Schema v10 adds a directly authored opening attachment relation distinct from
-its assigned OA parent, plus an optional v1 source-derived player choice for
-one together-placed regular-supply group. No schema establishes
-that the whole scenario setup is valid or ready to start.
+its assigned OA parent, plus source-derived player choices for regular supply.
+Its optional opening-dummy projection is separately versioned and remains
+non-spendable. No schema establishes that the whole scenario setup is valid
+or ready to start.
 """
 
 from __future__ import annotations
@@ -57,6 +58,8 @@ HOTSEAT_FIRST_LINE_TRUCK_SPLIT_SCHEMA_VERSION = 1
 HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 2
 HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION = 2
 HOTSEAT_PLAYER_SUPPLY_GROUP_KIND = "direct-player-supply-group-placements"
+HOTSEAT_OPENING_DUMMY_SUPPLY_GROUP_SCHEMA_VERSION = 1
+HOTSEAT_OPENING_DUMMY_SUPPLY_GROUP_KIND = "direct-player-opening-dummy-supply-groups"
 # Keep the partial contract bounded while adding one additional opening
 # attachment row to the previously supported first row. This is a coverage
 # limit, not a game rule or a claim that later source rows are absent.
@@ -1543,6 +1546,239 @@ def _derive_player_supply_group_placements(
     }
 
 
+def _derive_opening_dummy_supply_groups(
+    selection: HotseatSelection,
+    source_document: dict[str, Any],
+    scenario_source: dict[str, Any],
+    bundle_manifest: dict[str, Any],
+    *,
+    root: Path,
+) -> dict[str, Any]:
+    """Project one directly authored Land-only dummy group to a safe subset.
+
+    The sole initial choice is D3613. It is an authored clear Map D cell west
+    of D3714, contains no fixed supply row, and is checked again against live
+    regular-supply occupancy before the command is recorded. Other legal cells
+    are deliberately not enumerated here.
+    """
+    result: dict[str, Any] = {
+        "schema_version": HOTSEAT_OPENING_DUMMY_SUPPLY_GROUP_SCHEMA_VERSION,
+        "kind": HOTSEAT_OPENING_DUMMY_SUPPLY_GROUP_KIND,
+        "groups": [],
+        "complete": False,
+        "start_eligible": False,
+    }
+    if (
+        selection.scenario_id != "scenario:grazianis-offensive"
+        or selection.mode != "land-only"
+    ):
+        return result
+
+    abstraction = source_document.get("abstractions", {}).get("air_and_logistics")
+    replacements = (
+        abstraction.get("replaces") if isinstance(abstraction, dict) else None
+    )
+    additions = abstraction.get("adds", {}) if isinstance(abstraction, dict) else None
+    cw = replacements.get("cw") if isinstance(replacements, dict) else None
+    rows = cw.get("supply") if isinstance(cw, dict) else None
+    if (
+        not isinstance(abstraction, dict)
+        or "CNA1979:60.92" not in abstraction.get("sources", [])
+        or not isinstance(rows, list)
+        or len(rows) != 4
+    ):
+        raise SetupContractError("Graziani Land-only dummy supply row is absent")
+    row = rows[3]
+    placement = row.get("placement") if isinstance(row, dict) else None
+    expected_placement = {"sheets": ["D"], "west_of": "D3714", "together": True}
+    if (
+        not isinstance(row, dict)
+        or set(row) != {"placement", "kind", "count"}
+        or row.get("kind") != "dummy-supply-unit"
+        or type(row.get("count")) is not int
+        or row["count"] != 3
+        or placement != expected_placement
+    ):
+        raise SetupContractError(
+            "Graziani Land-only dummy group differs from its source row"
+        )
+
+    scenario_path = scenario_source.get("path")
+    scenario_sha256 = scenario_source.get("sha256")
+    if (
+        scenario_path != "data/scenarios/grazianis-offensive.json"
+        or not isinstance(scenario_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", scenario_sha256) is None
+    ):
+        raise SetupContractError(
+            "opening dummy group has malformed scenario provenance"
+        )
+    scenario_bytes, scenario_record = _verified_bundle_bytes(
+        bundle_manifest, root, scenario_path, "opening dummy group scenario"
+    )
+    if (
+        content_bundle._sha256(scenario_bytes) != scenario_sha256
+        or scenario_record.get("sha256") != scenario_sha256
+    ):
+        raise SetupContractError("opening dummy group scenario differs from its bundle")
+
+    # Bind both the ordinary per-hex cap and the accepted running-total ruling
+    # to the same pinned content bundle as the scenario.
+    rules_path = "rules/95-abstract-logistics-and-air.md"
+    rules_bytes, _rules_record = _verified_bundle_bytes(
+        bundle_manifest, root, rules_path, "opening dummy supply rules"
+    )
+    rules_text = rules_bytes.decode("utf-8")
+    ruling_path = "rulings/R-128.md"
+    ruling_bytes, _ruling_record = _verified_bundle_bytes(
+        bundle_manifest, root, ruling_path, "opening dummy supply ruling"
+    )
+    ruling_text = ruling_bytes.decode("utf-8")
+    if (
+        "::: spi 32.11 32.12 32.13 32.14 32.15 32.16 32.17 32.18" not in rules_text
+        or "At most **five** may stand in a major city hex, **three** in any"
+        not in rules_text
+        or "::: ruling R-128" not in rules_text
+        or "status: accepted" not in ruling_text
+        or "A real supply unit counts toward dummies when it is received"
+        not in ruling_text
+    ):
+        raise SetupContractError("opening dummy supply rules or R-128 are not verified")
+
+    map_bytes, map_record = _verified_bundle_bytes(
+        bundle_manifest, root, MAP_HEXES_PATH, "opening dummy supply map"
+    )
+    map_document = _strict_json_bytes(map_bytes, "opening dummy supply map")
+    hex_rows = map_document.get("hexes") if isinstance(map_document, dict) else None
+    if not isinstance(hex_rows, list):
+        raise SetupContractError("opening dummy supply map cells are malformed")
+    places_bytes, _places_record = _verified_bundle_bytes(
+        bundle_manifest, root, MAP_PLACES_PATH, "opening dummy supply places"
+    )
+    places_document = _strict_json_bytes(places_bytes, "opening dummy supply places")
+    place_rows = (
+        places_document.get("places") if isinstance(places_document, dict) else None
+    )
+    if not isinstance(place_rows, list):
+        raise SetupContractError("opening dummy supply place rows are malformed")
+    places_by_id = {
+        place.get("id"): place for place in place_rows if isinstance(place, dict)
+    }
+    if len(places_by_id) != len(place_rows):
+        raise SetupContractError("opening dummy supply places contain duplicate IDs")
+    candidate_id = "D3613"
+    matching_cells = [
+        cell
+        for cell in hex_rows
+        if isinstance(cell, dict) and cell.get("id") == candidate_id
+    ]
+    if len(matching_cells) != 1:
+        raise SetupContractError(
+            "opening dummy supply candidate is absent or duplicated"
+        )
+    cell = matching_cells[0]
+    if (
+        cell.get("sheet") != "D"
+        or cell.get("terrain") != "clear"
+        or cell.get("settlement") is not None
+        or int(candidate_id[3:5]) >= int("D3714"[3:5])
+    ):
+        raise SetupContractError(
+            "opening dummy supply candidate is not a clear western cell"
+        )
+
+    supply_rows: list[tuple[str, dict[str, Any]]] = []
+    for block_name, sides in (("replaces", replacements), ("adds", additions)):
+        if not isinstance(sides, dict):
+            continue
+        for side, side_data in sides.items():
+            side_rows = (
+                side_data.get("supply", []) if isinstance(side_data, dict) else None
+            )
+            if not isinstance(side_rows, list):
+                raise SetupContractError(
+                    "opening dummy supply occupancy rows are malformed"
+                )
+            for index, source_row in enumerate(side_rows):
+                if not isinstance(source_row, dict):
+                    raise SetupContractError("opening dummy supply row is malformed")
+                supply_rows.append(
+                    (
+                        f"/abstractions/air_and_logistics/{block_name}/{side}/supply/{index}",
+                        source_row,
+                    )
+                )
+    target_pointer = "/abstractions/air_and_logistics/replaces/cw/supply/3"
+    if sum(pointer == target_pointer for pointer, _source_row in supply_rows) != 1:
+        raise SetupContractError("opening dummy supply pointer is not unique")
+    for pointer, source_row in supply_rows:
+        if pointer == target_pointer or source_row.get("kind") not in {
+            "supply-unit",
+            "dummy-supply-unit",
+        }:
+            continue
+        source_placement = source_row.get("placement")
+        if not isinstance(source_placement, dict):
+            raise SetupContractError("opening supply occupancy has malformed placement")
+        if set(source_placement) == {"place"}:
+            place_name = source_placement["place"]
+            place = places_by_id.get(place_name)
+            if place is None:
+                raise SetupContractError(
+                    "opening supply occupancy names an unknown place"
+                )
+            locations = place.get("hexes", [place.get("hex")])
+            if candidate_id in locations:
+                raise SetupContractError("dummy candidate overlaps fixed supply stock")
+        elif set(source_placement) == {"hexes"}:
+            if candidate_id in source_placement["hexes"]:
+                raise SetupContractError("dummy candidate overlaps fixed supply stock")
+        elif set(source_placement) in ({"box"}, {"air_facility"}):
+            continue
+        elif isinstance(source_placement.get("sheets"), list):
+            if "D" in source_placement["sheets"] and pointer not in {
+                "/abstractions/air_and_logistics/replaces/cw/supply/2",
+                target_pointer,
+            }:
+                raise SetupContractError(
+                    "unresolved supply row may occupy the dummy candidate"
+                )
+        else:
+            raise SetupContractError(
+                "opening supply occupancy uses an unsupported locator"
+            )
+
+    return {
+        "schema_version": HOTSEAT_OPENING_DUMMY_SUPPLY_GROUP_SCHEMA_VERSION,
+        "kind": HOTSEAT_OPENING_DUMMY_SUPPLY_GROUP_KIND,
+        "groups": [
+            {
+                "requirement_id": "setup.cw.supply.replaces.3.dummy-location",
+                "owner": "cw",
+                "source_pointer": target_pointer,
+                "count": 3,
+                "placement": expected_placement,
+                "location_options": [candidate_id],
+                "source": {
+                    "scenario_path": scenario_path,
+                    "scenario_sha256": scenario_record["sha256"],
+                    "map_path": MAP_HEXES_PATH,
+                    "map_sha256": map_record["sha256"],
+                    "rule_references": [
+                        "CNA1979:60.92",
+                        "CNA1979:32.11",
+                        "CNA1979:32.14",
+                        "CNA1979:32.18",
+                        "R-128",
+                    ],
+                },
+            }
+        ],
+        "complete": False,
+        "start_eligible": False,
+    }
+
+
 def _city_supply_distribution_options(
     source_rows: list[tuple[str, dict[str, Any]]],
     places: dict[str, dict[str, Any]],
@@ -1932,6 +2168,13 @@ def _derive_hotseat_contract(
         bundle_manifest,
         root=root,
     )
+    opening_dummy_supply_groups = _derive_opening_dummy_supply_groups(
+        selection,
+        source_document,
+        first["source"],
+        bundle_manifest,
+        root=root,
+    )
     reserve_candidates = _derive_conditional_opening_reserve_candidates(
         selection,
         source_document,
@@ -1968,6 +2211,7 @@ def _derive_hotseat_contract(
         "conditional_opening_reserve_candidates": reserve_candidates,
         "first_line_truck_splits": first_line_truck_splits,
         "player_supply_groups": player_supply_groups,
+        "opening_dummy_supply_groups": opening_dummy_supply_groups,
         "opening_headquarters": opening_headquarters,
         "coverage": {
             "kind": "paired-side-fixed-single-unit-rows",
@@ -1991,8 +2235,11 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    legacy_base = _legacy_hotseat_v10_without_dummy_supply_groups(expected)
+    if contract == legacy_base:
+        return legacy_base["contract_sha256"]
     legacy_before_alexandria = (
-        _legacy_hotseat_v10_before_alexandria_supply_group_contract(expected)
+        _legacy_hotseat_v10_before_alexandria_supply_group_contract(legacy_base)
     )
     if contract == legacy_before_alexandria:
         return legacy_before_alexandria["contract_sha256"]
@@ -2012,7 +2259,7 @@ def verify_hotseat_contract(
     if contract == legacy_before_alexandria_player_supply:
         return legacy_before_alexandria_player_supply["contract_sha256"]
     legacy_v10_player_groups = _legacy_hotseat_v10_player_supply_groups_contract(
-        expected
+        legacy_base
     )
     if contract == legacy_v10_player_groups:
         return legacy_v10_player_groups["contract_sha256"]
@@ -2031,22 +2278,22 @@ def verify_hotseat_contract(
     )
     if contract == legacy_v10_initial_player_groups:
         return legacy_v10_initial_player_groups["contract_sha256"]
-    legacy_v10_named_supply = _legacy_hotseat_v10_named_supply_contract(expected)
+    legacy_v10_named_supply = _legacy_hotseat_v10_named_supply_contract(legacy_base)
     if contract == legacy_v10_named_supply:
         return legacy_v10_named_supply["contract_sha256"]
-    legacy_v10_tripoli_supply = _legacy_hotseat_v10_tripoli_supply_contract(expected)
+    legacy_v10_tripoli_supply = _legacy_hotseat_v10_tripoli_supply_contract(legacy_base)
     if contract == legacy_v10_tripoli_supply:
         return legacy_v10_tripoli_supply["contract_sha256"]
-    legacy_v10_player_supply = _legacy_hotseat_v10_player_supply_contract(expected)
+    legacy_v10_player_supply = _legacy_hotseat_v10_player_supply_contract(legacy_base)
     if contract == legacy_v10_player_supply:
         return legacy_v10_player_supply["contract_sha256"]
-    legacy_v10 = _legacy_hotseat_v10_without_player_supply_groups(expected)
+    legacy_v10 = _legacy_hotseat_v10_without_player_supply_groups(legacy_base)
     if contract == legacy_v10:
         return legacy_v10["contract_sha256"]
-    legacy_v10_supply = _legacy_hotseat_v10_supply_contract(expected)
+    legacy_v10_supply = _legacy_hotseat_v10_supply_contract(legacy_base)
     if contract == legacy_v10_supply:
         return legacy_v10_supply["contract_sha256"]
-    legacy_v9 = _legacy_hotseat_v9_contract(expected)
+    legacy_v9 = _legacy_hotseat_v9_contract(legacy_base)
     if contract == legacy_v9:
         return legacy_v9["contract_sha256"]
     legacy_v8 = _legacy_hotseat_v8_contract(legacy_v9)
@@ -2063,6 +2310,26 @@ def verify_hotseat_contract(
     )
 
 
+def _legacy_hotseat_v10_without_dummy_supply_groups(
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """Reconstruct the exact earlier v10 contract without the optional dummy choice."""
+    if (
+        current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+        or "opening_dummy_supply_groups" not in current
+    ):
+        raise SetupContractError("current hotseat contract has no dummy extension")
+    legacy = copy.deepcopy(
+        {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    legacy.pop("opening_dummy_supply_groups", None)
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
 def _legacy_hotseat_v10_supply_contract(current: dict[str, Any]) -> dict[str, Any]:
     """Reconstruct v10's original one-row supply schema for existing saves."""
     if (
@@ -2073,6 +2340,7 @@ def _legacy_hotseat_v10_supply_contract(current: dict[str, Any]) -> dict[str, An
     legacy = copy.deepcopy(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
+    legacy.pop("opening_dummy_supply_groups", None)
     legacy["initial_supply_state_schema_version"] = (
         LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
     )
@@ -2095,6 +2363,7 @@ def _legacy_hotseat_v10_player_supply_groups_contract(
     legacy = copy.deepcopy(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
+    legacy.pop("opening_dummy_supply_groups", None)
     group_projection = legacy.get("player_supply_groups")
     if not isinstance(group_projection, dict):
         raise SetupContractError("current player supply group projection is absent")
@@ -2146,6 +2415,7 @@ def _legacy_hotseat_v10_before_alexandria_supply_group_contract(
     legacy = copy.deepcopy(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
+    legacy.pop("opening_dummy_supply_groups", None)
     group_projection = legacy.get("player_supply_groups")
     if not isinstance(group_projection, dict):
         raise SetupContractError("current player supply group projection is absent")
@@ -2188,6 +2458,7 @@ def _legacy_hotseat_v10_player_supply_contract(
     legacy = copy.deepcopy(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
+    legacy.pop("opening_dummy_supply_groups", None)
     legacy["initial_supply_state_schema_version"] = (
         LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
     )
@@ -2209,6 +2480,7 @@ def _legacy_hotseat_v10_named_supply_contract(
     legacy = copy.deepcopy(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
+    legacy.pop("opening_dummy_supply_groups", None)
     legacy["initial_supply_state_schema_version"] = 3
     legacy["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(legacy)
@@ -2228,6 +2500,7 @@ def _legacy_hotseat_v10_tripoli_supply_contract(
     legacy = copy.deepcopy(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
+    legacy.pop("opening_dummy_supply_groups", None)
     legacy["initial_supply_state_schema_version"] = (
         LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION
     )
@@ -2244,6 +2517,7 @@ def _legacy_hotseat_v10_without_player_supply_groups(
     legacy = copy.deepcopy(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
+    legacy.pop("opening_dummy_supply_groups", None)
     legacy["initial_supply_state_schema_version"] = (
         LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
     )
@@ -2264,6 +2538,7 @@ def _legacy_hotseat_v9_contract(current: dict[str, Any]) -> dict[str, Any]:
     legacy = copy.deepcopy(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
+    legacy.pop("opening_dummy_supply_groups", None)
     legacy.pop("player_supply_groups", None)
     for groups in legacy.get("fixed_groups", {}).get("by_side", {}).values():
         for group in groups:
@@ -5403,9 +5678,10 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
+                legacy_base = _legacy_hotseat_v10_without_dummy_supply_groups(computed)
                 legacy_before_alexandria = (
                     _legacy_hotseat_v10_before_alexandria_supply_group_contract(
-                        computed
+                        legacy_base
                     )
                 )
                 legacy_before_alexandria_named = (
@@ -5420,7 +5696,7 @@ def main(argv: list[str] | None = None) -> int:
                     _legacy_hotseat_v10_player_supply_contract(legacy_before_alexandria)
                 )
                 legacy_v10_player_groups = (
-                    _legacy_hotseat_v10_player_supply_groups_contract(computed)
+                    _legacy_hotseat_v10_player_supply_groups_contract(legacy_base)
                 )
                 legacy_v10_named_player_groups = (
                     _legacy_hotseat_v10_named_supply_contract(legacy_v10_player_groups)
@@ -5434,23 +5710,27 @@ def main(argv: list[str] | None = None) -> int:
                     _legacy_hotseat_v10_player_supply_contract(legacy_v10_player_groups)
                 )
                 legacy_v10_tripoli_supply = _legacy_hotseat_v10_tripoli_supply_contract(
-                    computed
+                    legacy_base
                 )
                 legacy_v10_named_supply = _legacy_hotseat_v10_named_supply_contract(
-                    computed
+                    legacy_base
                 )
                 legacy_v10_player_supply = _legacy_hotseat_v10_player_supply_contract(
-                    computed
+                    legacy_base
                 )
-                legacy_v10 = _legacy_hotseat_v10_without_player_supply_groups(computed)
-                legacy_v10_supply = _legacy_hotseat_v10_supply_contract(computed)
-                legacy_v9 = _legacy_hotseat_v9_contract(computed)
+                legacy_v10 = _legacy_hotseat_v10_without_player_supply_groups(
+                    legacy_base
+                )
+                legacy_v10_supply = _legacy_hotseat_v10_supply_contract(legacy_base)
+                legacy_v9 = _legacy_hotseat_v9_contract(legacy_base)
                 legacy_v8 = _legacy_hotseat_v8_contract(legacy_v9)
                 legacy_v7 = _legacy_hotseat_v7_contract(legacy_v8)
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_before_alexandria:
+                if submitted == legacy_base:
+                    verified = legacy_base
+                elif submitted == legacy_before_alexandria:
                     verified = legacy_before_alexandria
                 elif submitted == legacy_before_alexandria_named:
                     verified = legacy_before_alexandria_named

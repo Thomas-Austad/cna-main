@@ -248,6 +248,23 @@ impl SessionPolicy {
                 })
                 .collect::<Result<Vec<_>, EventLogError>>()?,
         );
+        requirements.extend(
+            contract
+                .opening_dummy_supply_groups()
+                .iter()
+                .map(|group| {
+                    Ok(SetupRequirement::new(
+                        SessionToken::new(group.requirement_id.clone())?,
+                        SessionToken::new(group.owner.clone())?,
+                        group
+                            .location_options
+                            .iter()
+                            .map(|location| SessionToken::new(location.clone()))
+                            .collect::<Result<Vec<_>, EventLogError>>()?,
+                    ))
+                })
+                .collect::<Result<Vec<_>, EventLogError>>()?,
+        );
         let first_choice_side = contract
             .opening_initiative()
             .map(|initiative| SessionToken::new(initiative.holder_side.clone()))
@@ -1013,6 +1030,8 @@ pub struct LocalHotseatOwnState {
     pub conditional_opening_reserve_candidates: Vec<LocalHotseatConditionalReserveCandidate>,
     pub first_line_truck_splits: Vec<LocalHotseatFirstLineTruckSplit>,
     pub player_supply_groups: Vec<LocalHotseatPlayerSupplyGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_dummy_supply_groups: Option<Vec<LocalHotseatOpeningDummySupplyGroup>>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -1150,6 +1169,20 @@ pub struct LocalHotseatPlayerSupplyGroup {
     pub location_options: Vec<String>,
     pub distribution_options: Vec<String>,
     pub recorded_value: Option<String>,
+}
+
+/// A source-authored dummy marker choice. These markers are deliberately not
+/// emitted as regular supply inventory and have no ammo/fuel fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatOpeningDummySupplyGroup {
+    pub requirement_id: String,
+    pub owner: String,
+    pub count: u32,
+    pub kind: String,
+    pub non_spendable: bool,
+    pub location_options: Vec<String>,
+    pub recorded_value: Option<String>,
+    pub marker_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1459,6 +1492,8 @@ impl SessionState {
         };
         let own_requirements = requirements_for(viewer_side);
         let opponent_requirements = requirements_for(opponent_side);
+        let dummy_group_ready =
+            |requirement_id: &str| opening_dummy_supply_ready(&self.policy, self, requirement_id);
         let recorded_count = |requirements: &[&SetupRequirement]| {
             requirements
                 .iter()
@@ -1652,6 +1687,22 @@ impl SessionState {
             )
             .chain(
                 contract
+                    .opening_dummy_supply_groups()
+                    .iter()
+                    .filter(|group| {
+                        group.owner == viewer_side.as_str()
+                            && !self
+                                .records
+                                .keys()
+                                .any(|requirement| requirement.as_str() == group.requirement_id)
+                    })
+                    .map(|group| LocalHotseatReadinessReason {
+                        code: LocalHotseatReadinessCode::ModeledOpeningChoicePending,
+                        reference_id: Some(group.requirement_id.clone()),
+                    }),
+            )
+            .chain(
+                contract
                     .conditional_opening_reserve_candidates()
                     .iter()
                     .filter(|candidate| {
@@ -1743,19 +1794,33 @@ impl SessionState {
             readiness_reasons,
             requirements: own_requirements
                 .iter()
-                .map(|requirement| LocalHotseatRequirement {
-                    id: requirement.id.as_str().to_owned(),
-                    allowed_values: requirement
-                        .allowed_values
+                .map(|requirement| {
+                    let is_dummy = contract
+                        .opening_dummy_supply_groups()
                         .iter()
-                        .map(|value| value.as_str().to_owned())
-                        .collect(),
-                    recorded_value: self
-                        .records
-                        .get(&requirement.id)
-                        .map(|record| record.value.as_str().to_owned()),
+                        .any(|group| group.requirement_id == requirement.id.as_str());
+                    let allowed_values = if is_dummy
+                        && (self.records.contains_key(&requirement.id)
+                            || !dummy_group_ready(requirement.id.as_str())?)
+                    {
+                        Vec::new()
+                    } else {
+                        requirement
+                            .allowed_values
+                            .iter()
+                            .map(|value| value.as_str().to_owned())
+                            .collect()
+                    };
+                    Ok(LocalHotseatRequirement {
+                        id: requirement.id.as_str().to_owned(),
+                        allowed_values,
+                        recorded_value: self
+                            .records
+                            .get(&requirement.id)
+                            .map(|record| record.value.as_str().to_owned()),
+                    })
                 })
-                .collect(),
+                .collect::<Result<Vec<_>, String>>()?,
             fixed_groups: contract
                 .groups()
                 .iter()
@@ -1839,6 +1904,48 @@ impl SessionState {
                         .map(|record| record.value.as_str().to_owned()),
                 })
                 .collect(),
+            opening_dummy_supply_groups: if contract.opening_dummy_supply_groups().is_empty() {
+                None
+            } else {
+                Some(
+                    contract
+                        .opening_dummy_supply_groups()
+                        .iter()
+                        .filter(|group| group.owner == viewer_side.as_str())
+                        .map(|group| {
+                            let recorded_value = own_requirements
+                                .iter()
+                                .find(|requirement| requirement.id.as_str() == group.requirement_id)
+                                .and_then(|requirement| self.records.get(&requirement.id))
+                                .map(|record| record.value.as_str().to_owned());
+                            let options = if recorded_value.is_none()
+                                && dummy_group_ready(&group.requirement_id)?
+                            {
+                                group.location_options.clone()
+                            } else {
+                                Vec::new()
+                            };
+                            let marker_ids = if recorded_value.is_some() {
+                                (1..=group.count)
+                                    .map(|index| format!("{}:marker:{index}", group.requirement_id))
+                                    .collect()
+                            } else {
+                                Vec::new()
+                            };
+                            Ok(LocalHotseatOpeningDummySupplyGroup {
+                                requirement_id: group.requirement_id.clone(),
+                                owner: group.owner.clone(),
+                                count: group.count,
+                                kind: "dummy-supply-unit".to_owned(),
+                                non_spendable: true,
+                                location_options: options,
+                                recorded_value,
+                                marker_ids,
+                            })
+                        })
+                        .collect::<Result<Vec<_>, String>>()?,
+                )
+            },
             opening_headquarters: contract
                 .opening_headquarters()
                 .iter()
@@ -1910,7 +2017,11 @@ impl SessionState {
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
-            schema: "cna-local-hotseat-view/v10",
+            schema: if contract.opening_dummy_supply_groups().is_empty() {
+                "cna-local-hotseat-view/v10"
+            } else {
+                "cna-local-hotseat-view/v11"
+            },
             viewer_side: viewer_side.as_str().to_owned(),
             phase: self.phase.current().as_str().to_owned(),
             started: self.started,
@@ -2221,6 +2332,25 @@ fn reduce_session_event(
                     );
                 }
             }
+            if policy
+                .setup_contract
+                .as_ref()
+                .and_then(|contract| contract.get("opening_dummy_supply_groups"))
+                .and_then(|projection| projection.get("groups"))
+                .and_then(Value::as_array)
+                .is_some_and(|groups| {
+                    groups.iter().any(|group| {
+                        group.get("requirement_id").and_then(Value::as_str)
+                            == Some(payload.requirement.as_str())
+                    })
+                })
+                && !opening_dummy_supply_ready(policy, state, payload.requirement.as_str())?
+            {
+                return Err(
+                    "opening dummy supply requires all three real supply groups to be recorded and promoted, with the chosen cell still empty"
+                        .to_owned(),
+                );
+            }
             state.records.insert(
                 payload.requirement,
                 RecordedSetupChoice {
@@ -2417,6 +2547,29 @@ fn validate_session_state(
             return Err(format!(
                 "opening supply promotion {requirement_id} differs from verified source data"
             ));
+        }
+    }
+
+    for requirement in policy.requirements.iter().filter(|requirement| {
+        policy
+            .setup_contract
+            .as_ref()
+            .and_then(|contract| contract.get("opening_dummy_supply_groups"))
+            .and_then(|projection| projection.get("groups"))
+            .and_then(Value::as_array)
+            .is_some_and(|groups| {
+                groups.iter().any(|group| {
+                    group.get("requirement_id").and_then(Value::as_str)
+                        == Some(requirement.id.as_str())
+                })
+            })
+    }) {
+        if state.records.contains_key(&requirement.id)
+            && !opening_dummy_supply_ready(policy, state, requirement.id.as_str())?
+        {
+            return Err(
+                "saved opening dummy choice no longer has verified prerequisites".to_owned(),
+            );
         }
     }
 
@@ -2669,6 +2822,133 @@ fn expected_player_supply_group_promotion(
         ammo_points: number_field(group, "ammo_points")?,
         fuel_points: number_field(group, "fuel_points")?,
     }))
+}
+
+fn opening_dummy_supply_ready(
+    policy: &SessionPolicy,
+    state: &SessionState,
+    requirement_id: &str,
+) -> Result<bool, String> {
+    const CANDIDATE: &str = "D3613";
+    let Some(contract) = policy.setup_contract.as_ref() else {
+        return Ok(false);
+    };
+    let groups = contract
+        .get("player_supply_groups")
+        .and_then(|projection| projection.get("groups"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| "verified regular supply groups are malformed".to_owned())?;
+    let dummy_groups = contract
+        .get("opening_dummy_supply_groups")
+        .and_then(|projection| projection.get("groups"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| "verified opening dummy group is malformed".to_owned())?;
+    let matching_dummy = dummy_groups
+        .iter()
+        .filter(|group| group.get("requirement_id").and_then(Value::as_str) == Some(requirement_id))
+        .collect::<Vec<_>>();
+    if matching_dummy.len() != 1
+        || matching_dummy[0].get("owner").and_then(Value::as_str) != Some("cw")
+        || matching_dummy[0].get("count").and_then(Value::as_u64) != Some(3)
+        || matching_dummy[0]
+            .get("location_options")
+            .and_then(Value::as_array)
+            .is_none_or(|options| {
+                options
+                    .iter()
+                    .all(|option| option.as_str() != Some(CANDIDATE))
+            })
+    {
+        return Err("verified opening dummy group identity is malformed".to_owned());
+    }
+    let cw_groups = groups
+        .iter()
+        .filter(|group| group.get("owner").and_then(Value::as_str) == Some("cw"))
+        .collect::<Vec<_>>();
+    if cw_groups.len() != 3
+        || groups.len() != 3
+        || policy
+            .initial_supplies
+            .iter()
+            .filter(|supply| supply.owner() == "cw" && supply.kind() == "regular-supply-unit")
+            .count()
+            != 6
+    {
+        return Ok(false);
+    }
+    let mut promoted_count = 0_u32;
+    for group in cw_groups {
+        let id = group
+            .get("requirement_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "verified regular supply requirement is malformed".to_owned())?;
+        let requirement = SessionToken::new(id.to_owned()).map_err(|error| error.to_string())?;
+        let Some(record) = state.records.get(&requirement) else {
+            return Ok(false);
+        };
+        if record.actor.as_str() != "cw" {
+            return Ok(false);
+        }
+        let Some(promotion) = state.promoted_player_supply_groups.get(&requirement) else {
+            return Ok(false);
+        };
+        let expected = expected_player_supply_group_promotion(
+            policy,
+            state,
+            promotion.actor.clone(),
+            requirement.clone(),
+            promotion.location.clone(),
+        )?
+        .ok_or_else(|| "recorded opening supply is not source-verified".to_owned())?;
+        if *promotion != expected || record.value != promotion.location {
+            return Err(
+                "recorded opening supply differs from its source-bound promotion".to_owned(),
+            );
+        }
+        promoted_count = promoted_count
+            .checked_add(promotion.count)
+            .ok_or_else(|| "opening regular supply count overflowed".to_owned())?;
+        let allocations = if promotion.allocations.is_empty() {
+            vec![PlayerSupplyGroupAllocation {
+                location: promotion.location.as_str().to_owned(),
+                count: promotion.count,
+            }]
+        } else {
+            promotion.allocations.clone()
+        };
+        if allocations
+            .iter()
+            .any(|allocation| allocation.location == CANDIDATE)
+        {
+            return Ok(false);
+        }
+    }
+    if promoted_count != 9 {
+        return Ok(false);
+    }
+    if policy
+        .initial_supplies
+        .iter()
+        .any(|supply| supply.location() == CANDIDATE)
+        || policy.initial_units.iter().any(|unit| {
+            matches!(unit.state().location(), UnitLocation::At(LocationNode::Hex(hex)) if hex.as_str() == CANDIDATE)
+        })
+    {
+        return Ok(false);
+    }
+    let dummy_id = requirement_id;
+    if state.records.iter().any(|(id, record)| {
+        id.as_str() != dummy_id && record_value_mentions_location(record.value.as_str(), CANDIDATE)
+    }) {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn record_value_mentions_location(value: &str, location: &str) -> bool {
+    value
+        .split('.')
+        .any(|part| part.split('x').next() == Some(location))
 }
 
 fn parse_player_supply_distribution(
@@ -3500,6 +3780,8 @@ fn validate_hotseat_setup_contract(
         && object.get("first_line_truck_splits").is_some()
         && object.get("opening_headquarters").is_some()
         && object.contains_key("player_supply_groups");
+    let is_current_with_dummy_groups =
+        is_current && object.contains_key("opening_dummy_supply_groups");
     let legacy_keys = [
         "schema_version",
         "contract_kind",
@@ -3616,7 +3898,28 @@ fn validate_hotseat_setup_contract(
         "coverage",
         "contract_sha256",
     ];
-    let expected_keys: &[&str] = if is_current || is_v10_legacy_player_supply_groups {
+    let v11_keys = [
+        "schema_version",
+        "contract_kind",
+        "selection",
+        "mode_authority",
+        "content_bundle",
+        "source",
+        "side_inputs",
+        "fixed_groups",
+        "initial_unit_state_schema_version",
+        "initial_supply_state_schema_version",
+        "conditional_opening_reserve_candidates",
+        "first_line_truck_splits",
+        "opening_headquarters",
+        "player_supply_groups",
+        "opening_dummy_supply_groups",
+        "coverage",
+        "contract_sha256",
+    ];
+    let expected_keys: &[&str] = if is_current_with_dummy_groups {
+        &v11_keys
+    } else if is_current || is_v10_legacy_player_supply_groups {
         &v10_keys
     } else if is_v10_legacy || is_v9_legacy {
         &v9_keys
@@ -3641,6 +3944,7 @@ fn validate_hotseat_setup_contract(
         || is_v9_legacy
         || is_v10_legacy
         || is_v10_legacy_player_supply_groups
+        || is_current_with_dummy_groups
         || is_current;
     if !(is_legacy || has_groups)
         || object.len() != expected_keys.len()
@@ -4350,6 +4654,96 @@ fn validate_hotseat_setup_contract(
                 .is_some()
             {
                 return Err("player supply group duplicates a setup requirement".to_owned());
+            }
+        }
+    }
+
+    if is_current_with_dummy_groups {
+        let projection = object
+            .get("opening_dummy_supply_groups")
+            .and_then(Value::as_object)
+            .ok_or_else(|| "opening dummy supply projection is absent".to_owned())?;
+        let groups = projection
+            .get("groups")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "opening dummy supply group list is malformed".to_owned())?;
+        let target = scenario_id == "scenario:grazianis-offensive" && mode == "land-only";
+        if projection.len() != 5
+            || projection.get("schema_version").and_then(Value::as_u64) != Some(1)
+            || projection.get("kind").and_then(Value::as_str)
+                != Some("direct-player-opening-dummy-supply-groups")
+            || projection.get("complete").and_then(Value::as_bool) != Some(false)
+            || projection.get("start_eligible").and_then(Value::as_bool) != Some(false)
+            || groups.len() != if target { 1 } else { 0 }
+        {
+            return Err(
+                "opening dummy supply projection is malformed or Start-eligible".to_owned(),
+            );
+        }
+        for group in groups {
+            let group = group
+                .as_object()
+                .ok_or_else(|| "opening dummy supply group is malformed".to_owned())?;
+            let source = group
+                .get("source")
+                .and_then(Value::as_object)
+                .ok_or_else(|| "opening dummy supply source is malformed".to_owned())?;
+            let expected_scenario_path = format!(
+                "data/scenarios/{}.json",
+                scenario_id.trim_start_matches("scenario:")
+            );
+            let expected_values = vec!["D3613".to_owned()];
+            if group.len() != 7
+                || group.get("requirement_id").and_then(Value::as_str)
+                    != Some("setup.cw.supply.replaces.3.dummy-location")
+                || group.get("owner").and_then(Value::as_str) != Some("cw")
+                || group.get("source_pointer").and_then(Value::as_str)
+                    != Some("/abstractions/air_and_logistics/replaces/cw/supply/3")
+                || group.get("count").and_then(Value::as_u64) != Some(3)
+                || group.get("placement")
+                    != Some(&serde_json::json!({"sheets":["D"],"west_of":"D3714","together":true}))
+                || group
+                    .get("location_options")
+                    .and_then(Value::as_array)
+                    .map(|options| options.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+                    != Some(vec!["D3613"])
+                || source.len() != 5
+                || source.get("scenario_path").and_then(Value::as_str)
+                    != Some(expected_scenario_path.as_str())
+                || source.get("scenario_sha256")
+                    != object.get("source").and_then(|value| value.get("sha256"))
+                || source.get("map_path").and_then(Value::as_str) != Some("data/map/hexes.json")
+                || !source
+                    .get("map_sha256")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| is_lower_hex(value, 64))
+                || source
+                    .get("rule_references")
+                    .and_then(Value::as_array)
+                    .map(|rules| rules.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+                    != Some(vec![
+                        "CNA1979:60.92",
+                        "CNA1979:32.11",
+                        "CNA1979:32.14",
+                        "CNA1979:32.18",
+                        "R-128",
+                    ])
+            {
+                return Err(
+                    "opening dummy supply group differs from its source-bound row".to_owned(),
+                );
+            }
+            if expected_policy
+                .insert(
+                    (
+                        "setup.cw.supply.replaces.3.dummy-location".to_owned(),
+                        "cw".to_owned(),
+                    ),
+                    expected_values,
+                )
+                .is_some()
+            {
+                return Err("opening dummy supply duplicates a setup requirement".to_owned());
             }
         }
     }
