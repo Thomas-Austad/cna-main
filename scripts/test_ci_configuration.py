@@ -63,12 +63,8 @@ def _assert_rust_ci_steps_are_isolated(content: str) -> None:
         assert re.findall(
             r"^        working-directory: ([^\n]+)$", block, re.MULTILINE
         ) == [working_directory]
-        assert re.findall(r"^        run: ([^\n]+)$", block, re.MULTILINE) == [
-            command
-        ]
-        assert not re.search(
-            r"^        (?:if|continue-on-error):", block, re.MULTILINE
-        )
+        assert re.findall(r"^        run: ([^\n]+)$", block, re.MULTILINE) == [command]
+        assert not re.search(r"^        (?:if|continue-on-error):", block, re.MULTILINE)
 
     observed_cargo_commands = re.findall(
         r"^        run: (cargo [^\n]+)$", content, re.MULTILINE
