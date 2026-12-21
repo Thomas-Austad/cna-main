@@ -264,6 +264,45 @@ test("v10 offers only verified own-side together-supply locations and prepares a
     () => prepareOpeningDummySupplyGroupCommand(parsedDummy, "cw", dummyId, "D3614", "unoffered-dummy"),
     /offered by the current compiled snapshot/,
   );
+  const v12 = structuredClone(v11);
+  v12.schema = "cna-local-hotseat-view/v12";
+  v12.session_binding.scenario_id = "scenario:grazianis-offensive";
+  v12.own.opening_rail_terminal = {
+    schema_version: 1,
+    kind: "source-defined-operational-rail-terminal",
+    status: "operational",
+    place_id: "mersa-matruh",
+    place_name: "Mersa Matruh",
+    hex_id: "D3714",
+    source_pointer: "/construction/railroad_ends",
+    rule_reference: "CNA1979:60.7",
+    source: {
+      scenario_path: "data/scenarios/grazianis-offensive.json",
+      scenario_sha256: "a".repeat(64),
+      rule_path: "rules/scenarios/10-the-italians.md",
+      rule_sha256: "b".repeat(64),
+      map_path: "data/map/hexes.json",
+      map_sha256: "c".repeat(64),
+      places_path: "data/map/places.json",
+      places_sha256: "d".repeat(64),
+    },
+  };
+  const parsedRail = parseHotseatSideView(v12, "cw");
+  assert.equal(parsedRail.own.opening_rail_terminal.hex_id, "D3714");
+  assert.equal(parsedRail.own.opening_rail_terminal.rule_reference, "CNA1979:60.7");
+  assert.equal(
+    prepareOpeningDummySupplyGroupCommand(parsedRail, "cw", dummyId, "D3613", "v12-dummy").operation,
+    "opening-dummy-supply-group-location",
+  );
+  const changedRail = structuredClone(v12);
+  changedRail.own.opening_rail_terminal.hex_id = "D3715";
+  assert.throws(() => parseHotseatSideView(changedRail, "cw"), /verified source fact/);
+  const unknownRailField = structuredClone(v12);
+  unknownRailField.own.opening_rail_terminal.route = ["D3714", "D3715"];
+  assert.throws(() => parseHotseatSideView(unknownRailField, "cw"), /verified source fact/);
+  const wrongRailMode = structuredClone(v12);
+  wrongRailMode.session_binding.mode = "land-air";
+  assert.throws(() => parseHotseatSideView(wrongRailMode, "cw"), /selected scenario and mode/);
   const reopenedDummy = structuredClone(v11);
   reopenedDummy.own.recorded = 1;
   reopenedDummy.own.requirements[1] = { id: dummyId, allowed_values: [], recorded_value: "D3613" };

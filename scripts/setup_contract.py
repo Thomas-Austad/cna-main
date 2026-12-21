@@ -1779,6 +1779,159 @@ def _derive_opening_dummy_supply_groups(
     }
 
 
+def _derive_opening_rail_terminal(
+    selection: HotseatSelection,
+    scenario_record: scenario_manifest.ScenarioRecord,
+    source_document: dict[str, Any],
+    source_bytes: bytes,
+    scenario_source: dict[str, Any],
+    bundle_manifest: dict[str, Any],
+    *,
+    root: Path,
+) -> dict[str, Any] | None:
+    """Bind the one directly authored Graziani Land-only rail endpoint.
+
+    This is an operational endpoint fact only. It creates no route, movement,
+    capacity, construction, or setup-readiness rule.
+    """
+    if (
+        selection.scenario_id != "scenario:grazianis-offensive"
+        or selection.mode != "land-only"
+    ):
+        return None
+
+    scenario_path = "data/scenarios/grazianis-offensive.json"
+    rule_path = "rules/scenarios/10-the-italians.md"
+    if (
+        scenario_record.scenario_id != selection.scenario_id
+        or scenario_record.source_file != scenario_path
+        or scenario_source.get("path") != scenario_path
+    ):
+        raise SetupContractError(
+            "opening rail terminal has a mismatched scenario source"
+        )
+
+    pinned_scenario, scenario_record_from_bundle = _verified_bundle_bytes(
+        bundle_manifest, root, scenario_path, "opening rail terminal scenario"
+    )
+    scenario_sha256 = content_bundle._sha256(pinned_scenario)
+    if (
+        pinned_scenario != source_bytes
+        or scenario_record_from_bundle.get("sha256") != scenario_sha256
+        or scenario_source.get("sha256") != scenario_sha256
+        or _strict_json_bytes(pinned_scenario, "opening rail terminal scenario")
+        != source_document
+    ):
+        raise SetupContractError(
+            "opening rail terminal scenario differs from its bundle"
+        )
+    construction = source_document.get("construction")
+    if (
+        not isinstance(construction, dict)
+        or construction.get("railroad_ends") != "D3714"
+    ):
+        raise SetupContractError(
+            "opening rail terminal is not directly authored at D3714"
+        )
+
+    rule_bytes, rule_record = _verified_bundle_bytes(
+        bundle_manifest, root, rule_path, "opening rail terminal rule"
+    )
+    rule_text = rule_bytes.decode("utf-8")
+    rule_sections = re.findall(r"(?ms)^::: spi 60\.7\s+(.*?)(?=^::: |\Z)", rule_text)
+    if (
+        len(rule_sections) != 1
+        or re.search(
+            r"railway, which ends\s+at Mersa Matruh \(D3714\)\.", rule_sections[0]
+        )
+        is None
+    ):
+        raise SetupContractError(
+            "opening rail terminal rule does not confirm Mersa Matruh"
+        )
+
+    map_bytes, map_record = _verified_bundle_bytes(
+        bundle_manifest, root, MAP_HEXES_PATH, "opening rail terminal map"
+    )
+    map_document = _strict_json_bytes(map_bytes, "opening rail terminal map")
+    hex_rows = map_document.get("hexes") if isinstance(map_document, dict) else None
+    terminal_cells = (
+        [
+            cell
+            for cell in hex_rows
+            if isinstance(cell, dict) and cell.get("id") == "D3714"
+        ]
+        if isinstance(hex_rows, list)
+        else []
+    )
+    if (
+        len(terminal_cells) != 1
+        or terminal_cells[0].get("sheet") != "D"
+        or terminal_cells[0].get("terrain") != "clear"
+        or terminal_cells[0].get("settlement") != "village"
+    ):
+        raise SetupContractError(
+            "opening rail terminal is absent or duplicated on the pinned map"
+        )
+
+    places_bytes, places_record = _verified_bundle_bytes(
+        bundle_manifest, root, MAP_PLACES_PATH, "opening rail terminal place catalog"
+    )
+    places_document = _strict_json_bytes(
+        places_bytes, "opening rail terminal place catalog"
+    )
+    place_rows = (
+        places_document.get("places") if isinstance(places_document, dict) else None
+    )
+    place_ids = (
+        [
+            place
+            for place in place_rows
+            if isinstance(place, dict) and place.get("id") == "mersa-matruh"
+        ]
+        if isinstance(place_rows, list)
+        else []
+    )
+    place_names = (
+        [
+            place
+            for place in place_rows
+            if isinstance(place, dict) and place.get("name") == "Mersa Matruh"
+        ]
+        if isinstance(place_rows, list)
+        else []
+    )
+    if (
+        len(place_ids) != 1
+        or len(place_names) != 1
+        or place_ids[0] != place_names[0]
+        or place_ids[0].get("hex") != "D3714"
+        or place_ids[0].get("kind") != "village"
+    ):
+        raise SetupContractError("Mersa Matruh does not resolve uniquely to D3714")
+
+    return {
+        "schema_version": 1,
+        "kind": "source-defined-operational-rail-terminal",
+        "status": "operational",
+        "place_id": "mersa-matruh",
+        "place_name": "Mersa Matruh",
+        "hex_id": "D3714",
+        "source_pointer": "/construction/railroad_ends",
+        "rule_reference": "CNA1979:60.7",
+        "source": {
+            "scenario_path": scenario_path,
+            "scenario_sha256": scenario_sha256,
+            "rule_path": rule_path,
+            "rule_sha256": rule_record["sha256"],
+            "map_path": MAP_HEXES_PATH,
+            "map_sha256": map_record["sha256"],
+            "places_path": MAP_PLACES_PATH,
+            "places_sha256": places_record["sha256"],
+        },
+    }
+
+
 def _city_supply_distribution_options(
     source_rows: list[tuple[str, dict[str, Any]]],
     places: dict[str, dict[str, Any]],
@@ -2175,6 +2328,15 @@ def _derive_hotseat_contract(
         bundle_manifest,
         root=root,
     )
+    opening_rail_terminal = _derive_opening_rail_terminal(
+        selection,
+        scenario_record,
+        source_document,
+        source_bytes,
+        first["source"],
+        bundle_manifest,
+        root=root,
+    )
     reserve_candidates = _derive_conditional_opening_reserve_candidates(
         selection,
         source_document,
@@ -2220,6 +2382,8 @@ def _derive_hotseat_contract(
             "start_eligible": False,
         },
     }
+    if opening_rail_terminal is not None:
+        body["opening_rail_terminal"] = opening_rail_terminal
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
@@ -2235,7 +2399,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    legacy_base = _legacy_hotseat_v10_without_dummy_supply_groups(expected)
+    legacy_without_rail = _legacy_hotseat_v10_without_opening_rail_terminal(expected)
+    if contract == legacy_without_rail:
+        return legacy_without_rail["contract_sha256"]
+    legacy_base = _legacy_hotseat_v10_without_dummy_supply_groups(legacy_without_rail)
     if contract == legacy_base:
         return legacy_base["contract_sha256"]
     legacy_before_alexandria = (
@@ -2310,6 +2477,25 @@ def verify_hotseat_contract(
     )
 
 
+def _legacy_hotseat_v10_without_opening_rail_terminal(
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """Preserve v10 saves created before the operational terminal projection."""
+    if (
+        current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v10")
+    legacy = copy.deepcopy(
+        {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    legacy.pop("opening_rail_terminal", None)
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
 def _legacy_hotseat_v10_without_dummy_supply_groups(
     current: dict[str, Any],
 ) -> dict[str, Any]:
@@ -2324,6 +2510,7 @@ def _legacy_hotseat_v10_without_dummy_supply_groups(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
     legacy.pop("opening_dummy_supply_groups", None)
+    legacy.pop("opening_rail_terminal", None)
     legacy["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(legacy)
     )
@@ -2341,6 +2528,7 @@ def _legacy_hotseat_v10_supply_contract(current: dict[str, Any]) -> dict[str, An
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
     legacy.pop("opening_dummy_supply_groups", None)
+    legacy.pop("opening_rail_terminal", None)
     legacy["initial_supply_state_schema_version"] = (
         LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
     )
@@ -2364,6 +2552,7 @@ def _legacy_hotseat_v10_player_supply_groups_contract(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
     legacy.pop("opening_dummy_supply_groups", None)
+    legacy.pop("opening_rail_terminal", None)
     group_projection = legacy.get("player_supply_groups")
     if not isinstance(group_projection, dict):
         raise SetupContractError("current player supply group projection is absent")
@@ -2416,6 +2605,7 @@ def _legacy_hotseat_v10_before_alexandria_supply_group_contract(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
     legacy.pop("opening_dummy_supply_groups", None)
+    legacy.pop("opening_rail_terminal", None)
     group_projection = legacy.get("player_supply_groups")
     if not isinstance(group_projection, dict):
         raise SetupContractError("current player supply group projection is absent")
@@ -2459,6 +2649,7 @@ def _legacy_hotseat_v10_player_supply_contract(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
     legacy.pop("opening_dummy_supply_groups", None)
+    legacy.pop("opening_rail_terminal", None)
     legacy["initial_supply_state_schema_version"] = (
         LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
     )
@@ -2481,6 +2672,7 @@ def _legacy_hotseat_v10_named_supply_contract(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
     legacy.pop("opening_dummy_supply_groups", None)
+    legacy.pop("opening_rail_terminal", None)
     legacy["initial_supply_state_schema_version"] = 3
     legacy["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(legacy)
@@ -2501,6 +2693,7 @@ def _legacy_hotseat_v10_tripoli_supply_contract(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
     legacy.pop("opening_dummy_supply_groups", None)
+    legacy.pop("opening_rail_terminal", None)
     legacy["initial_supply_state_schema_version"] = (
         LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION
     )
@@ -2518,6 +2711,7 @@ def _legacy_hotseat_v10_without_player_supply_groups(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
     legacy.pop("opening_dummy_supply_groups", None)
+    legacy.pop("opening_rail_terminal", None)
     legacy["initial_supply_state_schema_version"] = (
         LEGACY_HOTSEAT_V10_INITIAL_SUPPLY_STATE_SCHEMA_VERSION
     )
@@ -2539,6 +2733,7 @@ def _legacy_hotseat_v9_contract(current: dict[str, Any]) -> dict[str, Any]:
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
     legacy.pop("opening_dummy_supply_groups", None)
+    legacy.pop("opening_rail_terminal", None)
     legacy.pop("player_supply_groups", None)
     for groups in legacy.get("fixed_groups", {}).get("by_side", {}).values():
         for group in groups:
@@ -2643,6 +2838,9 @@ def _hotseat_fixed_hex_ids(contract: dict[str, Any]) -> list[str]:
         if not isinstance(options, list):
             raise SetupContractError("player supply choice has no map options")
         locations.update(options)
+    terminal = contract.get("opening_rail_terminal")
+    if isinstance(terminal, dict):
+        locations.add(terminal.get("hex_id"))
     if any(
         not isinstance(location, str) or HEX_ID.fullmatch(location) is None
         for location in locations
@@ -5678,7 +5876,12 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
-                legacy_base = _legacy_hotseat_v10_without_dummy_supply_groups(computed)
+                legacy_without_rail = _legacy_hotseat_v10_without_opening_rail_terminal(
+                    computed
+                )
+                legacy_base = _legacy_hotseat_v10_without_dummy_supply_groups(
+                    legacy_without_rail
+                )
                 legacy_before_alexandria = (
                     _legacy_hotseat_v10_before_alexandria_supply_group_contract(
                         legacy_base
@@ -5728,7 +5931,9 @@ def main(argv: list[str] | None = None) -> int:
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_base:
+                if submitted == legacy_without_rail:
+                    verified = legacy_without_rail
+                elif submitted == legacy_base:
                     verified = legacy_base
                 elif submitted == legacy_before_alexandria:
                     verified = legacy_before_alexandria

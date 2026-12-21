@@ -220,13 +220,16 @@ export function HotseatSideView() {
   const pendingTruckSplits = snapshot
     ? snapshot.own.first_line_truck_splits?.filter((split) => split.recorded_value === null) ?? []
     : [];
-  const playerSupplyGroups = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11"
+  const playerSupplyGroups = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12"
     ? snapshot.own.player_supply_groups
     : [];
-  const hasV10View = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11";
-  const openingDummyGroups = snapshot?.schema === "cna-local-hotseat-view/v11"
+  const hasV10View = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12";
+  const openingDummyGroups = snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12"
     ? snapshot.own.opening_dummy_supply_groups
     : [];
+  const openingRailTerminal = snapshot?.schema === "cna-local-hotseat-view/v12"
+    ? snapshot.own.opening_rail_terminal
+    : null;
   const fixedGroups = snapshot
     ? snapshot.own.fixed_groups.map((group) => ({ ...group, recorded: confirmedGroupIds.has(group.id) }))
     : [];
@@ -427,6 +430,18 @@ export function HotseatSideView() {
                         <span>{headquarters.characteristics.assignment_note}</span>
                       </li>
                     ))}
+                  </ul>
+                </>
+              )}
+              {openingRailTerminal && (
+                <>
+                  <h4>Verified opening rail terminus</h4>
+                  <ul className="hotseat-view-list">
+                    <li>
+                      <strong>{openingRailTerminal.place_name} · {openingRailTerminal.hex_id}</strong>
+                      <span>The scenario identifies this as the railway’s operational end ({openingRailTerminal.rule_reference}).</span>
+                      <span>This is a fixed setup fact; no rail route or movement is shown.</span>
+                    </li>
                   </ul>
                 </>
               )}

@@ -1816,6 +1816,7 @@ def test_hotseat_initial_supply_v5_resolves_fixed_axis_cities_tripoli_box_and_c0
 
     legacy_v4 = copy.deepcopy(contract)
     legacy_v4.pop("opening_dummy_supply_groups")
+    legacy_v4.pop("opening_rail_terminal")
     legacy_v4["initial_supply_state_schema_version"] = (
         setup_contract.LEGACY_HOTSEAT_V10_TRIPOLI_SUPPLY_STATE_SCHEMA_VERSION
     )

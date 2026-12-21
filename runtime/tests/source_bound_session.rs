@@ -3981,12 +3981,42 @@ fn compiled_hotseat_records_and_reopens_three_nonspendable_dummy_markers_after_r
             "R-128"
         ])
     );
+    let rail_terminal = &contract["opening_rail_terminal"];
+    assert_eq!(
+        rail_terminal["kind"],
+        "source-defined-operational-rail-terminal"
+    );
+    assert_eq!(rail_terminal["status"], "operational");
+    assert_eq!(rail_terminal["place_id"], "mersa-matruh");
+    assert_eq!(rail_terminal["place_name"], "Mersa Matruh");
+    assert_eq!(rail_terminal["hex_id"], "D3714");
+    assert_eq!(
+        rail_terminal["source_pointer"],
+        "/construction/railroad_ends"
+    );
+    assert_eq!(rail_terminal["rule_reference"], "CNA1979:60.7");
+    assert_eq!(
+        rail_terminal["source"]["rule_path"],
+        "rules/scenarios/10-the-italians.md"
+    );
+    for field in [
+        "scenario_sha256",
+        "rule_sha256",
+        "map_sha256",
+        "places_sha256",
+    ] {
+        assert!(rail_terminal["source"][field].as_str().unwrap().len() == 64);
+    }
 
     let mut previous_contract = contract.clone();
     previous_contract
         .as_object_mut()
         .expect("prior hotseat contract is an object")
         .remove("opening_dummy_supply_groups");
+    previous_contract
+        .as_object_mut()
+        .expect("prior hotseat contract is an object")
+        .remove("opening_rail_terminal");
     refresh_hotseat_contract_digest(&mut previous_contract);
     let previous_contract_path = temporary.path().join("previous-v10-hotseat.json");
     fs::write(
@@ -4041,6 +4071,7 @@ fn compiled_hotseat_records_and_reopens_three_nonspendable_dummy_markers_after_r
             .get("opening_dummy_supply_groups")
             .is_none()
     );
+    assert!(previous_view["own"].get("opening_rail_terminal").is_none());
     assert!(!previous_view.to_string().contains(dummy_id));
 
     let save_dir = temporary.path().join("dummy-supply-opening");
@@ -4053,6 +4084,32 @@ fn compiled_hotseat_records_and_reopens_three_nonspendable_dummy_markers_after_r
     );
     assert_success(&initialized, "initialize source-bound dummy setup");
     let initial_bytes = capture_tree(&save_dir).expect("capture empty starting setup");
+
+    let mut changed_terminal = contract.clone();
+    changed_terminal["opening_rail_terminal"]["hex_id"] = json!("D3715");
+    refresh_hotseat_contract_digest(&mut changed_terminal);
+    let changed_contract_path = temporary.path().join("changed-rail-terminal-contract.json");
+    fs::write(
+        &changed_contract_path,
+        serde_json::to_vec_pretty(&changed_terminal).expect("encode changed rail terminal"),
+    )
+    .expect("write changed rail terminal contract");
+    let changed_terminal_reopen = invoke_hotseat(
+        &save_dir,
+        &changed_contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_failure_contains(
+        &changed_terminal_reopen,
+        "source-bound hotseat verification failed",
+    );
+    assert_eq!(
+        capture_tree(&save_dir).unwrap(),
+        initial_bytes,
+        "a changed rail terminal must not rewrite the saved setup"
+    );
     let initial_view = invoke_hotseat(
         &save_dir,
         &contract_path,
@@ -4063,7 +4120,15 @@ fn compiled_hotseat_records_and_reopens_three_nonspendable_dummy_markers_after_r
     assert_success(&initial_view, "show pending dummy group to its owner");
     let initial_view =
         validate_client_hotseat_view(root, &String::from_utf8_lossy(&initial_view.stdout), "cw");
-    assert_eq!(initial_view["schema"], "cna-local-hotseat-view/v11");
+    assert_eq!(initial_view["schema"], "cna-local-hotseat-view/v12");
+    assert_eq!(
+        initial_view["own"]["opening_rail_terminal"]["hex_id"],
+        "D3714"
+    );
+    assert_eq!(
+        initial_view["own"]["opening_rail_terminal"]["rule_reference"],
+        "CNA1979:60.7"
+    );
     assert_eq!(
         initial_view["own"]["initial_supplies"]
             .as_array()
@@ -4362,6 +4427,11 @@ fn compiled_hotseat_records_and_reopens_three_nonspendable_dummy_markers_after_r
     let owner_view =
         validate_client_hotseat_view(root, &String::from_utf8_lossy(&owner_view.stdout), "cw");
     let recorded_dummy = &owner_view["own"]["opening_dummy_supply_groups"][0];
+    assert_eq!(owner_view["schema"], "cna-local-hotseat-view/v12");
+    assert_eq!(
+        owner_view["own"]["opening_rail_terminal"]["hex_id"],
+        "D3714"
+    );
     assert_eq!(recorded_dummy["recorded_value"], "D3613");
     assert_eq!(recorded_dummy["location_options"], json!([]));
     assert_eq!(recorded_dummy["marker_ids"].as_array().unwrap().len(), 3);
@@ -4396,6 +4466,7 @@ fn compiled_hotseat_records_and_reopens_three_nonspendable_dummy_markers_after_r
     );
     let axis_view: Value = serde_json::from_slice(&axis_view.stdout).unwrap();
     assert_eq!(axis_view["own"]["opening_dummy_supply_groups"], json!([]));
+    assert_eq!(axis_view["own"]["opening_rail_terminal"]["hex_id"], "D3714");
     assert!(!axis_view.to_string().contains(dummy_id));
     assert!(!axis_view.to_string().contains("D3613"));
     assert_eq!(owner_view["start_eligible"], false);
@@ -6488,31 +6559,35 @@ fn assert_hotseat_side_view(
         .map(str::to_owned)
         .collect()
     );
-    assert_eq!(view["schema"].as_str(), Some("cna-local-hotseat-view/v11"));
+    assert_eq!(
+        view["schema"].as_str(),
+        Some(expected_hotseat_view_schema(contract))
+    );
     assert_eq!(view["viewer_side"].as_str(), Some(viewer_side));
     assert_eq!(view["phase"].as_str(), Some("session.setup"));
-    assert_eq!(
-        object_keys(&view["own"]),
-        [
-            "required",
-            "recorded",
-            "requirements",
-            "fixed_groups",
-            "initial_units",
-            "initial_supplies",
-            "conditional_opening_reserve_candidates",
-            "first_line_truck_splits",
-            "setup_coverage",
-            "readiness_reasons",
-            "opening_headquarters",
-            "scheduled_opening_arrivals",
-            "player_supply_groups",
-            "opening_dummy_supply_groups"
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
-    );
+    let mut expected_own_keys = [
+        "required",
+        "recorded",
+        "requirements",
+        "fixed_groups",
+        "initial_units",
+        "initial_supplies",
+        "conditional_opening_reserve_candidates",
+        "first_line_truck_splits",
+        "setup_coverage",
+        "readiness_reasons",
+        "opening_headquarters",
+        "scheduled_opening_arrivals",
+        "player_supply_groups",
+        "opening_dummy_supply_groups",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<std::collections::BTreeSet<_>>();
+    if contract.get("opening_rail_terminal").is_some() {
+        expected_own_keys.insert("opening_rail_terminal".to_owned());
+    }
+    assert_eq!(object_keys(&view["own"]), expected_own_keys);
     assert_eq!(
         object_keys(&view["opponent_readiness"]),
         ["required", "recorded", "complete"]
@@ -7813,6 +7888,9 @@ fn refresh_hotseat_contract_digest(contract: &mut Value) {
 }
 
 fn expected_hotseat_view_schema(contract: &Value) -> &'static str {
+    if contract.get("opening_rail_terminal").is_some() {
+        return "cna-local-hotseat-view/v12";
+    }
     let has_dummy_supply_groups = contract
         .get("opening_dummy_supply_groups")
         .and_then(|projection| projection.get("groups"))

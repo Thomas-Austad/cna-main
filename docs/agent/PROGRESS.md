@@ -1,5 +1,12 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-21 (P07-01/#86 opening rail terminal fact)
+
+- Baseline public `main`: `4e0bb15d105836591587b7847faf6dc1168e2484`, matched `origin/main` before edits. For Graziani's Offensive Land-only, the directly authored `construction.railroad_ends` field pins D3714; §60.7 identifies Mersa Matruh (D3714) as the railway's end. The bundle-bound map and place catalogs resolve D3714 uniquely to Mersa Matruh (Map D, clear terrain, village).
+- The compiled partial hotseat contract carries this fixed operational endpoint with scenario/rule/map/place source hashes. The v12 owner-view projection exposes it as a setup fact; the local view labels it separately from unit placements and expressly does not display a route or movement. Prior v10 contracts without the optional fact still reopen without acquiring it. Start remains blocked; no railway route, capacity, construction, movement, or full setup is implemented.
+- Focused Python contract tests passed **32**; compiled source-bound save/reopen integration passed **1**, including actual contract derivation, owner views, old v10 replay without the new fact, and tampered D3715 rejection without save mutation. Client view tests passed **17** and client build passed on Node 24.22.3 (repository asks for Node 26.14.0; exact hosted CI remains required). Ruff, repository provenance/trace/rights checks and final Rust format/Clippy checks are recorded in the evidence file.
+- Evidence: `docs/evidence/P07-01-opening-rail-terminus-2026-12-21.md`. The contract and setup remain partial; #86 remains open.
+
 ## Current checkpoint — 2026-12-20 (P07-02/#86 Axis El Qaqa opening stock)
 
 - Recovered the existing checkout at public baseline `245db09b045c9b8f0c0f2fe85f16b67f9c06025e`; `origin/main` matched before edits. The exact Land-only scenario replacement row `/abstractions/air_and_logistics/replaces/axis/supply/7` specifies one regular supply unit at C0716 with 20 ammo and 6 fuel. The pinned place/map catalogs identify C0716 as El Qaqa, an oasis on clear Map C terrain. Under §32.11 the normal non-major-city limit is three; the resolver accounts for other directly fixed regular supply rows at that hex and refuses the row if the total exceeds three.

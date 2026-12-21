@@ -145,6 +145,7 @@ pub struct VerifiedSetupHotseat {
     first_line_truck_splits: Vec<VerifiedFirstLineTruckSplit>,
     player_supply_groups: Vec<VerifiedPlayerSupplyGroup>,
     opening_dummy_supply_groups: Vec<VerifiedOpeningDummySupplyGroup>,
+    opening_rail_terminal: Option<VerifiedOpeningRailTerminal>,
     opening_headquarters: Vec<VerifiedOpeningHeadquarters>,
     scheduled_opening_arrivals: Vec<VerifiedScheduledOpeningArrival>,
     opening_initiative: Option<VerifiedOpeningInitiative>,
@@ -829,6 +830,10 @@ impl VerifiedSetupHotseat {
         &self.opening_dummy_supply_groups
     }
 
+    pub fn opening_rail_terminal(&self) -> Option<&VerifiedOpeningRailTerminal> {
+        self.opening_rail_terminal.as_ref()
+    }
+
     pub fn has_opening_dummy_supply_group_requirement(&self, requirement_id: &str) -> bool {
         self.opening_dummy_supply_groups
             .iter()
@@ -1181,8 +1186,64 @@ struct HotseatContractDocument {
     player_supply_groups: Option<HotseatPlayerSupplyGroups>,
     #[serde(default)]
     opening_dummy_supply_groups: Option<HotseatOpeningDummySupplyGroups>,
+    #[serde(default)]
+    opening_rail_terminal: Option<HotseatOpeningRailTerminalDocument>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningRailTerminalDocument {
+    schema_version: u64,
+    kind: String,
+    status: String,
+    place_id: String,
+    place_name: String,
+    hex_id: String,
+    source_pointer: String,
+    rule_reference: String,
+    source: HotseatOpeningRailTerminalSourceDocument,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatOpeningRailTerminalSourceDocument {
+    scenario_path: String,
+    scenario_sha256: String,
+    rule_path: String,
+    rule_sha256: String,
+    map_path: String,
+    map_sha256: String,
+    places_path: String,
+    places_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedOpeningRailTerminal {
+    pub schema_version: u64,
+    pub kind: String,
+    pub status: String,
+    pub place_id: String,
+    pub place_name: String,
+    pub hex_id: String,
+    pub source_pointer: String,
+    pub rule_reference: String,
+    pub source: VerifiedOpeningRailTerminalSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedOpeningRailTerminalSource {
+    pub scenario_path: String,
+    pub scenario_sha256: String,
+    pub rule_path: String,
+    pub rule_sha256: String,
+    pub map_path: String,
+    pub map_sha256: String,
+    pub places_path: String,
+    pub places_sha256: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2619,6 +2680,9 @@ fn validate_hotseat_map_resolution(
     for group in &contract.opening_dummy_supply_groups {
         expected_ids.extend(group.location_options.iter().cloned());
     }
+    if let Some(terminal) = &contract.opening_rail_terminal {
+        expected_ids.insert(terminal.hex_id.clone());
+    }
     expected_ids.extend(
         supplies
             .units
@@ -3390,6 +3454,16 @@ fn validate_hotseat_contract_document(
         None => Vec::new(),
         _ => return Err("opening dummy supply groups do not match the hotseat schema".to_owned()),
     };
+    let opening_rail_terminal = match parsed.opening_rail_terminal {
+        Some(terminal) if is_current => Some(validate_opening_rail_terminal(
+            terminal,
+            scenario_id,
+            mode,
+            &parsed.source,
+        )?),
+        None => None,
+        _ => return Err("opening rail terminal does not match the hotseat schema".to_owned()),
+    };
 
     let digest = &parsed.contract_sha256;
     if !is_lower_hex(digest, 64) {
@@ -3425,6 +3499,7 @@ fn validate_hotseat_contract_document(
         first_line_truck_splits,
         player_supply_groups,
         opening_dummy_supply_groups,
+        opening_rail_terminal,
         opening_headquarters,
         scheduled_opening_arrivals: Vec::new(),
         opening_initiative: None,
@@ -3802,6 +3877,55 @@ fn validate_opening_dummy_supply_groups(
         });
     }
     Ok(result)
+}
+
+fn validate_opening_rail_terminal(
+    document: HotseatOpeningRailTerminalDocument,
+    scenario_id: &str,
+    mode: &str,
+    scenario_source: &SelectionContractSource,
+) -> Result<VerifiedOpeningRailTerminal, String> {
+    if scenario_id != "scenario:grazianis-offensive"
+        || mode != "land-only"
+        || document.schema_version != 1
+        || document.kind != "source-defined-operational-rail-terminal"
+        || document.status != "operational"
+        || document.place_id != "mersa-matruh"
+        || document.place_name != "Mersa Matruh"
+        || document.hex_id != "D3714"
+        || document.source_pointer != "/construction/railroad_ends"
+        || document.rule_reference != "CNA1979:60.7"
+        || document.source.scenario_path != scenario_source.path
+        || document.source.scenario_sha256 != scenario_source.sha256
+        || document.source.rule_path != "rules/scenarios/10-the-italians.md"
+        || document.source.map_path != "data/map/hexes.json"
+        || document.source.places_path != "data/map/places.json"
+        || !is_lower_hex(&document.source.rule_sha256, 64)
+        || !is_lower_hex(&document.source.map_sha256, 64)
+        || !is_lower_hex(&document.source.places_sha256, 64)
+    {
+        return Err("opening rail terminal differs from its pinned source identity".to_owned());
+    }
+    Ok(VerifiedOpeningRailTerminal {
+        schema_version: document.schema_version,
+        kind: document.kind,
+        status: document.status,
+        place_id: document.place_id,
+        place_name: document.place_name,
+        hex_id: document.hex_id,
+        source_pointer: document.source_pointer,
+        rule_reference: document.rule_reference,
+        source: VerifiedOpeningRailTerminalSource {
+            scenario_path: document.source.scenario_path,
+            scenario_sha256: document.source.scenario_sha256,
+            rule_path: document.source.rule_path,
+            rule_sha256: document.source.rule_sha256,
+            map_path: document.source.map_path,
+            map_sha256: document.source.map_sha256,
+            places_path: document.source.places_path,
+            places_sha256: document.source.places_sha256,
+        },
+    })
 }
 
 pub(crate) fn cairo_supply_distribution_options() -> Vec<String> {

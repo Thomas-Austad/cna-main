@@ -24,8 +24,9 @@ use crate::phase_command::{
 };
 use crate::source_setup_contract::{
     PrintedCell, VerifiedConditionalOpeningReserveCandidate, VerifiedInitialSupply,
-    VerifiedInitialUnit, VerifiedSetupContract, VerifiedSetupHotseat, VerifiedSetupSelection,
-    alexandria_supply_distribution_options, cairo_supply_distribution_options,
+    VerifiedInitialUnit, VerifiedOpeningRailTerminal, VerifiedSetupContract, VerifiedSetupHotseat,
+    VerifiedSetupSelection, alexandria_supply_distribution_options,
+    cairo_supply_distribution_options,
 };
 use crate::{DurableCommandError, DurableEventStore, DurableTransactionReceipt};
 
@@ -1032,6 +1033,8 @@ pub struct LocalHotseatOwnState {
     pub player_supply_groups: Vec<LocalHotseatPlayerSupplyGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_dummy_supply_groups: Option<Vec<LocalHotseatOpeningDummySupplyGroup>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_rail_terminal: Option<VerifiedOpeningRailTerminal>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -2014,10 +2017,13 @@ impl SessionState {
                 })
                 .collect(),
             scheduled_opening_arrivals,
+            opening_rail_terminal: contract.opening_rail_terminal().cloned(),
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
-            schema: if contract.opening_dummy_supply_groups().is_empty() {
+            schema: if contract.opening_rail_terminal().is_some() {
+                "cna-local-hotseat-view/v12"
+            } else if contract.opening_dummy_supply_groups().is_empty() {
                 "cna-local-hotseat-view/v10"
             } else {
                 "cna-local-hotseat-view/v11"
@@ -3779,6 +3785,8 @@ fn validate_hotseat_setup_contract(
         && object.contains_key("player_supply_groups");
     let is_current_with_dummy_groups =
         is_current && object.contains_key("opening_dummy_supply_groups");
+    let is_current_with_rail_terminal =
+        is_current_with_dummy_groups && object.contains_key("opening_rail_terminal");
     let legacy_keys = [
         "schema_version",
         "contract_kind",
@@ -3914,8 +3922,32 @@ fn validate_hotseat_setup_contract(
         "coverage",
         "contract_sha256",
     ];
+    let v12_keys = [
+        "schema_version",
+        "contract_kind",
+        "selection",
+        "mode_authority",
+        "content_bundle",
+        "source",
+        "side_inputs",
+        "fixed_groups",
+        "initial_unit_state_schema_version",
+        "initial_supply_state_schema_version",
+        "conditional_opening_reserve_candidates",
+        "first_line_truck_splits",
+        "opening_headquarters",
+        "player_supply_groups",
+        "opening_dummy_supply_groups",
+        "opening_rail_terminal",
+        "coverage",
+        "contract_sha256",
+    ];
     let expected_keys: &[&str] = if is_current_with_dummy_groups {
-        &v11_keys
+        if is_current_with_rail_terminal {
+            &v12_keys
+        } else {
+            &v11_keys
+        }
     } else if is_current || is_v10_legacy_player_supply_groups {
         &v10_keys
     } else if is_v10_legacy || is_v9_legacy {

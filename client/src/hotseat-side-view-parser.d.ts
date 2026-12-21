@@ -346,6 +346,42 @@ export type HotseatSideView =
         player_supply_groups: NonNullable<HotseatSideViewBase["own"]["player_supply_groups"]>;
         opening_dummy_supply_groups: NonNullable<HotseatSideViewBase["own"]["opening_dummy_supply_groups"]>;
       };
+    })
+  | (HotseatSideViewBase & {
+      schema: "cna-local-hotseat-view/v12";
+      session_binding: HotseatSessionBinding;
+      own: HotseatSideViewBase["own"] & {
+        fixed_groups: NonNullable<HotseatSideViewBase["own"]["fixed_groups"]>;
+        initial_supplies: NonNullable<HotseatSideViewBase["own"]["initial_supplies"]>;
+        conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
+        first_line_truck_splits: NonNullable<HotseatSideViewBase["own"]["first_line_truck_splits"]>;
+        setup_coverage: NonNullable<HotseatSideViewBase["own"]["setup_coverage"]>;
+        readiness_reasons: NonNullable<HotseatSideViewBase["own"]["readiness_reasons"]>;
+        opening_headquarters: NonNullable<HotseatSideViewBase["own"]["opening_headquarters"]>;
+        scheduled_opening_arrivals: NonNullable<HotseatSideViewBase["own"]["scheduled_opening_arrivals"]>;
+        player_supply_groups: NonNullable<HotseatSideViewBase["own"]["player_supply_groups"]>;
+        opening_dummy_supply_groups: NonNullable<HotseatSideViewBase["own"]["opening_dummy_supply_groups"]>;
+        opening_rail_terminal: {
+          schema_version: 1;
+          kind: "source-defined-operational-rail-terminal";
+          status: "operational";
+          place_id: "mersa-matruh";
+          place_name: "Mersa Matruh";
+          hex_id: "D3714";
+          source_pointer: "/construction/railroad_ends";
+          rule_reference: "CNA1979:60.7";
+          source: {
+            scenario_path: string;
+            scenario_sha256: string;
+            rule_path: string;
+            rule_sha256: string;
+            map_path: string;
+            map_sha256: string;
+            places_path: string;
+            places_sha256: string;
+          };
+        };
+      };
     });
 
 export function parseHotseatSideView(value: unknown, requestedSide: HotseatSide): HotseatSideView;
