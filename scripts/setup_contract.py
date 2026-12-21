@@ -40,6 +40,7 @@ TOOLS_DIR = Path(__file__).resolve().parents[1] / "vendor/cna/tools"
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 import map_build
+import map_geom
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_SCHEMA_VERSION = 1
@@ -97,6 +98,8 @@ SCENARIO_ID = re.compile(r"^scenario:[a-z0-9][a-z0-9-]*$")
 SIDES = frozenset({"axis", "cw"})
 MAP_HEXES_PATH = "data/map/hexes.json"
 MAP_PLACES_PATH = "data/map/places.json"
+MAP_REGIONS_PATH = "data/map/regions.json"
+MAP_SHEETS_PATH = "data/map/sheets.json"
 MAP_RESERVE_RULE = re.compile(
     r"(?P<points>Two) TOE strength points of "
     r"(?P<equipment>[A-Za-z0-9-]+(?: [A-Za-z0-9-]+)*) "
@@ -1468,81 +1471,418 @@ def _derive_player_supply_group_placements(
         city_name="Cairo",
     )
 
+    axis_dump1_group = _derive_axis_dump1_supply_group(
+        selection,
+        source_document,
+        scenario_source,
+        bundle_manifest,
+        root=root,
+    )
+    groups = [
+        {
+            "requirement_id": "setup.cw.supply.replaces.2.together-location",
+            "owner": "cw",
+            "source_pointer": target_pointer,
+            "count": row["count"],
+            "ammo_points": row["ammo"],
+            "fuel_points": row["fuel"],
+            "placement": {
+                "sheets": ["D"],
+                "west_of": "D3714",
+                "together": True,
+            },
+            "location_options": candidate_ids,
+            "distribution_options": [],
+            "source": {
+                "scenario_path": scenario_path,
+                "scenario_sha256": scenario_record["sha256"],
+                "map_path": MAP_HEXES_PATH,
+                "map_sha256": map_record["sha256"],
+                "rule_references": ["CNA1979:59.2", "CNA1979:32.11", "R-189"],
+            },
+        },
+        {
+            "requirement_id": "setup.cw.supply.adds.0.alexandria-distribution",
+            "owner": "cw",
+            "source_pointer": alexandria_target_pointer,
+            "count": alexandria_row["count"],
+            "ammo_points": alexandria_row["ammo"],
+            "fuel_points": alexandria_row["fuel"],
+            "placement": {"hexes": alexandria_cells},
+            "location_options": alexandria_cells,
+            "distribution_options": alexandria_distribution_options,
+            "source": {
+                "scenario_path": scenario_path,
+                "scenario_sha256": scenario_record["sha256"],
+                "map_path": MAP_HEXES_PATH,
+                "map_sha256": map_record["sha256"],
+                "rule_references": [
+                    "CNA1979:60.92",
+                    "CNA1979:59.2",
+                    "CNA1979:32.11",
+                    "R-189",
+                ],
+            },
+        },
+        {
+            "requirement_id": "setup.cw.supply.adds.1.cairo-distribution",
+            "owner": "cw",
+            "source_pointer": cairo_target_pointer,
+            "count": cairo_row["count"],
+            "ammo_points": cairo_row["ammo"],
+            "fuel_points": cairo_row["fuel"],
+            "placement": {"place": "cairo"},
+            "location_options": cairo_cells,
+            "distribution_options": distribution_options,
+            "source": {
+                "scenario_path": scenario_path,
+                "scenario_sha256": scenario_record["sha256"],
+                "map_path": MAP_HEXES_PATH,
+                "map_sha256": map_record["sha256"],
+                "rule_references": [
+                    "CNA1979:60.92",
+                    "CNA1979:59.2",
+                    "CNA1979:32.11",
+                    "R-189",
+                ],
+            },
+        },
+    ]
+    if axis_dump1_group is not None:
+        groups.append(axis_dump1_group)
     return {
         "schema_version": HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION,
         "kind": HOTSEAT_PLAYER_SUPPLY_GROUP_KIND,
-        "groups": [
-            {
-                "requirement_id": "setup.cw.supply.replaces.2.together-location",
-                "owner": "cw",
-                "source_pointer": target_pointer,
-                "count": row["count"],
-                "ammo_points": row["ammo"],
-                "fuel_points": row["fuel"],
-                "placement": {
-                    "sheets": ["D"],
-                    "west_of": "D3714",
-                    "together": True,
-                },
-                "location_options": candidate_ids,
-                "distribution_options": [],
-                "source": {
-                    "scenario_path": scenario_path,
-                    "scenario_sha256": scenario_record["sha256"],
-                    "map_path": MAP_HEXES_PATH,
-                    "map_sha256": map_record["sha256"],
-                    "rule_references": ["CNA1979:59.2", "CNA1979:32.11", "R-189"],
-                },
-            },
-            {
-                "requirement_id": "setup.cw.supply.adds.0.alexandria-distribution",
-                "owner": "cw",
-                "source_pointer": alexandria_target_pointer,
-                "count": alexandria_row["count"],
-                "ammo_points": alexandria_row["ammo"],
-                "fuel_points": alexandria_row["fuel"],
-                "placement": {"hexes": alexandria_cells},
-                "location_options": alexandria_cells,
-                "distribution_options": alexandria_distribution_options,
-                "source": {
-                    "scenario_path": scenario_path,
-                    "scenario_sha256": scenario_record["sha256"],
-                    "map_path": MAP_HEXES_PATH,
-                    "map_sha256": map_record["sha256"],
-                    "rule_references": [
-                        "CNA1979:60.92",
-                        "CNA1979:59.2",
-                        "CNA1979:32.11",
-                        "R-189",
-                    ],
-                },
-            },
-            {
-                "requirement_id": "setup.cw.supply.adds.1.cairo-distribution",
-                "owner": "cw",
-                "source_pointer": cairo_target_pointer,
-                "count": cairo_row["count"],
-                "ammo_points": cairo_row["ammo"],
-                "fuel_points": cairo_row["fuel"],
-                "placement": {"place": "cairo"},
-                "location_options": cairo_cells,
-                "distribution_options": distribution_options,
-                "source": {
-                    "scenario_path": scenario_path,
-                    "scenario_sha256": scenario_record["sha256"],
-                    "map_path": MAP_HEXES_PATH,
-                    "map_sha256": map_record["sha256"],
-                    "rule_references": [
-                        "CNA1979:60.92",
-                        "CNA1979:59.2",
-                        "CNA1979:32.11",
-                        "R-189",
-                    ],
-                },
-            },
-        ],
+        "groups": groups,
         "complete": False,
         "start_eligible": False,
+    }
+
+
+def _derive_axis_dump1_supply_group(
+    selection: HotseatSelection,
+    source_document: dict[str, Any],
+    scenario_source: dict[str, Any],
+    bundle_manifest: dict[str, Any],
+    *,
+    root: Path,
+) -> dict[str, Any] | None:
+    """Offer one verified safe cell for Axis's directly authored Dump 1.
+
+    This is deliberately a conservative subset. C0101 is checked against
+    every source-permitted Commonwealth opening cell using the seam-aware
+    map geometry; live supply occupancy is checked again on command apply.
+    """
+    if (
+        selection.scenario_id != "scenario:grazianis-offensive"
+        or selection.mode != "land-only"
+    ):
+        return None
+
+    abstraction = source_document.get("abstractions", {}).get("air_and_logistics")
+    replacements = (
+        abstraction.get("replaces") if isinstance(abstraction, dict) else None
+    )
+    axis = replacements.get("axis") if isinstance(replacements, dict) else None
+    axis_rows = axis.get("supply") if isinstance(axis, dict) else None
+    source_pointer = "/abstractions/air_and_logistics/replaces/axis/supply/5"
+    expected_placement = {
+        "sheets": ["C"],
+        "not_within": {"of": "enemy-unit", "hexes": 4},
+        "region": "libya",
+        "together": True,
+    }
+    if not isinstance(abstraction, dict) or "CNA1979:60.92" not in abstraction.get(
+        "sources", []
+    ):
+        raise SetupContractError("Graziani Land-only Axis supply source is absent")
+    if not isinstance(axis_rows, list) or len(axis_rows) <= 5:
+        # The v10 producer is also used by exact historical projections and
+        # by scoped synthetic fixtures that predate the Axis group.  Absence
+        # is not treated as an inferred row; the contract remains unextended.
+        return None
+    row = axis_rows[5]
+    if row != {
+        "placement": expected_placement,
+        "kind": "supply-unit",
+        "count": 3,
+        "ammo": 40,
+        "fuel": 50,
+        "notes": ["Dump 1."],
+    }:
+        raise SetupContractError("Axis Dump 1 differs from its pinned source row")
+
+    scenario_path = scenario_source.get("path")
+    scenario_sha256 = scenario_source.get("sha256")
+    if (
+        scenario_path != "data/scenarios/grazianis-offensive.json"
+        or not isinstance(scenario_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", scenario_sha256) is None
+    ):
+        raise SetupContractError("Axis Dump 1 has malformed scenario provenance")
+    scenario_bytes, scenario_record = _verified_bundle_bytes(
+        bundle_manifest, root, scenario_path, "Axis Dump 1 scenario"
+    )
+    if (
+        content_bundle._sha256(scenario_bytes) != scenario_sha256
+        or scenario_record.get("sha256") != scenario_sha256
+    ):
+        raise SetupContractError("Axis Dump 1 scenario differs from its bundle")
+
+    rule_path = "rules/scenarios/10-the-italians.md"
+    rule_bytes, _rule_record = _verified_bundle_bytes(
+        bundle_manifest, root, rule_path, "Axis Dump 1 placement rule"
+    )
+    rule_text = rule_bytes.decode("utf-8")
+    stacking_path = "rules/95-abstract-logistics-and-air.md"
+    stacking_bytes, _stacking_record = _verified_bundle_bytes(
+        bundle_manifest, root, stacking_path, "Axis Dump 1 supply capacity rule"
+    )
+    stacking_text = stacking_bytes.decode("utf-8")
+    setup_rule_path = "rules/50-stacking-and-zoc.md"
+    setup_rule_bytes, _setup_rule_record = _verified_bundle_bytes(
+        bundle_manifest, root, setup_rule_path, "Axis Dump 1 setup stacking rule"
+    )
+    setup_rule_text = setup_rule_bytes.decode("utf-8")
+    rule_text_normalized = " ".join(rule_text.split())
+    stacking_text_normalized = " ".join(stacking_text.split())
+    setup_rule_text_normalized = " ".join(setup_rule_text.split())
+    if (
+        "Two more real dumps and two dummies go anywhere in the Libyan part of map C that is more than four hexes from every Commonwealth unit."
+        not in rule_text_normalized
+        or "At most **five** may stand in a major city hex, **three** in any other hex"
+        not in stacking_text_normalized
+        or "Where the set-up lets the owner choose among hexes, he must choose within the ceiling"
+        not in setup_rule_text_normalized
+    ):
+        raise SetupContractError(
+            "Axis Dump 1 placement rules differ from their pinned text"
+        )
+
+    map_bytes, map_record = _verified_bundle_bytes(
+        bundle_manifest, root, MAP_HEXES_PATH, "Axis Dump 1 map"
+    )
+    places_bytes, _places_record = _verified_bundle_bytes(
+        bundle_manifest, root, MAP_PLACES_PATH, "Axis Dump 1 places"
+    )
+    regions_bytes, _regions_record = _verified_bundle_bytes(
+        bundle_manifest, root, MAP_REGIONS_PATH, "Axis Dump 1 regions"
+    )
+    sheets_bytes, _sheets_record = _verified_bundle_bytes(
+        bundle_manifest, root, MAP_SHEETS_PATH, "Axis Dump 1 sheet geometry"
+    )
+    map_document = _strict_json_bytes(map_bytes, "Axis Dump 1 map")
+    places_document = _strict_json_bytes(places_bytes, "Axis Dump 1 places")
+    regions_document = _strict_json_bytes(regions_bytes, "Axis Dump 1 regions")
+    sheets_document = _strict_json_bytes(sheets_bytes, "Axis Dump 1 sheet geometry")
+    hex_rows = map_document.get("hexes") if isinstance(map_document, dict) else None
+    place_rows = (
+        places_document.get("places") if isinstance(places_document, dict) else None
+    )
+    sheet_rows = (
+        sheets_document.get("sheets") if isinstance(sheets_document, dict) else None
+    )
+    if (
+        not isinstance(hex_rows, list)
+        or not isinstance(place_rows, list)
+        or not isinstance(sheet_rows, dict)
+        or not isinstance(regions_document, dict)
+    ):
+        raise SetupContractError("Axis Dump 1 map inputs are malformed")
+    hexes = {item.get("id"): item for item in hex_rows if isinstance(item, dict)}
+    places = {item.get("id"): item for item in place_rows if isinstance(item, dict)}
+    if len(hexes) != len(hex_rows) or len(places) != len(place_rows):
+        raise SetupContractError("Axis Dump 1 map inputs contain duplicate rows")
+
+    candidate_id = "C0101"
+    candidate = hexes.get(candidate_id)
+    if (
+        not isinstance(candidate, dict)
+        or candidate.get("id") != candidate_id
+        or candidate.get("sheet") != "C"
+        or not isinstance(candidate.get("terrain"), str)
+        or candidate.get("settlement") == "major-city"
+        or map_geom.country(candidate_id, regions_document) != "libya"
+    ):
+        raise SetupContractError(
+            "Axis Dump 1 candidate is not a verified ordinary Libyan hex"
+        )
+
+    def placement_cells(placement: Any, *, combat_group: bool) -> list[str]:
+        if not isinstance(placement, dict):
+            raise SetupContractError("Commonwealth opening placement is malformed")
+        if set(placement) == {"hexes"}:
+            locations = placement["hexes"]
+            if not isinstance(locations, list) or not locations:
+                raise SetupContractError("Commonwealth fixed hex list is malformed")
+            cells = list(locations)
+        elif set(placement) == {"place"}:
+            place_ids = placement["place"]
+            place_ids = place_ids if isinstance(place_ids, list) else [place_ids]
+            if not place_ids or any(
+                not isinstance(place_id, str) for place_id in place_ids
+            ):
+                raise SetupContractError("Commonwealth opening place list is malformed")
+            cells = []
+            for place_id in place_ids:
+                place = places.get(place_id)
+                if not isinstance(place, dict):
+                    raise SetupContractError(
+                        "Commonwealth opening place is absent from the map"
+                    )
+                place_cells = place.get("hexes", [place.get("hex")])
+                if not isinstance(place_cells, list) or not place_cells:
+                    raise SetupContractError(
+                        "Commonwealth opening place has no map cells"
+                    )
+                cells.extend(place_cells)
+        elif "sheets" in placement and set(placement) <= {
+            "sheets",
+            "west_of",
+            "together",
+        }:
+            sheet_ids = placement["sheets"]
+            if (
+                not isinstance(sheet_ids, list)
+                or not sheet_ids
+                or any(
+                    not isinstance(sheet, str) or sheet not in sheet_rows
+                    for sheet in sheet_ids
+                )
+            ):
+                raise SetupContractError("Commonwealth opening sheet list is malformed")
+            cells = [
+                location
+                for location, cell in hexes.items()
+                if isinstance(location, str) and cell.get("sheet") in sheet_ids
+            ]
+        elif set(placement) == {"box"} and not combat_group:
+            return []
+        else:
+            raise SetupContractError(
+                "Commonwealth opening placement form is unsupported"
+            )
+        if any(
+            not isinstance(location, str) or location not in hexes for location in cells
+        ):
+            raise SetupContractError(
+                "Commonwealth opening placement references an absent map cell"
+            )
+        return sorted(set(cells))
+
+    cw_side = source_document.get("sides", {}).get("cw")
+    deployments = cw_side.get("deployments") if isinstance(cw_side, dict) else None
+    if not isinstance(deployments, list):
+        raise SetupContractError("Commonwealth opening deployments are absent")
+    possible_commonwealth_cells: set[str] = set()
+    for deployment in deployments:
+        if not isinstance(deployment, dict):
+            raise SetupContractError("Commonwealth opening deployment is malformed")
+        members = deployment.get("units", [])
+        if not isinstance(members, list):
+            raise SetupContractError("Commonwealth opening unit list is malformed")
+        if not members:
+            continue
+        if any(
+            not isinstance(member, dict) or not isinstance(member.get("unit"), str)
+            for member in members
+        ):
+            raise SetupContractError("Commonwealth opening unit identity is malformed")
+        possible_commonwealth_cells.update(
+            placement_cells(deployment.get("placement"), combat_group=True)
+        )
+
+    for block_name in ("replaces", "adds"):
+        sides = abstraction.get(block_name, {})
+        if not isinstance(sides, dict):
+            raise SetupContractError("Commonwealth opening supply blocks are malformed")
+        cw = sides.get("cw")
+        rows = cw.get("supply") if isinstance(cw, dict) else []
+        if not isinstance(rows, list):
+            raise SetupContractError("Commonwealth opening supply rows are malformed")
+        for supply_row in rows:
+            if not isinstance(supply_row, dict):
+                raise SetupContractError("Commonwealth opening supply row is malformed")
+            if supply_row.get("kind") in {"supply-unit", "dummy-supply-unit"}:
+                possible_commonwealth_cells.update(
+                    placement_cells(supply_row.get("placement"), combat_group=False)
+                )
+
+    sheets = sheet_rows
+    if any(
+        map_geom.distance(candidate_id, location, sheets) <= 4
+        for location in possible_commonwealth_cells
+    ):
+        raise SetupContractError(
+            "Axis Dump 1 candidate is not beyond every Commonwealth opening location"
+        )
+
+    source_rows: list[tuple[str, dict[str, Any]]] = []
+    for block_name in ("replaces", "adds"):
+        sides = abstraction.get(block_name, {})
+        if not isinstance(sides, dict):
+            continue
+        for side, side_data in sides.items():
+            rows = side_data.get("supply", []) if isinstance(side_data, dict) else None
+            if not isinstance(rows, list):
+                raise SetupContractError("opening supply rows are malformed")
+            source_rows.extend(
+                (
+                    f"/abstractions/air_and_logistics/{block_name}/{side}/supply/{index}",
+                    source_row,
+                )
+                for index, source_row in enumerate(rows)
+                if isinstance(source_row, dict)
+            )
+    if sum(pointer == source_pointer for pointer, _source_row in source_rows) != 1:
+        raise SetupContractError("Axis Dump 1 source pointer is not unique")
+    for pointer, source_row in source_rows:
+        if pointer == source_pointer or source_row.get("kind") not in {
+            "supply-unit",
+            "dummy-supply-unit",
+        }:
+            continue
+        placement = source_row.get("placement")
+        if not isinstance(placement, dict):
+            raise SetupContractError("opening supply occupancy has malformed placement")
+        if set(placement) in ({"hexes"}, {"place"}):
+            if candidate_id in placement_cells(placement, combat_group=False):
+                raise SetupContractError(
+                    "Axis Dump 1 candidate overlaps fixed opening stock"
+                )
+        elif set(placement) == {"box"}:
+            continue
+        elif "sheets" in placement:
+            # A source-permitted choice is not initial occupancy; the compiled
+            # record path rechecks capacity against any earlier live choice.
+            continue
+        else:
+            raise SetupContractError(
+                "opening supply occupancy uses an unsupported locator"
+            )
+
+    return {
+        "requirement_id": "setup.axis.supply.replaces.5.dump1-location",
+        "owner": "axis",
+        "source_pointer": source_pointer,
+        "count": row["count"],
+        "ammo_points": row["ammo"],
+        "fuel_points": row["fuel"],
+        "placement": expected_placement,
+        "location_options": [candidate_id],
+        "distribution_options": [],
+        "source": {
+            "scenario_path": scenario_path,
+            "scenario_sha256": scenario_record["sha256"],
+            "map_path": MAP_HEXES_PATH,
+            "map_sha256": map_record["sha256"],
+            "rule_references": [
+                "CNA1979:60.92",
+                "CNA1979:59.2",
+                "CNA1979:32.11",
+                "R-189",
+            ],
+        },
     }
 
 
@@ -2399,7 +2739,12 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    legacy_without_rail = _legacy_hotseat_v10_without_opening_rail_terminal(expected)
+    legacy_before_axis_dump1 = _legacy_hotseat_v10_without_axis_dump1_group(expected)
+    if contract == legacy_before_axis_dump1:
+        return legacy_before_axis_dump1["contract_sha256"]
+    legacy_without_rail = _legacy_hotseat_v10_without_opening_rail_terminal(
+        legacy_before_axis_dump1
+    )
     if contract == legacy_without_rail:
         return legacy_without_rail["contract_sha256"]
     legacy_base = _legacy_hotseat_v10_without_dummy_supply_groups(legacy_without_rail)
@@ -2477,6 +2822,57 @@ def verify_hotseat_contract(
     )
 
 
+def _legacy_hotseat_v10_without_axis_dump1_group(
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """Preserve the v10 supply-group contract issued before Axis Dump 1."""
+    if (
+        current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v10")
+    legacy = copy.deepcopy(
+        {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    projection = legacy.get("player_supply_groups")
+    if not isinstance(projection, dict):
+        raise SetupContractError("current player supply group projection is absent")
+    groups = projection.get("groups")
+    if not isinstance(groups, list):
+        raise SetupContractError("current player supply group list is malformed")
+    axis_pointer = "/abstractions/air_and_logistics/replaces/axis/supply/5"
+    axis_groups = [
+        group
+        for group in groups
+        if isinstance(group, dict) and group.get("source_pointer") == axis_pointer
+    ]
+    prior_groups = [group for group in groups if group not in axis_groups]
+    selection = legacy.get("selection", {})
+    is_target = (
+        isinstance(selection, dict)
+        and selection.get("scenario_id") == "scenario:grazianis-offensive"
+        and selection.get("mode") == "land-only"
+    )
+    expected_current_count = 4 if is_target else 0
+    expected_prior_count = 3 if is_target else 0
+    if not (
+        len(groups) == expected_current_count
+        and len(axis_groups) == int(is_target)
+        or len(groups) == expected_prior_count
+        and not axis_groups
+    ):
+        raise SetupContractError("prior v10 Axis Dump 1 group count differs")
+    if len(prior_groups) != expected_prior_count:
+        raise SetupContractError("prior v10 Axis Dump 1 group count differs")
+    if not axis_groups:
+        return current
+    projection["groups"] = prior_groups
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
 def _legacy_hotseat_v10_without_opening_rail_terminal(
     current: dict[str, Any],
 ) -> dict[str, Any]:
@@ -2500,6 +2896,7 @@ def _legacy_hotseat_v10_without_dummy_supply_groups(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct the exact earlier v10 contract without the optional dummy choice."""
+    current = _legacy_hotseat_v10_without_axis_dump1_group(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -2543,6 +2940,7 @@ def _legacy_hotseat_v10_player_supply_groups_contract(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct v10's single together-choice groups before Cairo support."""
+    current = _legacy_hotseat_v10_without_axis_dump1_group(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -2596,6 +2994,7 @@ def _legacy_hotseat_v10_before_alexandria_supply_group_contract(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct the v10 group contract before Alexandria was selectable."""
+    current = _legacy_hotseat_v10_without_axis_dump1_group(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -5876,8 +6275,11 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
-                legacy_without_rail = _legacy_hotseat_v10_without_opening_rail_terminal(
+                legacy_before_axis_dump1 = _legacy_hotseat_v10_without_axis_dump1_group(
                     computed
+                )
+                legacy_without_rail = _legacy_hotseat_v10_without_opening_rail_terminal(
+                    legacy_before_axis_dump1
                 )
                 legacy_base = _legacy_hotseat_v10_without_dummy_supply_groups(
                     legacy_without_rail
@@ -5931,7 +6333,9 @@ def main(argv: list[str] | None = None) -> int:
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_without_rail:
+                if submitted == legacy_before_axis_dump1:
+                    verified = legacy_before_axis_dump1
+                elif submitted == legacy_without_rail:
                     verified = legacy_without_rail
                 elif submitted == legacy_base:
                     verified = legacy_base

@@ -233,6 +233,42 @@ test("v10 offers only verified own-side together-supply locations and prepares a
     request_id: "synthetic-request",
     location: locationOptions[1],
   });
+  const axisRequirementId = "synthetic-axis-supply-group";
+  const axisView = {
+    ...v10,
+    viewer_side: "axis",
+    own: {
+      ...v10.own,
+      required: 1,
+      requirements: [{ id: axisRequirementId, allowed_values: ["synthetic-hex-one"], recorded_value: null }],
+      readiness_reasons: [
+        { code: "modeled_opening_choice_pending", reference_id: axisRequirementId },
+        { code: "setup_coverage_unverified", reference_id: null },
+      ],
+      player_supply_groups: [{
+        requirement_id: axisRequirementId,
+        owner: "axis",
+        count: 3,
+        ammo_points: 8,
+        fuel_points: 10,
+        location_options: ["synthetic-hex-one"],
+        distribution_options: [],
+        recorded_value: null,
+      }],
+    },
+  };
+  const parsedAxis = parseHotseatSideView(axisView, "axis");
+  const axisCommand = preparePlayerSupplyGroupCommand(
+    parsedAxis,
+    "axis",
+    axisRequirementId,
+    "synthetic-hex-one",
+    "synthetic-axis-request",
+  );
+  assert.equal(axisCommand.actor, "axis");
+  assert.equal(axisCommand.requirement_id, axisRequirementId);
+  assert.equal(axisCommand.location, "synthetic-hex-one");
+  assert.throws(() => parseHotseatSideView(axisView, "cw"), /does not match/);
   const dummyId = "setup.cw.supply.replaces.3.dummy-location";
   const v11 = structuredClone(v10);
   v11.schema = "cna-local-hotseat-view/v11";

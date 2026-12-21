@@ -2791,6 +2791,7 @@ fn expected_player_supply_group_promotion(
         return Ok(None);
     }
     let count = number_field(group, "count")?;
+    let source_pointer = string_field(group, "source_pointer")?;
     let distribution_options = group
         .get("distribution_options")
         .and_then(Value::as_array)
@@ -2803,6 +2804,12 @@ fn expected_player_supply_group_promotion(
             .any(|candidate| candidate.as_str() == Some(choice.as_str()))
         {
             return Ok(None);
+        }
+        if source_pointer == "/abstractions/air_and_logistics/replaces/axis/supply/5" {
+            if count != 3 || choice.as_str() != "C0101" {
+                return Err("Axis Dump 1 differs from its verified three-counter choice".to_owned());
+            }
+            ensure_player_supply_hex_capacity(policy, state, &requirement, "C0101", count, 3)?;
         }
     } else {
         if !distribution_options
@@ -2821,13 +2828,66 @@ fn expected_player_supply_group_promotion(
         actor,
         location: choice,
         allocations,
-        source_pointer: string_field(group, "source_pointer")?,
+        source_pointer,
         scenario_sha256: string_field(source, "scenario_sha256")?,
         map_sha256: string_field(source, "map_sha256")?,
         count,
         ammo_points: number_field(group, "ammo_points")?,
         fuel_points: number_field(group, "fuel_points")?,
     }))
+}
+
+fn ensure_player_supply_hex_capacity(
+    policy: &SessionPolicy,
+    state: &SessionState,
+    current_requirement: &SessionToken,
+    location: &str,
+    requested: u32,
+    limit: u32,
+) -> Result<(), String> {
+    let mut occupied = u32::try_from(
+        policy
+            .initial_supplies
+            .iter()
+            .filter(|supply| {
+                supply.location_kind() == "hex"
+                    && supply.kind() == "regular-supply-unit"
+                    && supply.location() == location
+            })
+            .count(),
+    )
+    .map_err(|_| "current supply occupancy overflows".to_owned())?;
+    for (requirement, promotion) in &state.promoted_player_supply_groups {
+        if requirement == current_requirement {
+            continue;
+        }
+        let added = if promotion.allocations.is_empty() {
+            if promotion.location.as_str() == location {
+                promotion.count
+            } else {
+                0
+            }
+        } else {
+            promotion
+                .allocations
+                .iter()
+                .filter(|allocation| allocation.location == location)
+                .try_fold(0_u32, |total, allocation| {
+                    total
+                        .checked_add(allocation.count)
+                        .ok_or_else(|| "current supply occupancy overflows".to_owned())
+                })?
+        };
+        occupied = occupied
+            .checked_add(added)
+            .ok_or_else(|| "current supply occupancy overflows".to_owned())?;
+    }
+    if !supply_capacity_allows(occupied, requested, limit) {
+        return Err(format!(
+            "regular supply placement exceeds the current {limit}-counter hex limit at {location}"
+        ));
+    }
+    Ok(())
 }
 
 fn opening_dummy_supply_ready(
@@ -2872,7 +2932,6 @@ fn opening_dummy_supply_ready(
         .filter(|group| group.get("owner").and_then(Value::as_str) == Some("cw"))
         .collect::<Vec<_>>();
     if cw_groups.len() != 3
-        || groups.len() != 3
         || policy
             .initial_supplies
             .iter()
@@ -4524,16 +4583,14 @@ fn validate_hotseat_setup_contract(
             && projection.get("kind").and_then(Value::as_str)
                 == Some("direct-player-supply-group-placements");
         let previous_city_groups = current_groups && groups.len() == 2;
-        let complete_current_groups = current_groups && groups.len() == 3;
+        let complete_current_groups = current_groups && matches!(groups.len(), 3 | 4);
+        let includes_axis_dump1 = current_groups && groups.len() == 4;
         let expected_count = if !is_target {
             0
         } else if current_groups {
-            if previous_city_groups {
-                2
-            } else if complete_current_groups {
-                3
-            } else {
-                usize::MAX
+            match groups.len() {
+                2..=4 => groups.len(),
+                _ => usize::MAX,
             }
         } else if legacy_groups {
             1
@@ -4603,23 +4660,7 @@ fn validate_hotseat_setup_contract(
                 "data/scenarios/{}.json",
                 scenario_id.trim_start_matches("scenario:")
             );
-            let common_valid = owner == "cw"
-                && group.get("count").and_then(Value::as_u64) == Some(3)
-                && group.get("ammo_points").and_then(Value::as_u64) == Some(40)
-                && options.iter().all(|option| is_valid_hex_id(option))
-                && options.iter().collect::<BTreeSet<_>>().len() == options.len()
-                && options.windows(2).all(|pair| pair[0] < pair[1])
-                && source.len() == 5
-                && source.get("scenario_path").and_then(Value::as_str)
-                    == Some(expected_scenario_path.as_str())
-                && source.get("scenario_sha256")
-                    == object.get("source").and_then(|value| value.get("sha256"))
-                && source.get("map_path").and_then(Value::as_str) == Some("data/map/hexes.json")
-                && source
-                    .get("map_sha256")
-                    .and_then(Value::as_str)
-                    .is_some_and(|value| is_lower_hex(value, 64));
-            let (expected_values, row_valid) = if pointer
+            let (expected_owner, expected_values, row_valid) = if pointer
                 == "/abstractions/air_and_logistics/replaces/cw/supply/2"
             {
                 let placement = placement.as_object();
@@ -4639,13 +4680,12 @@ fn validate_hotseat_setup_contract(
                         && distribution_options.is_empty())
                     && id == "setup.cw.supply.replaces.2.together-location"
                     && index == 0
-                    && pointer == "/abstractions/air_and_logistics/replaces/cw/supply/2"
                     && group.get("fuel_points").and_then(Value::as_u64) == Some(30)
                     && placement_sheets_valid
                     && options.len() >= 2
                     && rules.iter().filter_map(Value::as_str).collect::<Vec<_>>()
                         == ["CNA1979:59.2", "CNA1979:32.11", "R-189"];
-                (options.clone(), valid)
+                ("cw", options.clone(), valid)
             } else if pointer == "/abstractions/air_and_logistics/adds/cw/supply/1" {
                 let cairo_cells = ["E1730", "E1829", "E1830", "E1930", "E1931"];
                 let valid = (previous_city_groups || complete_current_groups)
@@ -4658,7 +4698,7 @@ fn validate_hotseat_setup_contract(
                     && distribution_options == cairo_supply_distribution_options()
                     && rules.iter().filter_map(Value::as_str).collect::<Vec<_>>()
                         == ["CNA1979:60.92", "CNA1979:59.2", "CNA1979:32.11", "R-189"];
-                (distribution_options, valid)
+                ("cw", distribution_options, valid)
             } else if pointer == "/abstractions/air_and_logistics/adds/cw/supply/0" {
                 let alexandria_cells = ["E3613", "E3714"];
                 let valid = complete_current_groups
@@ -4671,10 +4711,44 @@ fn validate_hotseat_setup_contract(
                     && distribution_options == alexandria_supply_distribution_options()
                     && rules.iter().filter_map(Value::as_str).collect::<Vec<_>>()
                         == ["CNA1979:60.92", "CNA1979:59.2", "CNA1979:32.11", "R-189"];
-                (distribution_options, valid)
+                ("cw", distribution_options, valid)
+            } else if pointer == "/abstractions/air_and_logistics/replaces/axis/supply/5" {
+                let valid = includes_axis_dump1
+                    && group.as_object().map(serde_json::Map::len) == Some(10)
+                    && index == 3
+                    && id == "setup.axis.supply.replaces.5.dump1-location"
+                    && group.get("fuel_points").and_then(Value::as_u64) == Some(50)
+                    && placement
+                        == &serde_json::json!({
+                            "sheets": ["C"],
+                            "not_within": {"of": "enemy-unit", "hexes": 4},
+                            "region": "libya",
+                            "together": true
+                        })
+                    && options == ["C0101".to_owned()]
+                    && distribution_options.is_empty()
+                    && rules.iter().filter_map(Value::as_str).collect::<Vec<_>>()
+                        == ["CNA1979:60.92", "CNA1979:59.2", "CNA1979:32.11", "R-189"];
+                ("axis", options.clone(), valid)
             } else {
                 return Err("player supply group has an unsupported source pointer".to_owned());
             };
+            let common_valid = owner == expected_owner
+                && group.get("count").and_then(Value::as_u64) == Some(3)
+                && group.get("ammo_points").and_then(Value::as_u64) == Some(40)
+                && options.iter().all(|option| is_valid_hex_id(option))
+                && options.iter().collect::<BTreeSet<_>>().len() == options.len()
+                && options.windows(2).all(|pair| pair[0] < pair[1])
+                && source.len() == 5
+                && source.get("scenario_path").and_then(Value::as_str)
+                    == Some(expected_scenario_path.as_str())
+                && source.get("scenario_sha256")
+                    == object.get("source").and_then(|value| value.get("sha256"))
+                && source.get("map_path").and_then(Value::as_str) == Some("data/map/hexes.json")
+                && source
+                    .get("map_sha256")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| is_lower_hex(value, 64));
             if !common_valid || !row_valid {
                 return Err("player supply group differs from its verified source row".to_owned());
             }

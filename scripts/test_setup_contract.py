@@ -1416,7 +1416,7 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     )
     contract, bundle = setup_contract._produce_hotseat_from_project(selection)
     groups = contract["player_supply_groups"]["groups"]
-    assert len(groups) == 3
+    assert len(groups) == 4
     group = next(
         item
         for item in groups
@@ -1452,6 +1452,12 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     places = setup_contract._verified_single_cell_named_places(
         bundle, setup_contract.ROOT
     )
+    places_document = json.loads(
+        (setup_contract.ROOT / "vendor/cna/data/map/places.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    all_places = {place["id"]: place for place in places_document["places"]}
     occupied: dict[str, int] = {}
     target_pointer = group["source_pointer"]
     for block_name in ("replaces", "adds"):
@@ -1535,6 +1541,139 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     )
     assert cairo["fuel_points"] == 60
 
+    axis_dump1 = next(
+        item
+        for item in groups
+        if item["requirement_id"] == "setup.axis.supply.replaces.5.dump1-location"
+    )
+    assert axis_dump1["owner"] == "axis"
+    assert (
+        axis_dump1["source_pointer"]
+        == "/abstractions/air_and_logistics/replaces/axis/supply/5"
+    )
+    assert axis_dump1["placement"] == {
+        "sheets": ["C"],
+        "not_within": {"of": "enemy-unit", "hexes": 4},
+        "region": "libya",
+        "together": True,
+    }
+    assert axis_dump1["location_options"] == ["C0101"]
+    assert axis_dump1["count"] == 3
+    assert axis_dump1["ammo_points"] == 40
+    assert axis_dump1["fuel_points"] == 50
+    assert axis_dump1["source"]["rule_references"] == [
+        "CNA1979:60.92",
+        "CNA1979:59.2",
+        "CNA1979:32.11",
+        "R-189",
+    ]
+    axis_row = source["abstractions"]["air_and_logistics"]["replaces"]["axis"][
+        "supply"
+    ][5]
+    assert axis_row["kind"] == "supply-unit"
+    assert axis_row["notes"] == ["Dump 1."]
+    regions = json.loads(
+        (setup_contract.ROOT / "vendor/cna/data/map/regions.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    sheets = json.loads(
+        (setup_contract.ROOT / "vendor/cna/data/map/sheets.json").read_text(
+            encoding="utf-8"
+        )
+    )["sheets"]
+    assert setup_contract.map_geom.country("C0101", regions) == "libya"
+    assert map_cells["C0101"]["sheet"] == "C"
+    assert map_cells["C0101"]["terrain"] == "desert"
+    assert map_cells["C0101"].get("settlement") != "major-city"
+    cw_cells = set()
+    for deployment in source["sides"]["cw"]["deployments"]:
+        if not deployment.get("units"):
+            continue
+        placement = deployment["placement"]
+        if set(placement) == {"hexes"}:
+            cw_cells.update(placement["hexes"])
+        elif set(placement) == {"place"}:
+            place_ids = placement["place"]
+            for place_id in place_ids if isinstance(place_ids, list) else [place_ids]:
+                place = all_places[place_id]
+                cw_cells.update(place.get("hexes", [place.get("hex")]))
+        elif "sheets" in placement:
+            cw_cells.update(
+                cell_id
+                for cell_id, cell in map_cells.items()
+                if cell["sheet"] in placement["sheets"]
+            )
+        else:
+            raise AssertionError(f"unhandled source-backed CW placement {placement}")
+    for block in ("replaces", "adds"):
+        for supply_row in (
+            source["abstractions"]["air_and_logistics"]
+            .get(block, {})
+            .get("cw", {})
+            .get("supply", [])
+        ):
+            placement = supply_row.get("placement", {})
+            if set(placement) == {"hexes"}:
+                cw_cells.update(placement["hexes"])
+            elif set(placement) == {"place"}:
+                place_ids = placement["place"]
+                for place_id in (
+                    place_ids if isinstance(place_ids, list) else [place_ids]
+                ):
+                    place = all_places[place_id]
+                    cw_cells.update(place.get("hexes", [place.get("hex")]))
+            elif "sheets" in placement:
+                cw_cells.update(
+                    cell_id
+                    for cell_id, cell in map_cells.items()
+                    if cell["sheet"] in placement["sheets"]
+                )
+    assert (
+        min(
+            setup_contract.map_geom.distance("C0101", cell, sheets) for cell in cw_cells
+        )
+        > 4
+    )
+    fixed_source_locations = set()
+    for block in ("replaces", "adds"):
+        for side_rows in (
+            source["abstractions"]["air_and_logistics"].get(block, {}).values()
+        ):
+            for supply_row in side_rows.get("supply", []):
+                placement = supply_row.get("placement", {})
+                if set(placement) == {"hexes"}:
+                    fixed_source_locations.update(placement["hexes"])
+                elif set(placement) == {"place"}:
+                    place_ids = placement["place"]
+                    for place_id in (
+                        place_ids if isinstance(place_ids, list) else [place_ids]
+                    ):
+                        place = all_places[place_id]
+                        fixed_source_locations.update(
+                            place.get("hexes", [place.get("hex")])
+                        )
+    assert "C0101" not in fixed_source_locations
+
+    prior_axis = setup_contract._legacy_hotseat_v10_without_axis_dump1_group(contract)
+    assert len(prior_axis["player_supply_groups"]["groups"]) == 3
+    prior_axis_path = tmp_path / "prior-axis-dump1-hotseat-contract.json"
+    prior_axis_path.write_text(json.dumps(prior_axis), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(prior_axis_path),
+            ]
+        )
+        == 0
+    )
+
     prior_current = (
         setup_contract._legacy_hotseat_v10_before_alexandria_supply_group_contract(
             contract
@@ -1583,6 +1722,25 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     edited["player_supply_groups"]["groups"][0]["location_options"].append("D3714")
     _reseal(edited)
     path = tmp_path / "test-hotseat-player-supply-tamper.json"
+    path.write_text(json.dumps(edited), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(path),
+            ]
+        )
+        == 1
+    )
+    edited = copy.deepcopy(contract)
+    edited["player_supply_groups"]["groups"][3]["location_options"] = ["C0102"]
+    _reseal(edited)
+    path = tmp_path / "test-hotseat-axis-dump1-location-tamper.json"
     path.write_text(json.dumps(edited), encoding="utf-8")
     assert (
         setup_contract.main(
