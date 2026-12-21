@@ -704,6 +704,10 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         + contract_document["player_supply_groups"]["groups"]
             .as_array()
             .expect("verified player supply groups")
+            .len()
+        + contract_document["opening_dummy_supply_groups"]["groups"]
+            .as_array()
+            .expect("verified opening dummy supply groups")
             .len();
     let save_dir = temporary.path().join("two-side-session");
 
@@ -944,6 +948,7 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     );
     let mut legacy_v10_contract = contract_document.clone();
     legacy_v10_contract["initial_supply_state_schema_version"] = Value::from(1);
+    remove_opening_dummy_supply_extension(&mut legacy_v10_contract);
     legacy_v10_contract
         .as_object_mut()
         .expect("legacy contract is an object")
@@ -1008,6 +1013,7 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     );
     let mut legacy_v10_player_supply_contract = contract_document.clone();
     legacy_v10_player_supply_contract["initial_supply_state_schema_version"] = Value::from(2);
+    remove_opening_dummy_supply_extension(&mut legacy_v10_player_supply_contract);
     downgrade_player_supply_group_projection(&mut legacy_v10_player_supply_contract);
     legacy_v10_player_supply_contract
         .as_object_mut()
@@ -1078,6 +1084,7 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     );
     let mut legacy_v3_supply_contract = contract_document.clone();
     legacy_v3_supply_contract["initial_supply_state_schema_version"] = Value::from(3);
+    remove_opening_dummy_supply_extension(&mut legacy_v3_supply_contract);
     downgrade_player_supply_group_projection(&mut legacy_v3_supply_contract);
     refresh_hotseat_contract_digest(&mut legacy_v3_supply_contract);
     let legacy_v3_supply_path = temporary.path().join("legacy-v10-named-supply.json");
@@ -1134,6 +1141,7 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
     );
     let mut legacy_v4_supply_contract = contract_document.clone();
     legacy_v4_supply_contract["initial_supply_state_schema_version"] = Value::from(4);
+    remove_opening_dummy_supply_extension(&mut legacy_v4_supply_contract);
     downgrade_player_supply_group_projection(&mut legacy_v4_supply_contract);
     refresh_hotseat_contract_digest(&mut legacy_v4_supply_contract);
     let legacy_v4_supply_path = temporary.path().join("legacy-v4-tripoli-supply.json");
@@ -2621,7 +2629,7 @@ fn compiled_hotseat_reopens_a_source_explicit_hq_counter_without_subordinates() 
     );
     assert_success(&axis_view, "emit owning-side HQ view");
     let axis_view: Value = serde_json::from_slice(&axis_view.stdout).expect("parse axis HQ view");
-    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v10");
+    assert_eq!(axis_view["schema"], expected_hotseat_view_schema(&contract));
     assert_eq!(
         axis_view["own"]["opening_headquarters"]
             .as_array()
@@ -2782,7 +2790,10 @@ fn compiled_hotseat_records_and_reopens_the_commonwealth_together_supply_choice(
     );
     assert_success(&initial_view, "show initial supply before player choice");
     let initial_view: Value = serde_json::from_slice(&initial_view.stdout).unwrap();
-    assert_eq!(initial_view["schema"], "cna-local-hotseat-view/v10");
+    assert_eq!(
+        initial_view["schema"],
+        expected_hotseat_view_schema(&contract)
+    );
     let visible_groups = initial_view["own"]["player_supply_groups"]
         .as_array()
         .expect("owner view contains all source-backed choices");
@@ -3800,6 +3811,13 @@ fn compiled_hotseat_records_and_reopens_alexandria_and_cairo_in_either_order() {
     }
 
     let mut prior_contract = contract.clone();
+    // The historical Cairo-only projection predates both Alexandria and the
+    // opening-dummy extension. Do not test a hybrid current contract with one
+    // requirement deleted as though it were a valid prior schema.
+    prior_contract
+        .as_object_mut()
+        .expect("historical hotseat contract is an object")
+        .remove("opening_dummy_supply_groups");
     prior_contract["player_supply_groups"]["groups"] = json!(
         groups
             .iter()
@@ -4659,7 +4677,10 @@ fn compiled_hotseat_records_and_reopens_a_source_derived_first_line_truck_split(
     assert_success(&side_view, "emit current compiled side snapshot");
     let view_text = String::from_utf8_lossy(&side_view.stdout);
     let pending_view: Value = serde_json::from_str(view_text.trim()).expect("parse readiness view");
-    assert_eq!(pending_view["schema"], "cna-local-hotseat-view/v10");
+    assert_eq!(
+        pending_view["schema"],
+        expected_hotseat_view_schema(&contract)
+    );
     assert_eq!(pending_view["own"]["setup_coverage"]["complete"], false);
     assert_eq!(
         pending_view["own"]["setup_coverage"]["start_eligible"],
@@ -5750,6 +5771,10 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
         + contract["player_supply_groups"]["groups"]
             .as_array()
             .expect("player supply group requirements")
+            .len()
+        + contract["opening_dummy_supply_groups"]["groups"]
+            .as_array()
+            .expect("opening dummy-supply requirements")
             .len();
 
     let save_dir = temporary.path().join("fixed-group-session");
@@ -6239,7 +6264,7 @@ fn compiled_hotseat_reopens_detached_counter_with_roles_and_redaction() {
     );
     assert_success(&axis_view, "emit owning-side attachment view");
     let axis_view: Value = serde_json::from_slice(&axis_view.stdout).expect("parse owner view");
-    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v10");
+    assert_eq!(axis_view["schema"], expected_hotseat_view_schema(&contract));
     let visible_group = axis_view["own"]["fixed_groups"]
         .as_array()
         .unwrap()
@@ -7785,6 +7810,26 @@ fn refresh_hotseat_contract_digest(contract: &mut Value) {
             .expect("canonical hash has a SHA-256 prefix")
             .to_owned(),
     );
+}
+
+fn expected_hotseat_view_schema(contract: &Value) -> &'static str {
+    let has_dummy_supply_groups = contract
+        .get("opening_dummy_supply_groups")
+        .and_then(|projection| projection.get("groups"))
+        .and_then(Value::as_array)
+        .is_some_and(|groups| !groups.is_empty());
+    if has_dummy_supply_groups {
+        "cna-local-hotseat-view/v11"
+    } else {
+        "cna-local-hotseat-view/v10"
+    }
+}
+
+fn remove_opening_dummy_supply_extension(contract: &mut Value) {
+    contract
+        .as_object_mut()
+        .expect("legacy hotseat contract is an object")
+        .remove("opening_dummy_supply_groups");
 }
 
 fn downgrade_player_supply_group_projection(contract: &mut Value) {
