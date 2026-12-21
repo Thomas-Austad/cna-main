@@ -10,6 +10,80 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
 
 
+RUST_CI_STEPS = (
+    ("Format deterministic Rust clock engine", "engine", "cargo fmt -- --check"),
+    (
+        "Lint deterministic Rust clock engine",
+        "engine",
+        "cargo clippy --locked --all-targets -- -D warnings",
+    ),
+    ("Test deterministic Rust clock engine", "engine", "cargo test --locked"),
+    (
+        "Format crash-safe headless persistence boundary",
+        "runtime",
+        "cargo fmt --all -- --check",
+    ),
+    (
+        "Lint crash-safe headless persistence boundary",
+        "runtime",
+        "cargo clippy --locked --all-targets -- -D warnings",
+    ),
+    ("Test crash-safe headless persistence boundary", "runtime", "cargo test --locked"),
+    (
+        "Self-test crash-safe headless persistence boundary",
+        "runtime",
+        "cargo run --locked --bin cna-headless -- --self-test",
+    ),
+)
+
+
+def _assert_rust_ci_steps_are_isolated(content: str) -> None:
+    assert not re.search(r"^    (?:if|continue-on-error):", content, re.MULTILINE)
+    headers = list(re.finditer(r"^      - name: ([^\n]+)$", content, re.MULTILINE))
+    blocks = [
+        (
+            match.group(1),
+            content[
+                match.start() : (
+                    headers[index + 1].start()
+                    if index + 1 < len(headers)
+                    else len(content)
+                )
+            ],
+        )
+        for index, match in enumerate(headers)
+    ]
+    expected_names = [name for name, _, _ in RUST_CI_STEPS]
+    observed_names = [name for name, _ in blocks if name in expected_names]
+    assert observed_names == expected_names
+
+    block_by_name = dict(blocks)
+    for name, working_directory, command in RUST_CI_STEPS:
+        block = block_by_name[name]
+        assert re.findall(
+            r"^        working-directory: ([^\n]+)$", block, re.MULTILINE
+        ) == [working_directory]
+        assert re.findall(r"^        run: ([^\n]+)$", block, re.MULTILINE) == [
+            command
+        ]
+        assert not re.search(
+            r"^        (?:if|continue-on-error):", block, re.MULTILINE
+        )
+
+    observed_cargo_commands = re.findall(
+        r"^        run: (cargo [^\n]+)$", content, re.MULTILINE
+    )
+    assert observed_cargo_commands == [command for _, _, command in RUST_CI_STEPS]
+
+
+def _rust_ci_guard_rejects(content: str) -> bool:
+    try:
+        _assert_rust_ci_steps_are_isolated(content)
+    except AssertionError:
+        return True
+    return False
+
+
 def test_P00_06_workflow_runs_on_push_and_pull_request() -> None:
     content = WORKFLOW.read_text(encoding="utf-8")
     assert re.search(r"^  push:\n    branches: \[main\]$", content, re.MULTILINE)
@@ -113,14 +187,50 @@ def test_P00_02_workflow_verifies_the_pinned_vendor_tree() -> None:
 def test_P02_05_workflow_checks_the_locked_rust_clock_on_both_platforms() -> None:
     content = WORKFLOW.read_text(encoding="utf-8")
     assert "os: [ubuntu-latest, windows-latest]" in content
-    assert "working-directory: engine" in content
-    assert "cargo fmt -- --check" in content
-    assert "cargo test --locked" in content
-    assert "cargo clippy --locked --all-targets -- -D warnings" in content
     assert "UV_PROJECT_ENVIRONMENT: ${{ github.workspace }}/.venv" in content
     assert content.index("Install locked upstream source dependencies") < content.index(
-        "Check crash-safe headless persistence boundary"
+        "Format crash-safe headless persistence boundary"
     )
+    _assert_rust_ci_steps_are_isolated(content)
+
+
+def test_P02_05_rust_step_guard_rejects_combined_or_optional_commands() -> None:
+    content = WORKFLOW.read_text(encoding="utf-8")
+    recombined = content.replace(
+        "        run: cargo fmt -- --check",
+        "        run: cargo fmt -- --check && cargo test --locked",
+        1,
+    )
+    conditional = content.replace(
+        "        run: cargo fmt -- --check",
+        "        if: always()\n        run: cargo fmt -- --check",
+        1,
+    )
+    continue_on_error = content.replace(
+        "        run: cargo fmt -- --check",
+        "        continue-on-error: true\n        run: cargo fmt -- --check",
+        1,
+    )
+    optional_job = content.replace(
+        "  planning-and-traceability:\n",
+        "  planning-and-traceability:\n    continue-on-error: true\n",
+        1,
+    )
+    conditional_job = content.replace(
+        "  planning-and-traceability:\n",
+        "  planning-and-traceability:\n    if: false\n",
+        1,
+    )
+    assert recombined != content
+    assert conditional != content
+    assert continue_on_error != content
+    assert optional_job != content
+    assert conditional_job != content
+    assert _rust_ci_guard_rejects(recombined)
+    assert _rust_ci_guard_rejects(conditional)
+    assert _rust_ci_guard_rejects(continue_on_error)
+    assert _rust_ci_guard_rejects(optional_job)
+    assert _rust_ci_guard_rejects(conditional_job)
 
 
 def test_P00_06_workflow_lints_and_formats_the_audit_tools() -> None:
