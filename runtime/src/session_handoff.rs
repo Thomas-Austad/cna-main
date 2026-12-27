@@ -1220,6 +1220,10 @@ pub struct LocalHotseatRequirement {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LocalHotseatFixedGroup {
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oa_members: Option<serde_json::Value>,
     pub location: String,
     pub unit_ids: Vec<String>,
     pub attachments: Vec<LocalHotseatFixedGroupAttachment>,
@@ -1816,6 +1820,10 @@ impl SessionState {
             .iter()
             .flat_map(|selection| selection.requirements())
             .any(|requirement| requirement.location_kind() == "holding-box");
+        let has_tripoli_group = contract
+            .groups()
+            .iter()
+            .any(|group| group.location_kind() == "holding-box");
         let own = LocalHotseatOwnState {
             required: own_requirements.len(),
             recorded: recorded_count(&own_requirements),
@@ -1881,6 +1889,8 @@ impl SessionState {
                 .filter(|group| group.side().as_str() == viewer_side.as_str())
                 .map(|group| LocalHotseatFixedGroup {
                     id: group.id().to_owned(),
+                    location_kind: has_tripoli_group.then(|| group.location_kind().to_owned()),
+                    oa_members: group.oa_members().cloned(),
                     location: group.location_id().to_owned(),
                     unit_ids: group.unit_ids().to_vec(),
                     attachments: group
@@ -2122,7 +2132,9 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if has_fixed_box_unit {
+                if has_tripoli_group {
+                    "cna-local-hotseat-view/v16"
+                } else if has_fixed_box_unit {
                     "cna-local-hotseat-view/v15"
                 } else {
                     "cna-local-hotseat-view/v14"
@@ -4567,8 +4579,30 @@ fn validate_hotseat_setup_contract(
                     }
                     None
                 };
+                let tripoli = has_matruh_relationships
+                    && scenario_id == "scenario:grazianis-offensive"
+                    && mode == "land-only"
+                    && side == "axis"
+                    && index == 24
+                    && location.get("kind").and_then(Value::as_str) == Some("holding-box")
+                    && location_id == "tripoli"
+                    && ignored_fields.is_empty()
+                    && attachments.is_some_and(Vec::is_empty)
+                    && item.get("oa_members").is_some_and(|members| {
+                        let units = group_unit_ids
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>();
+                        units.len() == group_unit_ids.len()
+                            && crate::source_setup_contract::valid_tripoli_group_members(
+                                &units, members,
+                            )
+                    });
                 if item.len()
-                    != if is_matruh_group {
+                    != if tripoli {
+                        8
+                    } else if is_matruh_group {
                         9
                     } else if is_current || is_v10_legacy {
                         7
@@ -4585,8 +4619,10 @@ fn validate_hotseat_setup_contract(
                     || !requirement_ids.insert(id.to_owned())
                     || group_unit_ids.len() < 2
                     || location.len() != 2
-                    || location.get("kind").and_then(Value::as_str) != Some("fixed-hex")
-                    || !is_valid_hex_id(location_id)
+                    || !(tripoli
+                        || (location.get("kind").and_then(Value::as_str) == Some("fixed-hex")
+                            && is_valid_hex_id(location_id)
+                            && !item.contains_key("oa_members")))
                     || ignored_fields.len() > 1
                     || ignored_fields
                         .iter()

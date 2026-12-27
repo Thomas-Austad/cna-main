@@ -1,5 +1,22 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-27 (P07-03/#88 Tripoli region-box group)
+
+- Baseline `9bed4c628a3eed4a248b41fad79d462c9b01da0a`; exact hosted CI passed.
+  The scenario's Tripoli row 24 now offers one typed, source-derived group
+  with 22 distinct deployed members and 15 OA assignment relationships.
+  The v16 owner view and v6 whole-group command distinguish region box from
+  map hex without inferring strength, supply or movement.
+- Actual browser confirmation advanced one compiled save generation; fresh
+  process reopened the same group, stale/wrong-side submissions left saved
+  bytes unchanged, and the opposite side had no group/member details.
+  Exact preceding producer independently reverified with the prior v15 view.
+  Full locked runtime suite passed 21/21 source-bound cases, 37 Python,
+  20 client, 9 bridge and 29 CI/project guards.
+  [Evidence](../evidence/P07-03-tripoli-box-group-2026-12-27.md).
+- Full scenario setup and Start remain blocked. #86/#88 remain open and
+  exact hosted Windows/Ubuntu CI is required.
+
 ## Current checkpoint — 2026-12-27 (P07-03/#88 Tripolitania off-map confirmation)
 
 - Baseline `a9b4e0ba0a2141e4e3a29475527634f3c6ba055b`; exact prior hosted CI

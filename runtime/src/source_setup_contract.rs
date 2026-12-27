@@ -931,6 +931,8 @@ pub struct VerifiedSetupAtomicGroup {
     side: SetupSide,
     unit_ids: Vec<String>,
     location_id: String,
+    location_kind: String,
+    oa_members: Option<serde_json::Value>,
     ignored_fields: Vec<String>,
     attachments: Vec<VerifiedSetupAttachment>,
     opening_relationships: Vec<VerifiedSetupOpeningRelationship>,
@@ -968,6 +970,21 @@ pub(crate) struct VerifiedStartingAttachmentRule {
     pub(crate) sha256: String,
 }
 
+pub(crate) fn valid_tripoli_group_members(
+    unit_ids: &[String],
+    members: &serde_json::Value,
+) -> bool {
+    const EXPECTED: &str = r#"[{"unit_id":"unit:it:2nd-ccnn-div-hq","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/29/units/0"}},{"unit_id":"unit:it:238th-legion-hq","assigned_parent":"unit:it:2nd-ccnn-div-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/29/units/1"}},{"unit_id":"unit:it:138th-infantry-bn","assigned_parent":"unit:it:238th-legion-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/29/units/2"}},{"unit_id":"unit:it:140th-infantry-bn","assigned_parent":"unit:it:238th-legion-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/29/units/3"}},{"unit_id":"unit:it:145th-infantry-bn","assigned_parent":"unit:it:238th-legion-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/29/units/4"}},{"unit_id":"unit:it:231st-legion-hq","assigned_parent":"unit:it:2nd-ccnn-div-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/29/units/5"}},{"unit_id":"unit:it:131st-infantry-bn","assigned_parent":"unit:it:231st-legion-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/29/units/6"}},{"unit_id":"unit:it:132nd-infantry-bn","assigned_parent":"unit:it:231st-legion-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/29/units/7"}},{"unit_id":"unit:it:135th-infantry-bn","assigned_parent":"unit:it:231st-legion-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/29/units/8"}},{"unit_id":"unit:it:202nd-machinegun-bn","assigned_parent":"unit:it:2nd-ccnn-div-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/29/units/9"}},{"unit_id":"unit:it:202nd-artillery-regt","assigned_parent":"unit:it:2nd-ccnn-div-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/29/units/10"}},{"unit_id":"unit:it:202nd-engineer-bn","assigned_parent":"unit:it:2nd-ccnn-div-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/29/units/11"}},{"unit_id":"unit:it:202nd-bersaglieri-mitrg-coy","assigned_parent":"unit:it:2nd-ccnn-div-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/29/units/12"}},{"unit_id":"unit:it:250th-legion-hq","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/31/units/0"}},{"unit_id":"unit:it:81st-infantry-bn","assigned_parent":"unit:it:250th-legion-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/31/units/1"}},{"unit_id":"unit:it:156th-infantry-bn","assigned_parent":"unit:it:250th-legion-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/31/units/2"}},{"unit_id":"unit:it:158th-infantry-bn","assigned_parent":"unit:it:250th-legion-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/31/units/3"}},{"unit_id":"unit:it:203rd-machinegun-bn","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/31/units/4"}},{"unit_id":"unit:it:214th-artillery-regt","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/31/units/5"}},{"unit_id":"unit:it:203rd-engineer-bn","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/31/units/6"}},{"unit_id":"unit:it:xxii-corps-artillery-regt","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/28/units/23"}},{"unit_id":"unit:it:xxiii-corps-artillery-regt","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/28/units/24"}}]"#;
+    let expected: serde_json::Value =
+        serde_json::from_str(EXPECTED).expect("static Tripoli roster");
+    members == &expected
+        && expected.as_array().is_some_and(|rows| {
+            rows.iter()
+                .map(|row| row["unit_id"].as_str().unwrap())
+                .eq(unit_ids.iter().map(String::as_str))
+        })
+}
+
 impl VerifiedSetupAtomicGroup {
     pub fn id(&self) -> &str {
         &self.id
@@ -983,6 +1000,13 @@ impl VerifiedSetupAtomicGroup {
 
     pub fn location_id(&self) -> &str {
         &self.location_id
+    }
+
+    pub fn location_kind(&self) -> &str {
+        &self.location_kind
+    }
+    pub(crate) fn oa_members(&self) -> Option<&serde_json::Value> {
+        self.oa_members.as_ref()
     }
 
     pub fn ignored_fields(&self) -> &[String] {
@@ -1670,6 +1694,8 @@ struct HotseatFixedGroup {
     opening_relationships: Option<Vec<HotseatFixedGroupOpeningRelationship>>,
     #[serde(default)]
     starting_attachment_rule: Option<HotseatStartingAttachmentRule>,
+    #[serde(default)]
+    oa_members: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2748,7 +2774,9 @@ fn validate_hotseat_map_resolution(
         }
     }
     for group in &contract.groups {
-        expected_ids.insert(group.location_id.clone());
+        if group.location_kind == "fixed-hex" {
+            expected_ids.insert(group.location_id.clone());
+        }
     }
     for candidate in &contract.conditional_opening_reserve_candidates {
         expected_ids.insert(candidate.location.hex_id.clone());
@@ -3434,6 +3462,18 @@ fn validate_hotseat_contract_document(
                     .map_err(|_| "hotseat fixed-group source pointer is malformed".to_owned())?;
                 let expected_pointer = format!("{prefix}{index}");
                 let expected_id = format!("setup.{side_name}.deployment.{index}.group.location");
+                let tripoli = fixed_groups_schema_v2
+                    && scenario_id == "scenario:grazianis-offensive"
+                    && mode == "land-only"
+                    && side_name == "axis"
+                    && index == 24
+                    && group.location.kind == "holding-box"
+                    && group.location.id == "tripoli"
+                    && group.oa_members.as_ref().is_some_and(|members| {
+                        valid_tripoli_group_members(&group.unit_ids, members)
+                    })
+                    && group.ignored_fields.is_empty()
+                    && group.attachments.as_ref().is_some_and(Vec::is_empty);
                 if group.id != expected_id
                     || group.side != side_name
                     || group.source_pointer != expected_pointer
@@ -3441,8 +3481,10 @@ fn validate_hotseat_contract_document(
                     || !row_indexes.insert(index)
                     || previous_index.is_some_and(|previous| previous >= index)
                     || group.unit_ids.len() < 2
-                    || group.location.kind != "fixed-hex"
-                    || !is_valid_hex_id(&group.location.id)
+                    || !(tripoli
+                        || (group.location.kind == "fixed-hex"
+                            && is_valid_hex_id(&group.location.id)
+                            && group.oa_members.is_none()))
                     || !group.ignored_fields.is_empty()
                         && group.ignored_fields != ["trucks".to_owned()]
                     || !requirement_ids.insert(group.id.clone())
@@ -3627,6 +3669,8 @@ fn validate_hotseat_contract_document(
                     side,
                     unit_ids: group.unit_ids.clone(),
                     location_id: group.location.id.clone(),
+                    location_kind: group.location.kind.clone(),
+                    oa_members: group.oa_members.clone(),
                     ignored_fields: group.ignored_fields.clone(),
                     attachments: verified_attachments,
                     opening_relationships: verified_opening_relationships

@@ -1216,7 +1216,9 @@ fn hotseat_apply_command(
         .ok_or_else(|| invalid_input("prepared hotseat command has no schema"))?;
     if matches!(
         schema,
-        "cna-local-hotseat-command/v4" | "cna-local-hotseat-command/v5"
+        "cna-local-hotseat-command/v4"
+            | "cna-local-hotseat-command/v5"
+            | "cna-local-hotseat-command/v6"
     ) {
         if schema == "cna-local-hotseat-command/v4" && document.get("location_kind").is_some() {
             return Err(invalid_input(
@@ -1349,6 +1351,10 @@ fn hotseat_apply_fixed_opening_command(
             command.operation == "fixed-opening-unit-confirmation"
                 && command.location_kind.is_some()
         }
+        "cna-local-hotseat-command/v6" => {
+            command.operation == "fixed-opening-group-confirmation"
+                && command.location_kind.as_deref() == Some("holding-box")
+        }
         _ => false,
     };
     if !command_version_valid {
@@ -1366,6 +1372,11 @@ fn hotseat_apply_fixed_opening_command(
                 && group.side().as_str() == command.actor
                 && group.location_id() == command.location
                 && group.unit_ids() == command.unit_ids.as_slice()
+                && (if command.schema == "cna-local-hotseat-command/v6" {
+                    group.location_kind() == "holding-box"
+                } else {
+                    group.location_kind() == "fixed-hex"
+                })
         })
     } else {
         command.unit_ids.len() == 1

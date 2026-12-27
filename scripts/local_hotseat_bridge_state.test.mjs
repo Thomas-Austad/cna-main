@@ -119,3 +119,16 @@ test("v5 records a typed box only when the exact authoritative view confirms it"
   assert.equal(result.outcome, "recorded");
   assert.equal(bridgeResponseStatus("/api/apply", result), 200);
 });
+
+test("typed box group acknowledgment requires exact authoritative membership and kind", () => {
+  const command = { schema: "cna-local-hotseat-command/v6", operation: "fixed-opening-group-confirmation",
+    actor: "axis", requirement_id: "synthetic-typed-group", location: "tripoli", location_kind: "holding-box", unit_ids: ["unit:it:a", "unit:it:b"] };
+  const view = { schema: "cna-local-hotseat-view/v16", viewer_side: "axis", own: {
+    requirements: [{ id: command.requirement_id, recorded_value: "tripoli" }],
+    fixed_groups: [{ id: command.requirement_id, location: "tripoli", location_kind: "holding-box", unit_ids: [...command.unit_ids] }],
+  } };
+  assert.equal(commandIsRecorded(view, command), true);
+  assert.equal(commandIsRecorded(view, { ...command, schema: "cna-local-hotseat-command/v4" }), false);
+  assert.equal(commandIsRecorded(view, { ...command, unit_ids: ["unit:it:a"] }), false);
+  assert.equal(commandIsRecorded(view, { ...command, location_kind: "fixed-hex" }), false);
+});

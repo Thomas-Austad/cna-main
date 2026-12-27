@@ -20,6 +20,8 @@ type HotseatSideViewBase = {
     fixed_groups: Array<{
       id: string;
       location: string;
+      location_kind?: "fixed-hex" | "holding-box";
+      oa_members?: Array<{ unit_id: string; assigned_parent: string | null; oa_source: { path: string; sha256: string; pointer: string } }>;
       unit_ids: string[];
       attachments?: Array<{ unit_id: string; attached_to: string; assigned_parent: string }>;
       opening_relationships?: Array<{
@@ -303,6 +305,8 @@ export type HotseatSideView =
         fixed_groups: Array<{
           id: string;
           location: string;
+          location_kind?: "fixed-hex" | "holding-box";
+          oa_members?: HotseatSideViewBase["own"]["fixed_groups"][number]["oa_members"];
           unit_ids: string[];
           attachments: Array<{ unit_id: string; attached_to: string; assigned_parent: string }>;
         }>;
@@ -321,6 +325,8 @@ export type HotseatSideView =
         fixed_groups: Array<{
           id: string;
           location: string;
+          location_kind?: "fixed-hex" | "holding-box";
+          oa_members?: HotseatSideViewBase["own"]["fixed_groups"][number]["oa_members"];
           unit_ids: string[];
           attachments: Array<{ unit_id: string; attached_to: string; assigned_parent: string }>;
         }>;
@@ -407,6 +413,8 @@ export type HotseatSideView =
         fixed_groups: Array<{
           id: string;
           location: string;
+          location_kind?: "fixed-hex" | "holding-box";
+          oa_members?: HotseatSideViewBase["own"]["fixed_groups"][number]["oa_members"];
           unit_ids: string[];
           attachments: Array<{ unit_id: string; attached_to: string; assigned_parent: string }>;
           opening_relationships: NonNullable<HotseatSideViewBase["own"]["fixed_groups"][number]["opening_relationships"]>;
@@ -425,12 +433,14 @@ export type HotseatSideView =
       };
     })
   | (HotseatSideViewBase & {
-      schema: "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15";
+      schema: "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15" | "cna-local-hotseat-view/v16";
       session_binding: HotseatSessionBinding;
       own: HotseatSideViewBase["own"] & {
         fixed_groups: Array<{
           id: string;
           location: string;
+          location_kind?: "fixed-hex" | "holding-box";
+          oa_members?: HotseatSideViewBase["own"]["fixed_groups"][number]["oa_members"];
           unit_ids: string[];
           attachments: Array<{ unit_id: string; attached_to: string; assigned_parent: string }>;
           opening_relationships: NonNullable<HotseatSideViewBase["own"]["fixed_groups"][number]["opening_relationships"]>;
@@ -547,7 +557,8 @@ export function prepareFixedOpeningGroupCommand(
   location: string,
   requestId: string,
 ): {
-  schema: "cna-local-hotseat-command/v4";
+  schema: "cna-local-hotseat-command/v4" | "cna-local-hotseat-command/v6";
+  location_kind?: "holding-box";
   operation: "fixed-opening-group-confirmation";
   session: HotseatSessionBinding;
   actor: HotseatSide;

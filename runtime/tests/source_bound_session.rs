@@ -551,6 +551,11 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
             .as_array()
             .expect("side fixed groups")
         {
+            if group["location"]["kind"] == "holding-box" {
+                assert_eq!(group["id"], "setup.axis.deployment.24.group.location");
+                assert_eq!(group["location"]["id"], "tripoli");
+                continue;
+            }
             expected_locations.insert(
                 group["location"]["id"]
                     .as_str()
@@ -7487,7 +7492,7 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
         )
     };
     let mut axis_view = view("axis");
-    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v15");
+    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v16");
     let axis_command = json!({
         "schema": "cna-local-hotseat-command/v4",
         "operation": "fixed-opening-group-confirmation",
@@ -7570,7 +7575,7 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
     assert_eq!(capture_tree(&save_dir).unwrap(), axis_saved_bytes);
 
     let cw_view_before = view("cw");
-    assert_eq!(cw_view_before["schema"], "cna-local-hotseat-view/v15");
+    assert_eq!(cw_view_before["schema"], "cna-local-hotseat-view/v16");
     let mut cw_command = json!({
         "schema": "cna-local-hotseat-command/v4",
         "operation": "fixed-opening-group-confirmation",
@@ -7704,7 +7709,76 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
         &box_applied,
         "confirm the source-verified Tripolitania unit",
     );
+    let after_box = view("axis");
+    let group = after_box["own"]["fixed_groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["id"] == "setup.axis.deployment.24.group.location")
+        .unwrap();
+    assert_eq!(group["location_kind"], "holding-box");
+    assert_eq!(group["unit_ids"].as_array().unwrap().len(), 22);
+    assert_eq!(
+        group["oa_members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|member| !member["assigned_parent"].is_null())
+            .count(),
+        15
+    );
+    let group_command = json!({
+        "schema": "cna-local-hotseat-command/v6",
+        "operation": "fixed-opening-group-confirmation",
+        "session": after_box["session_binding"].clone(),
+        "actor": "axis", "requirement_id": group["id"],
+        "request_id": "compiled-tripoli-group-confirmed",
+        "location_kind": "holding-box", "location": "tripoli", "unit_ids": group["unit_ids"],
+    });
+    let before_group = capture_tree(&save_dir).unwrap();
+    let mut partial = group_command.clone();
+    partial["unit_ids"].as_array_mut().unwrap().pop();
+    assert!(!apply(&partial).status.success());
+    assert_eq!(capture_tree(&save_dir).unwrap(), before_group);
+    let mut old_schema = group_command.clone();
+    old_schema["schema"] = json!("cna-local-hotseat-command/v4");
+    old_schema.as_object_mut().unwrap().remove("location_kind");
+    assert!(!apply(&old_schema).status.success());
+    assert_eq!(capture_tree(&save_dir).unwrap(), before_group);
+    for (key, value) in [
+        ("location", "tripolitania"),
+        ("location_kind", "fixed-hex"),
+        ("actor", "cw"),
+    ] {
+        let mut forged = group_command.clone();
+        forged[key] = json!(value);
+        assert!(!apply(&forged).status.success());
+        assert_eq!(capture_tree(&save_dir).unwrap(), before_group);
+    }
+    assert_success(&apply(&group_command), "confirm Tripoli as one whole group");
+    let recorded_group = view("axis");
+    assert!(
+        recorded_group["own"]["requirements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == group["id"] && r["recorded_value"] == "tripoli")
+    );
+    assert!(
+        !view("cw")["own"]["fixed_groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g["id"] == group["id"])
+    );
     let final_bytes = capture_tree(&save_dir).unwrap();
+    assert!(!apply(&group_command).status.success());
+    assert_eq!(capture_tree(&save_dir).unwrap(), final_bytes);
+    let mut duplicate_group = group_command.clone();
+    duplicate_group["session"] = recorded_group["session_binding"].clone();
+    duplicate_group["request_id"] = json!("compiled-tripoli-duplicate");
+    assert!(!apply(&duplicate_group).status.success());
+    assert_eq!(capture_tree(&save_dir).unwrap(), final_bytes);
     let reopened = invoke_hotseat(
         &save_dir,
         &contract_path,
@@ -7718,6 +7792,18 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
     );
     assert_eq!(capture_tree(&save_dir).unwrap(), final_bytes);
     let final_axis = view("axis");
+    assert_eq!(
+        validate_client_hotseat_view(root, &final_axis.to_string(), "axis"),
+        final_axis
+    );
+    assert_eq!(final_axis["session_binding"]["store_version"], 5);
+    assert!(
+        final_axis["own"]["requirements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == group["id"] && r["recorded_value"] == "tripoli")
+    );
     assert_eq!(
         final_axis["own"]["fixed_units"]
             .as_array()
@@ -8853,7 +8939,7 @@ fn assert_hotseat_side_view(
     }
     if matches!(
         expected_hotseat_view_schema(contract),
-        "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15"
+        "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15" | "cna-local-hotseat-view/v16"
     ) {
         expected_own_keys.insert("fixed_units".to_owned());
     }
@@ -8991,20 +9077,23 @@ fn assert_hotseat_side_view(
             visible["starting_attachment_rule"],
             expected_starting_attachment_rule
         );
-        assert_eq!(
-            object_keys(visible),
-            [
-                "id",
-                "location",
-                "unit_ids",
-                "attachments",
-                "opening_relationships",
-                "starting_attachment_rule",
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
-        );
+        let mut visible_keys = BTreeSet::from([
+            "id".to_owned(),
+            "location".to_owned(),
+            "unit_ids".to_owned(),
+            "attachments".to_owned(),
+            "opening_relationships".to_owned(),
+            "starting_attachment_rule".to_owned(),
+        ]);
+        if expected_hotseat_view_schema(contract) == "cna-local-hotseat-view/v16" {
+            visible_keys.insert("location_kind".to_owned());
+            assert_eq!(visible["location_kind"], group["location"]["kind"]);
+            if group["location"]["kind"] == "holding-box" {
+                visible_keys.insert("oa_members".to_owned());
+                assert_eq!(visible["oa_members"], group["oa_members"]);
+            }
+        }
+        assert_eq!(object_keys(visible), visible_keys);
     }
     let visible_splits = view["own"]["first_line_truck_splits"]
         .as_array()
@@ -10296,6 +10385,16 @@ fn refresh_hotseat_contract_digest(contract: &mut Value) {
 }
 
 fn expected_hotseat_view_schema(contract: &Value) -> &'static str {
+    if contract["fixed_groups"]["by_side"]["axis"]
+        .as_array()
+        .is_some_and(|groups| {
+            groups
+                .iter()
+                .any(|group| group["location"]["kind"] == "holding-box")
+        })
+    {
+        return "cna-local-hotseat-view/v16";
+    }
     if contract["fixed_groups"]["schema_version"].as_u64() == Some(2) {
         let has_fixed_box = contract["side_inputs"].as_object().is_some_and(|sides| {
             sides.values().any(|side| {
@@ -10364,6 +10463,9 @@ fn remove_axis_dump_supply_group_extensions(contract: &mut Value) {
 }
 
 fn remove_tripolitania_box_extension(contract: &mut Value) {
+    if let Some(groups) = contract["fixed_groups"]["by_side"]["axis"].as_array_mut() {
+        groups.retain(|group| group["location"]["kind"] != "holding-box");
+    }
     let axis = &mut contract["side_inputs"]["axis"];
     let requirements = axis["requirements"]
         .as_array_mut()

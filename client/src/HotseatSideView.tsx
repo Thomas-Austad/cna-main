@@ -158,15 +158,16 @@ export function HotseatSideView() {
         throw new Error(result.error ?? "The compiled runtime did not confirm the command.");
       }
       const parsed = parseHotseatSideView(result.view, side);
-      if (command.schema === "cna-local-hotseat-command/v4" || command.schema === "cna-local-hotseat-command/v5") {
+      if (command.schema === "cna-local-hotseat-command/v4" || command.schema === "cna-local-hotseat-command/v5" || command.schema === "cna-local-hotseat-command/v6") {
         const requirement = parsed.own.requirements.find((item) => item.id === command.requirement_id);
         const exactRecord = requirement?.recorded_value === command.location;
         const exactGroup = command.operation === "fixed-opening-group-confirmation" &&
           parsed.own.fixed_groups.some((group) => group.id === command.requirement_id && group.location === command.location &&
+            (command.schema !== "cna-local-hotseat-command/v6" || group.location_kind === command.location_kind) &&
             group.unit_ids.length === command.unit_ids.length && group.unit_ids.every((unitId, index) => unitId === command.unit_ids[index]));
         const exactUnit = command.operation === "fixed-opening-unit-confirmation" &&
           (command.schema === "cna-local-hotseat-command/v5"
-            ? parsed.schema === "cna-local-hotseat-view/v15"
+            ? (parsed.schema === "cna-local-hotseat-view/v15" || parsed.schema === "cna-local-hotseat-view/v16")
             : parsed.schema === "cna-local-hotseat-view/v14") && (parsed.own.fixed_units ?? []).some((unit) =>
             unit.requirement_id === command.requirement_id && unit.unit_id === command.unit_ids[0] &&
             unit.location === command.location && unit.recorded_value === command.location &&
@@ -356,14 +357,14 @@ export function HotseatSideView() {
   const pendingTruckSplits = snapshot
     ? snapshot.own.first_line_truck_splits?.filter((split) => split.recorded_value === null) ?? []
     : [];
-  const playerSupplyGroups = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15"
+  const playerSupplyGroups = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15" || snapshot?.schema === "cna-local-hotseat-view/v16"
     ? snapshot.own.player_supply_groups
     : [];
-  const hasV10View = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15";
-  const openingDummyGroups = snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15"
+  const hasV10View = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15" || snapshot?.schema === "cna-local-hotseat-view/v16";
+  const openingDummyGroups = snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15" || snapshot?.schema === "cna-local-hotseat-view/v16"
     ? snapshot.own.opening_dummy_supply_groups
     : [];
-  const openingRailTerminal = snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15"
+  const openingRailTerminal = snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15" || snapshot?.schema === "cna-local-hotseat-view/v16"
     ? snapshot.own.opening_rail_terminal
     : null;
   const fixedGroups = snapshot
@@ -521,6 +522,8 @@ export function HotseatSideView() {
                         <strong>{group.id}</strong>
                         <span>{group.recorded ? `Recorded at ${group.location}` : `Not recorded · expected at ${group.location}`}</span>
                         <span>{group.unit_ids.join(", ")}</span>
+                        {group.location_kind === "holding-box" && <span>Off-map region box · {group.unit_ids.length} members</span>}
+                        {group.oa_members?.filter((member) => member.assigned_parent !== null).map((member) => <span key={member.unit_id}>OA assignment: {member.unit_id} to {member.assigned_parent}</span>)}
                         {group.attachments?.map((attachment) => (
                           <span key={`${group.id}:${attachment.unit_id}`}>
                             Active attachment: {attachment.unit_id} to {attachment.attached_to}; assigned parent: {attachment.assigned_parent}
@@ -534,7 +537,7 @@ export function HotseatSideView() {
                         {group.starting_attachment_rule && (
                           <span>Starting attachment rule: {group.starting_attachment_rule.reference}</span>
                         )}
-                        {(snapshot.schema === "cna-local-hotseat-view/v14" || snapshot.schema === "cna-local-hotseat-view/v15") && !group.recorded && (
+                        {(snapshot.schema === "cna-local-hotseat-view/v14" || snapshot.schema === "cna-local-hotseat-view/v15" || snapshot.schema === "cna-local-hotseat-view/v16") && !group.recorded && (
                           <button type="button" disabled={bridgeBusy} onClick={() => prepareFixedGroup(group.id, group.location)}>
                             {bridgeNonce ? "Confirm this fixed group in the local session" : "Prepare fixed-group command · not applied"}
                           </button>
@@ -561,7 +564,7 @@ export function HotseatSideView() {
                   )}
                 </>
               )}
-              {(snapshot.schema === "cna-local-hotseat-view/v14" || snapshot.schema === "cna-local-hotseat-view/v15") && snapshot.own.fixed_units.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v14" || snapshot.schema === "cna-local-hotseat-view/v15" || snapshot.schema === "cna-local-hotseat-view/v16") && snapshot.own.fixed_units.length > 0 && (
                 <>
                   <h4>Fixed opening units</h4>
                   <ul className="hotseat-view-list">

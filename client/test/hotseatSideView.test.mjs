@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
@@ -146,6 +147,66 @@ test("v15 keeps the directly sourced Tripolitania region box typed through confi
   const wrongKind = structuredClone(snapshot);
   wrongKind.own.fixed_units[0].location_kind = "fixed-hex";
   assert.throws(() => parseHotseatSideView(wrongKind, "axis"), /exact source-verified requirement/);
+});
+
+test("v16 accepts only the complete source-derived Tripoli roster and builds a typed whole-group command", async () => {
+  const binding = {
+    scenario_id: "scenario:grazianis-offensive", mode: "land-only", contract_sha256: "a".repeat(64),
+    bundle_id: `sha256:${"b".repeat(64)}`, content_sha256: "c".repeat(64), source_commit: "d".repeat(40),
+    source_tree: "e".repeat(40), policy_fingerprint: `sha256:${"f".repeat(64)}`,
+    snapshot_digest: `sha256:${"1".repeat(64)}`, store_version: 7,
+  };
+  const oaBytes = await readFile(new URL("../../vendor/cna/data/oa/it.json", import.meta.url));
+  const oa = JSON.parse(oaBytes.toString("utf8"));
+  const digest = createHash("sha256").update(oaBytes).digest("hex");
+  const roster = oa.formations.flatMap((formation, i) => formation.units.map((unit, j) => ({
+    unit, formation: formation.id, pointer: `/formations/${i}/units/${j}`,
+  })));
+  const byId = new Map(roster.map((entry) => [entry.unit.id, entry]));
+  const descend = (id) => [byId.get(id), ...roster.filter((entry) => entry.unit.parent === id).flatMap((entry) => descend(entry.unit.id))];
+  const selected = [...descend("unit:it:2nd-ccnn-div-hq"), ...roster.filter((entry) => entry.formation === "3rd-ccnn-21st-april-div"),
+    byId.get("unit:it:xxii-corps-artillery-regt"), byId.get("unit:it:xxiii-corps-artillery-regt")];
+  const members = selected.map((entry) => entry.unit.id);
+  const oa_members = selected.map((entry) => ({ unit_id: entry.unit.id, assigned_parent: entry.unit.parent,
+    oa_source: { path: "data/oa/it.json", sha256: digest, pointer: entry.pointer } }));
+  assert.equal(new Set(members).size, 22);
+  assert.equal(oa_members.filter((member) => member.assigned_parent !== null).length, 15);
+  const id = "setup.axis.deployment.24.group.location";
+  const snapshot = {
+    schema: "cna-local-hotseat-view/v16", session_binding: binding, viewer_side: "axis",
+    phase: "session.setup", started: false, start_eligible: false,
+    opponent_readiness: { required: 2, recorded: 0, complete: false },
+    own: {
+      required: 1, recorded: 0, requirements: [{ id, allowed_values: ["tripoli"], recorded_value: null }],
+      fixed_groups: [{ id, location: "tripoli", location_kind: "holding-box", unit_ids: members, oa_members,
+        attachments: [], opening_relationships: [], starting_attachment_rule: null }],
+      fixed_units: [], initial_units: [], initial_supplies: [], conditional_opening_reserve_candidates: [],
+      first_line_truck_splits: [], setup_coverage: { single_unit_deployment_rows: 1, single_unit_supported_rows: 0,
+        single_unit_uninterpreted_rows: 1, verified_fixed_groups: 1, complete: false, start_eligible: false },
+      readiness_reasons: [{ code: "setup_coverage_unverified", reference_id: null }],
+      opening_headquarters: [], scheduled_opening_arrivals: [], player_supply_groups: [],
+      opening_dummy_supply_groups: [], opening_rail_terminal: null,
+    },
+  };
+  const parsed = parseHotseatSideView(snapshot, "axis");
+  assert.deepEqual(parsed, snapshot);
+  assert.deepEqual(prepareFixedOpeningGroupCommand(parsed, "axis", id, "tripoli", "typed-group"), {
+    schema: "cna-local-hotseat-command/v6", operation: "fixed-opening-group-confirmation", session: binding,
+    actor: "axis", requirement_id: id, request_id: "typed-group", location: "tripoli",
+    location_kind: "holding-box", unit_ids: members,
+  });
+  for (const mutate of [
+    (view) => { view.own.fixed_groups[0].unit_ids.pop(); },
+    (view) => { view.own.fixed_groups[0].oa_members[1].assigned_parent = null; },
+    (view) => { view.own.fixed_groups[0].oa_members[1].oa_source.pointer = "/formations/0/units/0"; },
+    (view) => { view.own.fixed_groups[0].location_kind = "fixed-hex"; },
+    (view) => { view.session_binding.mode = "land-air"; },
+  ]) {
+    const forged = structuredClone(snapshot);
+    mutate(forged);
+    assert.throws(() => parseHotseatSideView(forged, "axis"));
+  }
+  assert.throws(() => prepareFixedOpeningGroupCommand(parsed, "axis", id, "tripolitania", "wrong-box"));
 });
 
 test("accepts and copies a versioned side-scoped local snapshot", () => {

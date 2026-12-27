@@ -1054,6 +1054,107 @@ def _project_direct_matruh_garrison_group(
     )
 
 
+def _project_tripoli_box(
+    source: dict[str, Any],
+    bundle: dict[str, Any],
+    root: Path,
+    occupied: set[str],
+) -> dict[str, Any] | None:
+    """Resolve the one exact region-box roster by the ledger-bound OA tree."""
+    rows = source["sides"]["axis"]["deployments"]
+    row = {
+        "placement": {"box": "tripoli"},
+        "units": [
+            {"unit": "unit:it:2nd-ccnn-div-hq"},
+            {"formation": "it:3rd-ccnn-21st-april-div"},
+            {"unit": "unit:it:xxii-corps-artillery-regt"},
+            {"unit": "unit:it:xxiii-corps-artillery-regt"},
+        ],
+    }
+    if len(rows) <= 24 or rows[24] != row:
+        return None
+    data, ledger = _verified_bundle_bytes(bundle, root, "data/oa/it.json", "Tripoli OA")
+    formations = _strict_json_bytes(data, "Tripoli OA")["formations"]
+    records = {
+        u["id"]: (u, f"/formations/{i}/units/{j}", f["id"])
+        for i, f in enumerate(formations)
+        for j, u in enumerate(f["units"])
+    }
+
+    def descendants(uid: str) -> list[str]:
+        return [
+            uid,
+            *(
+                d
+                for key, (u, _, _) in records.items()
+                if u.get("parent") == uid
+                for d in descendants(key)
+            ),
+        ]
+
+    members = descendants(row["units"][0]["unit"])
+    members += [
+        uid for uid, (_, _, f) in records.items() if f == "3rd-ccnn-21st-april-div"
+    ]
+    members += [entry["unit"] for entry in row["units"][2:]]
+    selected = set(members)
+    if len(members) != 22 or len(selected) != 22 or selected & occupied:
+        return None
+    if any(
+        records[uid][0].get("arrives") != "deployed"
+        or records[uid][0].get("parent") not in selected | {None}
+        for uid in members
+    ):
+        return None
+
+    # Reject references to a selected member, its OA ancestor or its formation
+    # elsewhere in either side's authored deployments (including assignment lists).
+    def strings(value: Any) -> set[str]:
+        if isinstance(value, str):
+            return {value}
+        if isinstance(value, dict):
+            return {v for item in value.values() for v in strings(item)}
+        if isinstance(value, list):
+            return {v for item in value for v in strings(item)}
+        return set()
+
+    for side, document in source["sides"].items():
+        for i, other in enumerate(document.get("deployments", [])):
+            if side == "axis" and i == 24:
+                continue
+            refs = strings(other)
+            if refs & selected or any(
+                "it:" + records[uid][2] in refs for uid in members
+            ):
+                return None
+            for ref in refs & records.keys():
+                if selected.intersection(descendants(ref)):
+                    return None
+    for path in ("rules/scenarios/00-reading-scenarios.md", "rules/40-movement.md"):
+        _verified_bundle_bytes(bundle, root, path, "Tripoli placement rule")
+    return {
+        "id": "setup.axis.deployment.24.group.location",
+        "side": "axis",
+        "unit_ids": members,
+        "location": {"kind": "holding-box", "id": "tripoli"},
+        "source_pointer": "/sides/axis/deployments/24",
+        "ignored_fields": [],
+        "attachments": [],
+        "oa_members": [
+            {
+                "unit_id": uid,
+                "assigned_parent": records[uid][0].get("parent"),
+                "oa_source": {
+                    "path": "data/oa/it.json",
+                    "sha256": ledger["sha256"],
+                    "pointer": records[uid][1],
+                },
+            }
+            for uid in members
+        ],
+    }
+
+
 def _derive_atomic_fixed_groups(
     source_document: dict[str, Any],
     side: str,
@@ -3211,6 +3312,24 @@ def _derive_hotseat_contract(
         )
         for side in sorted(SIDES)
     }
+    if (
+        selection.scenario_id == "scenario:grazianis-offensive"
+        and selection.mode == "land-only"
+    ):
+        tripoli = _project_tripoli_box(
+            source_document,
+            bundle_manifest,
+            root,
+            already_supported_units
+            | {
+                uid
+                for groups in groups_by_side.values()
+                for group in groups
+                for uid in group["unit_ids"]
+            },
+        )
+        if tripoli is not None:
+            groups_by_side["axis"].append(tripoli)
     first_line_truck_splits = _derive_first_line_truck_splits(
         selection,
         source_document,
@@ -3312,7 +3431,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    legacy_before_tripolitania = _legacy_hotseat_v10_before_tripolitania_box(expected)
+    prior = _legacy_hotseat_before_tripoli_group(expected)
+    if contract == prior:
+        return prior["contract_sha256"]
+    legacy_before_tripolitania = _legacy_hotseat_v10_before_tripolitania_box(prior)
     if contract == legacy_before_tripolitania:
         return legacy_before_tripolitania["contract_sha256"]
     legacy_before_matruh_garrison = _legacy_hotseat_v10_before_matruh_garrison(
@@ -3422,10 +3544,30 @@ def verify_hotseat_contract(
     )
 
 
+def _legacy_hotseat_before_tripoli_group(current: dict[str, Any]) -> dict[str, Any]:
+    groups = current.get("fixed_groups", {}).get("by_side", {}).get("axis", [])
+    if not any(
+        g.get("source_pointer") == "/sides/axis/deployments/24"
+        and g.get("location") == {"kind": "holding-box", "id": "tripoli"}
+        for g in groups
+    ):
+        return current
+    legacy = copy.deepcopy(current)
+    legacy["fixed_groups"]["by_side"]["axis"] = [
+        g for g in groups if g.get("source_pointer") != "/sides/axis/deployments/24"
+    ]
+    legacy.pop("contract_sha256")
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
 def _legacy_hotseat_v10_before_tripolitania_box(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct v10 before the direct Tripolitania box requirement."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     selection = current.get("selection")
     if not (
         current.get("schema_version") == HOTSEAT_CONTRACT_SCHEMA_VERSION
@@ -3513,6 +3655,7 @@ def _legacy_hotseat_v10_before_matruh_garrison(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct v10 after all five Axis attachments but before Matruh."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     current = _legacy_hotseat_v10_before_tripolitania_box(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
@@ -3590,6 +3733,7 @@ def _legacy_hotseat_v10_without_new_direct_opening_attachments(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct v10 before the later Axis attachments and CW garrison group."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     current = _legacy_hotseat_v10_before_tripolitania_box(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
@@ -3696,6 +3840,7 @@ def _legacy_hotseat_v10_without_axis_dummy_groups(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Preserve the earlier contract with only the Commonwealth dummy group."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     current = _legacy_hotseat_v10_without_new_direct_opening_attachments(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
@@ -3749,6 +3894,7 @@ def _legacy_hotseat_v10_without_axis_dump2_group(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Preserve the v10 contract that already offered Dump 1 but not Dump 2."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     current = _legacy_hotseat_v10_without_new_direct_opening_attachments(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
@@ -3801,6 +3947,7 @@ def _legacy_hotseat_v10_without_axis_dump_groups(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Preserve the v10 supply-group contract issued before Axis dump groups."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     current = _legacy_hotseat_v10_without_new_direct_opening_attachments(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
@@ -3856,6 +4003,7 @@ def _legacy_hotseat_v10_without_opening_rail_terminal(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Preserve v10 saves created before the operational terminal projection."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -3875,6 +4023,7 @@ def _legacy_hotseat_v10_without_dummy_supply_groups(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct the exact earlier v10 contract without the optional dummy choice."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     current = _legacy_hotseat_v10_without_axis_dump_groups(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
@@ -3895,6 +4044,7 @@ def _legacy_hotseat_v10_without_dummy_supply_groups(
 
 def _legacy_hotseat_v10_supply_contract(current: dict[str, Any]) -> dict[str, Any]:
     """Reconstruct v10's original one-row supply schema for existing saves."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -3919,6 +4069,7 @@ def _legacy_hotseat_v10_player_supply_groups_contract(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct v10's single together-choice groups before Cairo support."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     current = _legacy_hotseat_v10_without_axis_dump_groups(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
@@ -3973,6 +4124,7 @@ def _legacy_hotseat_v10_before_alexandria_supply_group_contract(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct the v10 group contract before Alexandria was selectable."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     current = _legacy_hotseat_v10_without_axis_dump_groups(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
@@ -4018,6 +4170,7 @@ def _legacy_hotseat_v10_player_supply_contract(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct the v10 player-choice contract before fixed Axis stock v3."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -4041,6 +4194,7 @@ def _legacy_hotseat_v10_named_supply_contract(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct v10's named-city supply schema for existing save replay."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -4062,6 +4216,7 @@ def _legacy_hotseat_v10_tripoli_supply_contract(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct v10's Tripoli-box schema without the later C0716 row."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -4085,6 +4240,7 @@ def _legacy_hotseat_v10_without_player_supply_groups(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct the pre-choice v10 contract without changing its policy."""
+    current = _legacy_hotseat_before_tripoli_group(current)
     legacy = copy.deepcopy(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
@@ -4226,7 +4382,20 @@ def _hotseat_fixed_hex_ids(contract: dict[str, Any]) -> list[str]:
                     "hotseat map lookup found an unsupported location"
                 )
         for group in contract.get("fixed_groups", {}).get("by_side", {}).get(side, []):
-            locations.add(group["location"]["id"])
+            if group["location"]["kind"] == "fixed-hex":
+                locations.add(group["location"]["id"])
+            elif (
+                group["location"] != {"kind": "holding-box", "id": "tripoli"}
+                or group["id"] != "setup.axis.deployment.24.group.location"
+                or group["source_pointer"] != "/sides/axis/deployments/24"
+                or side != "axis"
+                or contract["selection"]
+                != {
+                    "scenario_id": "scenario:grazianis-offensive",
+                    "mode": "land-only",
+                }
+            ):
+                raise SetupContractError("unsupported fixed group location")
     for group in contract.get("player_supply_groups", {}).get("groups", []):
         options = group.get("location_options") if isinstance(group, dict) else None
         if not isinstance(options, list):
@@ -7276,9 +7445,12 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
-            if submitted != computed:
+            legacy_before_tripoli = _legacy_hotseat_before_tripoli_group(computed)
+            if submitted == legacy_before_tripoli:
+                verified = legacy_before_tripoli
+            elif submitted != computed:
                 legacy_before_tripolitania = (
-                    _legacy_hotseat_v10_before_tripolitania_box(computed)
+                    _legacy_hotseat_v10_before_tripolitania_box(legacy_before_tripoli)
                 )
                 legacy_before_matruh_garrison = (
                     _legacy_hotseat_v10_before_matruh_garrison(

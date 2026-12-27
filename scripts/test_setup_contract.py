@@ -2469,6 +2469,11 @@ def test_hotseat_initial_supply_v5_resolves_fixed_axis_cities_tripoli_box_and_c0
                 assert supply["source_group_index"] == group_index
 
     legacy_v4 = copy.deepcopy(contract)
+    legacy_v4["fixed_groups"]["by_side"]["axis"] = [
+        group
+        for group in legacy_v4["fixed_groups"]["by_side"]["axis"]
+        if group["source_pointer"] != "/sides/axis/deployments/24"
+    ]
     legacy_v4.pop("opening_dummy_supply_groups")
     legacy_v4.pop("opening_rail_terminal")
     legacy_v4["initial_supply_state_schema_version"] = (
@@ -3350,3 +3355,53 @@ def test_cli_rejects_negative_deployment_index_cleanly(
     )
     assert not output.exists()
     assert "invalid scenario, side, or deployment selection" in capsys.readouterr().err
+
+
+def test_tripoli_group_is_exact_source_bound_roster(tmp_path: Path) -> None:
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    contract, _ = setup_contract._produce_hotseat_from_project(selection)
+    group = next(
+        g
+        for g in contract["fixed_groups"]["by_side"]["axis"]
+        if g["source_pointer"] == "/sides/axis/deployments/24"
+    )
+    assert group["location"] == {"kind": "holding-box", "id": "tripoli"}
+    assert len(set(group["unit_ids"])) == 22
+    assert (
+        len([m for m in group["oa_members"] if m["assigned_parent"] is not None]) == 15
+    )
+    assert group["unit_ids"] == [m["unit_id"] for m in group["oa_members"]]
+    assert "tripoli" not in setup_contract._hotseat_fixed_hex_ids(contract)
+    prior = setup_contract._legacy_hotseat_before_tripoli_group(contract)
+    assert len(prior["fixed_groups"]["by_side"]["axis"]) == 5
+    assert prior["side_inputs"] == contract["side_inputs"]
+    assert not contract["coverage"]["start_eligible"]
+    path = tmp_path / "prior-tripolitania-contract.json"
+    path.write_text(json.dumps(prior), encoding="utf-8")
+    args = [
+        "verify-hotseat",
+        "--scenario",
+        selection.scenario_id,
+        "--mode",
+        selection.mode,
+        "--contract",
+        str(path),
+        "--resolve-map-cells",
+        "--json",
+    ]
+    assert setup_contract.main(args) == 0
+    altered = copy.deepcopy(contract)
+    altered_group = next(
+        g
+        for g in altered["fixed_groups"]["by_side"]["axis"]
+        if g["source_pointer"] == "/sides/axis/deployments/24"
+    )
+    altered_group["oa_members"][1]["assigned_parent"] = None
+    altered.pop("contract_sha256")
+    altered["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(altered)
+    )
+    path.write_text(json.dumps(altered), encoding="utf-8")
+    assert setup_contract.main(args) == 1
