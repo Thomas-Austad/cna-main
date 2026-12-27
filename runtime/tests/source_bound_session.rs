@@ -7234,7 +7234,7 @@ fn compiled_hotseat_records_and_reopens_matruh_garrison_relationship_group() {
         "show Commonwealth's source-bound garrison group",
     );
     let owner_view: Value = serde_json::from_slice(&owner_view.stdout).unwrap();
-    assert_eq!(owner_view["schema"], "cna-local-hotseat-view/v13");
+    assert_eq!(owner_view["schema"], "cna-local-hotseat-view/v14");
     let visible_group = owner_view["own"]["fixed_groups"]
         .as_array()
         .unwrap()
@@ -7258,7 +7258,7 @@ fn compiled_hotseat_records_and_reopens_matruh_garrison_relationship_group() {
             .all(|unit| unit["unit_id"] != expected_members[0])
     );
     let client_view = validate_client_hotseat_view(root, &owner_view.to_string(), "cw");
-    assert_eq!(client_view["schema"], "cna-local-hotseat-view/v13");
+    assert_eq!(client_view["schema"], "cna-local-hotseat-view/v14");
 
     let opponent_view = invoke_hotseat(
         &save_dir,
@@ -7386,6 +7386,308 @@ fn compiled_hotseat_records_and_reopens_matruh_garrison_relationship_group() {
             .iter()
             .all(|candidate| candidate["id"] != requirement.id)
     );
+}
+
+#[test]
+fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browser_command_shape() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary.path().join("verified-hotseat.json");
+    let selection =
+        produce_public_hotseat(root, &contract_path, Some("scenario:grazianis-offensive"));
+    assert_eq!(selection.mode, "land-only");
+    let contract: Value = serde_json::from_slice(&fs::read(&contract_path).unwrap()).unwrap();
+    let axis_group = contract["fixed_groups"]["by_side"]["axis"]
+        .as_array()
+        .expect("Axis fixed groups")
+        .iter()
+        .find(|group| {
+            group["attachments"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+                || group["opening_relationships"]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty())
+        })
+        .expect("one source-verified Axis group with an opening attachment relation");
+    let axis_group_id = axis_group["id"].as_str().unwrap().to_owned();
+    let axis_location = axis_group["location"]["id"].as_str().unwrap().to_owned();
+    let axis_members = axis_group["unit_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|unit| unit.as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert!(axis_members.len() >= 2);
+    let cw_group = contract["fixed_groups"]["by_side"]["cw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["source_pointer"] == "/sides/cw/deployments/7")
+        .expect("source-verified Commonwealth Matruh garrison");
+    let cw_group_id = cw_group["id"].as_str().unwrap().to_owned();
+    let cw_location = cw_group["location"]["id"].as_str().unwrap().to_owned();
+    let cw_members = cw_group["unit_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|unit| unit.as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+
+    let save_dir = temporary.path().join("fixed-opening-session");
+    let initialized = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(&initialized, "initialize a real source-bound two-side save");
+    let initial_bytes = capture_tree(&save_dir).unwrap();
+    let command_path = temporary.path().join("fixed-opening-command.json");
+    let view = |side: &str| {
+        let output = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-view",
+            &viewer_side_arguments(side),
+        );
+        assert_success(&output, "read the explicit owner-side compiled view");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let apply = |command: &Value| {
+        fs::write(&command_path, serde_json::to_vec(command).unwrap()).unwrap();
+        invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-apply-command",
+            &[
+                "--command-file".to_owned(),
+                command_path.display().to_string(),
+            ],
+        )
+    };
+    let mut axis_view = view("axis");
+    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v14");
+    let axis_command = json!({
+        "schema": "cna-local-hotseat-command/v4",
+        "operation": "fixed-opening-group-confirmation",
+        "session": axis_view["session_binding"].clone(),
+        "actor": "axis",
+        "requirement_id": axis_group_id,
+        "request_id": "compiled-browser-shaped-axis-group",
+        "location": axis_location,
+        "unit_ids": axis_members,
+    });
+    for (request, mutate, expected_error) in [
+        (
+            "partial-group",
+            0_u8,
+            "does not match an exact verified unit or whole group",
+        ),
+        (
+            "wrong-side",
+            1_u8,
+            "does not match an exact verified unit or whole group",
+        ),
+        (
+            "stale-binding",
+            2_u8,
+            "different or stale verified session generation",
+        ),
+        ("unknown-command-field", 3_u8, "unknown field"),
+    ] {
+        let mut candidate = axis_command.clone();
+        candidate["request_id"] = json!(request);
+        match mutate {
+            0 => {
+                candidate["unit_ids"].as_array_mut().unwrap().pop();
+            }
+            1 => candidate["actor"] = json!("cw"),
+            2 => candidate["session"]["snapshot_digest"] = json!("sha256:stale"),
+            _ => candidate["unrecognized"] = json!(true),
+        }
+        let rejected = apply(&candidate);
+        assert_failure_contains(&rejected, expected_error);
+        assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
+    }
+
+    let axis_applied = apply(&axis_command);
+    assert_success(
+        &axis_applied,
+        "apply a whole source-verified Axis fixed group",
+    );
+    let axis_saved_bytes = capture_tree(&save_dir).unwrap();
+    axis_view = view("axis");
+    assert_eq!(
+        axis_view["own"]["requirements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == axis_group_id)
+            .unwrap()["recorded_value"],
+        json!(axis_location)
+    );
+    assert_eq!(
+        axis_view["own"]["fixed_groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == axis_group_id)
+            .unwrap()["unit_ids"],
+        json!(axis_members)
+    );
+    let fresh_open = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(
+        &fresh_open,
+        "reopen Axis group from a separate compiled process",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), axis_saved_bytes);
+
+    let cw_view_before = view("cw");
+    assert_eq!(cw_view_before["schema"], "cna-local-hotseat-view/v14");
+    let mut cw_command = json!({
+        "schema": "cna-local-hotseat-command/v4",
+        "operation": "fixed-opening-group-confirmation",
+        "session": cw_view_before["session_binding"].clone(),
+        "actor": "cw",
+        "requirement_id": cw_group_id,
+        "request_id": "compiled-browser-shaped-cw-garrison",
+        "location": cw_location,
+        "unit_ids": cw_members,
+    });
+    let before_cw_bytes = capture_tree(&save_dir).unwrap();
+    cw_command["unit_ids"].as_array_mut().unwrap().pop();
+    let partial_cw = apply(&cw_command);
+    assert_failure_contains(
+        &partial_cw,
+        "does not match an exact verified unit or whole group",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), before_cw_bytes);
+    cw_command["unit_ids"] = json!(cw_members);
+    let cw_applied = apply(&cw_command);
+    assert_success(
+        &cw_applied,
+        "apply the complete source-verified Matruh group",
+    );
+    let both_saved_bytes = capture_tree(&save_dir).unwrap();
+    let cw_view = view("cw");
+    assert_eq!(
+        cw_view["own"]["requirements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == cw_group_id)
+            .unwrap()["recorded_value"],
+        json!(cw_location)
+    );
+    let axis_opponent_view = view("axis");
+    let axis_opponent_text = axis_opponent_view.to_string();
+    for member in &cw_members {
+        assert!(
+            !axis_opponent_text.contains(member),
+            "opponent view leaked {member}"
+        );
+    }
+    let duplicate_cw = json!({
+        "schema": "cna-local-hotseat-command/v4",
+        "operation": "fixed-opening-group-confirmation",
+        "session": cw_view["session_binding"].clone(),
+        "actor": "cw",
+        "requirement_id": cw_group_id,
+        "request_id": "compiled-browser-shaped-cw-duplicate",
+        "location": cw_location,
+        "unit_ids": cw_members,
+    });
+    let duplicate = apply(&duplicate_cw);
+    assert_failure_contains(&duplicate, "already has a record");
+    assert_eq!(capture_tree(&save_dir).unwrap(), both_saved_bytes);
+
+    let latest_axis = view("axis");
+    let single = latest_axis["own"]["fixed_units"]
+        .as_array()
+        .expect("v14 fixed single-unit rows")
+        .iter()
+        .find(|unit| unit["recorded_value"].is_null())
+        .expect("one source-verified direct fixed unit remains pending");
+    let single_requirement = single["requirement_id"].as_str().unwrap();
+    let single_unit = single["unit_id"].as_str().unwrap();
+    let single_location = single["location"].as_str().unwrap();
+    let mut single_command = json!({
+        "schema": "cna-local-hotseat-command/v4",
+        "operation": "fixed-opening-unit-confirmation",
+        "session": latest_axis["session_binding"].clone(),
+        "actor": "axis",
+        "requirement_id": single_requirement,
+        "request_id": "compiled-browser-shaped-single-unit",
+        "location": single_location,
+        "unit_ids": [single_unit],
+    });
+    let before_single_bytes = capture_tree(&save_dir).unwrap();
+    single_command["unit_ids"][0] = json!("unit:axis:forged");
+    let forged_single = apply(&single_command);
+    assert_failure_contains(
+        &forged_single,
+        "does not match an exact verified unit or whole group",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), before_single_bytes);
+    single_command["unit_ids"][0] = json!(single_unit);
+    single_command["request_id"] = json!("compiled-browser-shaped-single-unit-valid");
+    let single_applied = apply(&single_command);
+    assert_success(
+        &single_applied,
+        "apply one source-verified direct fixed unit",
+    );
+    let final_bytes = capture_tree(&save_dir).unwrap();
+    let reopened = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(
+        &reopened,
+        "reopen both sides and the fixed unit in a fresh process",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), final_bytes);
+    let final_axis = view("axis");
+    assert_eq!(
+        final_axis["own"]["fixed_units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|unit| unit["requirement_id"] == single_requirement)
+            .unwrap()["recorded_value"],
+        json!(single_location)
+    );
+    let premature_start = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-start",
+        &start_arguments(
+            "fixed-command-premature-start",
+            final_axis["session_binding"]["store_version"]
+                .as_u64()
+                .unwrap(),
+        ),
+    );
+    assert_failure_contains(
+        &premature_start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), final_bytes);
 }
 
 #[test]
@@ -8481,6 +8783,9 @@ fn assert_hotseat_side_view(
     .collect::<std::collections::BTreeSet<_>>();
     if contract.get("opening_rail_terminal").is_some() {
         expected_own_keys.insert("opening_rail_terminal".to_owned());
+    }
+    if expected_hotseat_view_schema(contract) == "cna-local-hotseat-view/v14" {
+        expected_own_keys.insert("fixed_units".to_owned());
     }
     assert_eq!(object_keys(&view["own"]), expected_own_keys);
     assert_eq!(
@@ -9922,7 +10227,7 @@ fn refresh_hotseat_contract_digest(contract: &mut Value) {
 
 fn expected_hotseat_view_schema(contract: &Value) -> &'static str {
     if contract["fixed_groups"]["schema_version"].as_u64() == Some(2) {
-        return "cna-local-hotseat-view/v13";
+        return "cna-local-hotseat-view/v14";
     }
     if contract.get("opening_rail_terminal").is_some() {
         return "cna-local-hotseat-view/v12";

@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { mkdtemp, open, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
+import { applyAndRefresh, sameHotseatBinding, bridgeResponseStatus } from "./local_hotseat_bridge_state.mjs";
 
 const runFile = promisify(execFile);
 const MAX_BODY_BYTES = 8192;
@@ -18,6 +19,8 @@ const allowedOperations = new Set([
   "player-supply-group-distribution",
   "conditional-opening-reserve-choice",
   "opening-dummy-supply-group-location",
+  "fixed-opening-unit-confirmation",
+  "fixed-opening-group-confirmation",
 ]);
 
 function fail(message) {
@@ -123,7 +126,13 @@ async function main() {
         }
         if (path !== "/api/apply" || !exactKeys(body, ["side", "command"]) || !["axis", "cw"].includes(body.side)) fail("Unsupported local action.");
         const command = body.command;
-        if (!command || typeof command !== "object" || command.actor !== body.side || !allowedOperations.has(command.operation) || !["cna-local-hotseat-command/v1", "cna-local-hotseat-command/v2", "cna-local-hotseat-command/v3"].includes(command.schema)) fail("Command does not match the explicit side handoff.");
+        if (!command || typeof command !== "object" || command.actor !== body.side || !allowedOperations.has(command.operation) || !["cna-local-hotseat-command/v1", "cna-local-hotseat-command/v2", "cna-local-hotseat-command/v3", "cna-local-hotseat-command/v4"].includes(command.schema)) fail("Command does not match the explicit side handoff.");
+        const viewArgs = ["session", "source-hotseat-view", "--save-dir", saveDir, "--contract", contract, "--scenario", args["--scenario"], "--mode", args["--mode"], "--viewer-side", body.side];
+        const beforeResult = await runFile(binary, viewArgs, { maxBuffer: MAX_OUTPUT_BYTES, windowsHide: true });
+        const beforeView = JSON.parse(beforeResult.stdout);
+        if (beforeView.viewer_side !== body.side || !sameHotseatBinding(beforeView.session_binding, command.session)) {
+          return { outcome: "rejected", error: "This command is stale or belongs to a different side/session. Reload the live view before choosing again.", view: beforeView };
+        }
         const commandPath = join(temporary, `${randomBytes(16).toString("hex")}.json`);
         const file = await open(commandPath, "wx", 0o600);
         try {
@@ -131,20 +140,35 @@ async function main() {
         } finally {
           await file.close();
         }
-        try {
-          await runFile(binary, ["session", "source-hotseat-apply-command", "--save-dir", saveDir, "--contract", contract, "--scenario", args["--scenario"], "--mode", args["--mode"], "--command-file", commandPath], { maxBuffer: MAX_OUTPUT_BYTES, windowsHide: true });
-        } finally {
-          await rm(commandPath, { force: true });
-        }
-        const refreshed = await runFile(binary, ["session", "source-hotseat-view", "--save-dir", saveDir, "--contract", contract, "--scenario", args["--scenario"], "--mode", args["--mode"], "--viewer-side", body.side], { maxBuffer: MAX_OUTPUT_BYTES, windowsHide: true });
-        return { applied: true, view: JSON.parse(refreshed.stdout) };
+        const outcome = await applyAndRefresh({
+          beforeView,
+          command,
+          apply: async () => {
+            try {
+              await runFile(binary, ["session", "source-hotseat-apply-command", "--save-dir", saveDir, "--contract", contract, "--scenario", args["--scenario"], "--mode", args["--mode"], "--command-file", commandPath], { maxBuffer: MAX_OUTPUT_BYTES, windowsHide: true });
+            } catch (error) {
+              const diagnostic = `${error?.stderr ?? ""}\n${error?.stdout ?? ""}`;
+              error.authoritativeRejection = /(?:invalid input:|command rejected:)/.test(diagnostic);
+              throw error;
+            } finally {
+              await rm(commandPath, { force: true });
+            }
+          },
+          refresh: async () => {
+            const refreshed = await runFile(binary, viewArgs, { maxBuffer: MAX_OUTPUT_BYTES, windowsHide: true });
+            return JSON.parse(refreshed.stdout);
+          },
+        });
+        return outcome;
       };
       const current = serial.then(task, task);
       serial = current.catch(() => {});
       try {
-        json(response, 200, await current);
+        const outcome = await current;
+        const status = bridgeResponseStatus(path, outcome);
+        json(response, status, outcome);
       } catch {
-        json(response, 409, { applied: false, error: "The compiled runtime rejected or could not complete this request. Reload the live view before trying again." });
+        json(response, 400, { outcome: "rejected", error: "The local request was rejected before the compiled apply step. Reload the live view before choosing again." });
       }
       return;
     }

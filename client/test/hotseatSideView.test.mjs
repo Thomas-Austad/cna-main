@@ -7,6 +7,8 @@ import {
   prepareConditionalOpeningReserveCommand,
   prepareFirstLineTruckBatchCommand,
   prepareFirstLineTruckCommand,
+  prepareFixedOpeningGroupCommand,
+  prepareFixedOpeningUnitCommand,
   prepareOpeningDummySupplyGroupCommand,
   preparePlayerSupplyGroupCommand,
   recordedFixedGroupExcerpts,
@@ -14,6 +16,75 @@ import {
 
 const fixturePath = new URL("./fixtures/hotseat-side-view-synthetic.json", import.meta.url);
 const fixture = JSON.parse(await readFile(fixturePath, "utf8"));
+
+test("v14 offers only exact fixed unit/group confirmations and binds commands to the live session", () => {
+  const binding = {
+    scenario_id: "scenario:synthetic", mode: "land-only", contract_sha256: "a".repeat(64),
+    bundle_id: `sha256:${"b".repeat(64)}`, content_sha256: "c".repeat(64), source_commit: "d".repeat(40),
+    source_tree: "e".repeat(40), policy_fingerprint: `sha256:${"f".repeat(64)}`,
+    snapshot_digest: `sha256:${"1".repeat(64)}`, store_version: 7,
+  };
+  const groupId = "setup.axis.deployment.3.group.location";
+  const unitRequirementId = "setup.axis.deployment.4.unit.location";
+  const groupMembers = ["unit:axis:synthetic-parent", "unit:axis:synthetic-child"];
+  const snapshot = {
+    schema: "cna-local-hotseat-view/v14",
+    session_binding: binding,
+    viewer_side: "axis",
+    phase: "session.setup",
+    started: false,
+    start_eligible: false,
+    opponent_readiness: { required: 2, recorded: 0, complete: false },
+    own: {
+      required: 2,
+      recorded: 0,
+      requirements: [
+        { id: groupId, allowed_values: ["C0101"], recorded_value: null },
+        { id: unitRequirementId, allowed_values: ["C0102"], recorded_value: null },
+      ],
+      fixed_groups: [{
+        id: groupId, location: "C0101", unit_ids: groupMembers,
+        attachments: [], opening_relationships: [], starting_attachment_rule: null,
+      }],
+      fixed_units: [{
+        requirement_id: unitRequirementId, unit_id: "unit:axis:synthetic-single",
+        location: "C0102", source_pointer: "/sides/axis/deployments/4", recorded_value: null,
+      }],
+      initial_units: [],
+      initial_supplies: [],
+      conditional_opening_reserve_candidates: [],
+      first_line_truck_splits: [],
+      setup_coverage: {
+        single_unit_deployment_rows: 1, single_unit_supported_rows: 1,
+        single_unit_uninterpreted_rows: 0, verified_fixed_groups: 1, complete: false, start_eligible: false,
+      },
+      readiness_reasons: [{ code: "setup_coverage_unverified", reference_id: null }],
+      opening_headquarters: [],
+      scheduled_opening_arrivals: [],
+      player_supply_groups: [],
+      opening_dummy_supply_groups: [],
+      opening_rail_terminal: null,
+    },
+  };
+  const parsed = parseHotseatSideView(snapshot, "axis");
+  assert.deepEqual(prepareFixedOpeningGroupCommand(parsed, "axis", groupId, "C0101", "group-request"), {
+    schema: "cna-local-hotseat-command/v4", operation: "fixed-opening-group-confirmation", session: binding,
+    actor: "axis", requirement_id: groupId, request_id: "group-request", location: "C0101", unit_ids: groupMembers,
+  });
+  assert.deepEqual(prepareFixedOpeningUnitCommand(parsed, "axis", unitRequirementId, "unit-request"), {
+    schema: "cna-local-hotseat-command/v4", operation: "fixed-opening-unit-confirmation", session: binding,
+    actor: "axis", requirement_id: unitRequirementId, request_id: "unit-request", location: "C0102",
+    unit_ids: ["unit:axis:synthetic-single"],
+  });
+  assert.throws(() => prepareFixedOpeningGroupCommand(parsed, "axis", groupId, "C0102", "wrong-location"), /exact fixed group/);
+  assert.throws(() => prepareFixedOpeningUnitCommand(parsed, "cw", unitRequirementId, "wrong-side"), /does not match/);
+  const unknownField = structuredClone(snapshot);
+  unknownField.own.fixed_units[0].strength = 1;
+  assert.throws(() => parseHotseatSideView(unknownField, "axis"), /unsupported shape/);
+  const changedSourceShape = structuredClone(snapshot);
+  changedSourceShape.own.fixed_units[0].requirement_id = "setup.axis.deployment.5.unit.location";
+  assert.throws(() => parseHotseatSideView(changedSourceShape, "axis"), /exact source-verified requirement/);
+});
 
 test("accepts and copies a versioned side-scoped local snapshot", () => {
   const parsed = parseHotseatSideView(fixture, "axis");

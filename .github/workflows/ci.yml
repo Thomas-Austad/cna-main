@@ -271,3 +271,6 @@ jobs:
 
       - name: Check local hotseat bridge syntax
         run: node --check scripts/local_hotseat_bridge.mjs
+
+      - name: Test local hotseat bridge result classification
+        run: node --test scripts/local_hotseat_bridge_state.test.mjs

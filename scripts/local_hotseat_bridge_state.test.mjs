@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { applyAndRefresh, commandIsRecorded, sameHotseatBinding, bridgeResponseStatus } from "./local_hotseat_bridge_state.mjs";
+
+const binding = {
+  scenario_id: "scenario:synthetic", mode: "land-only", contract_sha256: "a".repeat(64),
+  bundle_id: `sha256:${"b".repeat(64)}`, content_sha256: "c".repeat(64), source_commit: "d".repeat(40),
+  source_tree: "e".repeat(40), policy_fingerprint: `sha256:${"f".repeat(64)}`,
+  snapshot_digest: `sha256:${"1".repeat(64)}`, store_version: 4,
+};
+const command = {
+  schema: "cna-local-hotseat-command/v4", operation: "fixed-opening-group-confirmation", session: binding,
+  actor: "axis", requirement_id: "synthetic-group", request_id: "synthetic-request",
+  location: "synthetic-hex", unit_ids: ["unit:axis:parent", "unit:axis:child"],
+};
+const view = (recordedValue = null, nextBinding = binding) => ({
+  schema: "cna-local-hotseat-view/v14", viewer_side: "axis", session_binding: nextBinding,
+  own: {
+    requirements: [{ id: command.requirement_id, allowed_values: [command.location], recorded_value: recordedValue }],
+    fixed_groups: [{ id: command.requirement_id, location: command.location, unit_ids: command.unit_ids }],
+    fixed_units: [],
+  },
+});
+
+test("records a fixed group only when the refreshed compiled view contains the exact members", async () => {
+  assert.equal(commandIsRecorded(view(command.location), command), true);
+  assert.equal(commandIsRecorded(view(command.location, { ...binding, store_version: 5 }), command), true);
+  const wrongMembers = structuredClone(view(command.location));
+  wrongMembers.own.fixed_groups[0].unit_ids.reverse();
+  assert.equal(commandIsRecorded(wrongMembers, command), false);
+  const result = await applyAndRefresh({ apply: async () => {}, refresh: async () => view(command.location, { ...binding, store_version: 5, snapshot_digest: `sha256:${"2".repeat(64)}` }), beforeView: view(), command });
+  assert.equal(result.outcome, "recorded");
+});
+
+test("a commit followed by refresh failure is reported as committed-needs-refresh, never unsaved", async () => {
+  let applyCount = 0;
+  const result = await applyAndRefresh({
+    apply: async () => { applyCount += 1; },
+    refresh: async () => { throw new Error("injected view failure"); },
+    beforeView: view(), command,
+  });
+  assert.equal(applyCount, 1);
+  assert.equal(result.outcome, "committed-needs-refresh");
+  assert.match(result.error, /do not repeat/);
+});
+
+test("a known runtime rejection is rejected only when refreshed binding is unchanged", async () => {
+  const error = Object.assign(new Error("invalid input"), { authoritativeRejection: true });
+  const rejected = await applyAndRefresh({
+    apply: async () => { throw error; }, refresh: async () => view(), beforeView: view(), command,
+  });
+  assert.equal(rejected.outcome, "rejected");
+  const changed = await applyAndRefresh({
+    apply: async () => { throw error; },
+    refresh: async () => view(null, { ...binding, snapshot_digest: `sha256:${"2".repeat(64)}`, store_version: 5 }),
+    beforeView: view(), command,
+  });
+  assert.equal(changed.outcome, "unknown");
+});
+
+test("ambiguous apply failures never claim a rejection or a commit", async () => {
+  const result = await applyAndRefresh({
+    apply: async () => { throw new Error("process disappeared"); },
+    refresh: async () => view(), beforeView: view(), command,
+  });
+  assert.equal(result.outcome, "unknown");
+  assert.equal(sameHotseatBinding(binding, { ...binding, store_version: 5 }), false);
+});
+
+
+test("a recorded truck batch is recognized without a top-level requirement ID", async () => {
+  const batch = { schema: "cna-local-hotseat-command/v2", operation: "first-line-truck-splits", actor: "axis", session: binding,
+    request_id: "batch", splits: [{ requirement_id: "split-a", value: "a" }, { requirement_id: "split-b", value: "b" }] };
+  const batchView = (recorded, session_binding = binding) => ({ viewer_side: "axis", session_binding, own: { requirements:
+    batch.splits.map((split) => ({ id: split.requirement_id, recorded_value: recorded ? split.value : null })) } });
+  const recorded = batchView(true, { ...binding, store_version: 5, snapshot_digest: `sha256:${"2".repeat(64)}` });
+  assert.equal(commandIsRecorded(recorded, batch), true);
+  assert.equal(commandIsRecorded(batchView(false), batch), false);
+  const result = await applyAndRefresh({ apply: async () => {}, refresh: async () => recorded, beforeView: batchView(false), command: batch });
+  assert.equal(result.outcome, "recorded");
+});
+
+test("an authoritative duplicate rejection cannot be mistaken for a new commit", async () => {
+  const beforeView = view(command.location);
+  const error = Object.assign(new Error("duplicate command"), { authoritativeRejection: true });
+  const result = await applyAndRefresh({ apply: async () => { throw error; }, refresh: async () => beforeView, beforeView, command });
+  assert.equal(result.outcome, "rejected");
+  const ambiguous = await applyAndRefresh({ apply: async () => {}, refresh: async () => beforeView, beforeView, command });
+  assert.equal(ambiguous.outcome, "unknown");
+});
+
+
+test("a successful read-only side view returns HTTP 200, not an apply uncertainty", () => {
+  assert.equal(bridgeResponseStatus("/api/view", { view: view() }), 200);
+  assert.equal(bridgeResponseStatus("/api/view", {}), 503);
+  assert.equal(bridgeResponseStatus("/api/apply", { outcome: "recorded", view: view(command.location) }), 200);
+  assert.equal(bridgeResponseStatus("/api/apply", { outcome: "rejected" }), 409);
+  assert.equal(bridgeResponseStatus("/api/apply", { outcome: "committed-needs-refresh" }), 202);
+  assert.equal(bridgeResponseStatus("/api/apply", { outcome: "unknown" }), 503);
+});

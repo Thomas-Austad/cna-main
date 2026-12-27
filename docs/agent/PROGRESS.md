@@ -1,5 +1,23 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-27 (P07-03/#88 fixed unit and group browser confirmation)
+
+- Baseline `e3e89b1c2433b7f83d21d808badee4de9b182d10`. The strict v4
+  command admits only a verified pending fixed single unit or whole group, with
+  exact session binding, actor, fixed location and complete member IDs. The
+  current v14 owner view preserves historical projections.
+- Actual Chromium/Playwright: confirmed an Axis opening attachment group, an
+  Axis fixed unit, and the six-member Commonwealth Matruh group after explicit
+  side handoff, without command files or console use during the actions. Each
+  refreshed view matched a separate compiled reopen; stale, partial and
+  wrong-side attempts did not mutate saved bytes; both sides were redacted.
+- Full local compiled source-bound tests 21/21 passed on the exact recovered
+  runtime patch; client 18/18 and pinned production build passed. Browser QA
+  corrected bridge-only acknowledgement/read/duplicate classification issues;
+  seven bridge tests and 26 CI/project guard tests passed. Evidence:
+  [fixed confirmation](../evidence/P07-03-local-hotseat-fixed-confirmation-2026-12-27.md).
+- Start remains unavailable. #86/#88 remain open; exact hosted CI must pass.
+
 ## Current checkpoint — 2026-12-27 (P07-03/#88 local compiled hotseat bridge)
 
 - Baseline public `main`: `7fddcadba223f22fae85a55730709a48d5e74b2a`,

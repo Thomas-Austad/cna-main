@@ -23,7 +23,7 @@ The first playable milestone is a Land-only alpha of **Graziani's Offensive**, G
 - `docs/planning/` — product scope, roadmap, backlog, source manifest, and rule traceability.
 - `docs/agent/` — engineering workflow, progress, issue drafts, and evidence.
 - `prototype/renderer-benchmark/` — isolated, dependency-free Canvas 2D hex-renderer harness; it is not game behavior or a target-PC measurement.
-- `client/` — private React/Canvas 2D shell using a pinned Node/npm and package lock; no scenario data or rules engine is connected.
+- `client/` — private React/Canvas 2D shell using a pinned Node/npm and package lock. The standalone shell previews source data; the optional local compiled hotseat bridge connects verified setup choices to a disposable save.
 - `scripts/cna_backlog.py` — prepare, validate, reconcile, publish the canonical task issue inventory, import the pinned source archives, and verify `vendor/cna`.
 - `scripts/traceability.py` — verify all 145 task-to-issue links and the 1,736 source-case register against the source manifest.
 - `.github/workflows/ci.yml` — verify the pinned source tree, run project and upstream source/map/coverage tests, test validator failure handling, and build the private UI on Windows and Linux.
@@ -40,7 +40,7 @@ npm ci --ignore-scripts --no-audit --no-fund
 npm run dev
 ```
 
-The dev server binds to `127.0.0.1`. The shell draws only procedural neutral hex geometry and makes no external asset requests. It is not a playable game.
+The dev server binds to `127.0.0.1`. The shell draws only procedural neutral hex geometry and makes no external asset requests. It is not a playable game. The separate loopback-only developer bridge can record specific source-verified setup choices in a compiled save. See [verified local supply choice](docs/evidence/P07-03-local-hotseat-loopback-bridge-2026-12-27.md) and [fixed unit/group confirmations](docs/evidence/P07-03-local-hotseat-fixed-confirmation-2026-12-27.md). Real Start, a full legal turn, and full scenario play remain unavailable.
 
 ## Local repository checks
 

@@ -6,6 +6,8 @@ import {
   prepareConditionalOpeningReserveCommand,
   prepareFirstLineTruckBatchCommand,
   prepareFirstLineTruckCommand,
+  prepareFixedOpeningGroupCommand,
+  prepareFixedOpeningUnitCommand,
   prepareOpeningDummySupplyGroupCommand,
   preparePlayerSupplyGroupCommand,
   recordedFixedGroupExcerpts,
@@ -15,6 +17,8 @@ import {
 
 type PreparedHotseatCommand =
   | ReturnType<typeof prepareFirstLineTruckCommand>
+  | ReturnType<typeof prepareFixedOpeningGroupCommand>
+  | ReturnType<typeof prepareFixedOpeningUnitCommand>
   | ReturnType<typeof prepareFirstLineTruckBatchCommand>
   | ReturnType<typeof preparePlayerSupplyGroupCommand>
   | ReturnType<typeof prepareOpeningDummySupplyGroupCommand>
@@ -41,6 +45,9 @@ export function HotseatSideView() {
   const [preparedReserveCommand, setPreparedReserveCommand] = useState<string | null>(null);
   const [selectedDummyLocations, setSelectedDummyLocations] = useState<Record<string, string>>({});
   const [preparedDummyCommand, setPreparedDummyCommand] = useState<string | null>(null);
+  const [preparedFixedGroup, setPreparedFixedGroup] = useState<string | null>(null);
+  const [preparedFixedUnit, setPreparedFixedUnit] = useState<string | null>(null);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
   const [bridgeBusy, setBridgeBusy] = useState(false);
   const readGate = useRef(createHotseatReadGate());
   const bridgeNonce = window.__CNA_LOCAL_HOTSEAT__?.nonce ?? null;
@@ -57,6 +64,9 @@ export function HotseatSideView() {
     setPreparedReserveCommand(null);
     setSelectedDummyLocations({});
     setPreparedDummyCommand(null);
+    setPreparedFixedGroup(null);
+    setPreparedFixedUnit(null);
+    setNeedsRefresh(false);
     setBridgeBusy(false);
     setRequestedSide(nextSide);
   }
@@ -73,6 +83,9 @@ export function HotseatSideView() {
     setPreparedSupplyCommand(null);
     setPreparedReserveCommand(null);
     setPreparedDummyCommand(null);
+    setPreparedFixedGroup(null);
+    setPreparedFixedUnit(null);
+    setNeedsRefresh(false);
     try {
       const response = await fetch("/api/view", {
         method: "POST",
@@ -121,23 +134,84 @@ export function HotseatSideView() {
         headers: { "Content-Type": "application/json", "X-CNA-Session": bridgeNonce },
         body: JSON.stringify({ side, command }),
       });
-      const result = await response.json() as { applied?: boolean; view?: unknown; error?: string };
-      if (!response.ok || result.applied !== true || !result.view) {
+      const result = await response.json() as { outcome?: string; view?: unknown; error?: string };
+      if (result.outcome === "committed-needs-refresh" || result.outcome === "unknown") {
+        if (readGate.current.isCurrent(ticket)) {
+          setSnapshot(null);
+          setPrepared("needs-refresh");
+          setNeedsRefresh(true);
+          setError(result.error ?? "The outcome is uncertain. Reload the live view; do not repeat this command.");
+        }
+        return;
+      }
+      if (result.outcome === "rejected") {
+        if (readGate.current.isCurrent(ticket) && result.view) {
+          setSnapshot(parseHotseatSideView(result.view, side));
+          setPrepared(null);
+          setError(result.error ?? "The compiled runtime rejected the command.");
+        } else {
+          throw new Error(result.error ?? "The compiled runtime rejected the command.");
+        }
+        return;
+      }
+      if (!response.ok || result.outcome !== "recorded" || !result.view) {
         throw new Error(result.error ?? "The compiled runtime did not confirm the command.");
       }
       const parsed = parseHotseatSideView(result.view, side);
+      if (command.schema === "cna-local-hotseat-command/v4") {
+        const requirement = parsed.own.requirements.find((item) => item.id === command.requirement_id);
+        const exactRecord = requirement?.recorded_value === command.location;
+        const exactGroup = command.operation === "fixed-opening-group-confirmation" &&
+          parsed.own.fixed_groups.some((group) => group.id === command.requirement_id && group.location === command.location &&
+            group.unit_ids.length === command.unit_ids.length && group.unit_ids.every((unitId, index) => unitId === command.unit_ids[index]));
+        const exactUnit = command.operation === "fixed-opening-unit-confirmation" &&
+          parsed.schema === "cna-local-hotseat-view/v14" && parsed.own.fixed_units.some((unit) =>
+            unit.requirement_id === command.requirement_id && unit.unit_id === command.unit_ids[0] &&
+            unit.location === command.location && unit.recorded_value === command.location);
+        if (!exactRecord || (!exactGroup && !exactUnit)) {
+          setSnapshot(null);
+          setPrepared("needs-refresh");
+          setNeedsRefresh(true);
+          setError("The runtime response did not show this exact saved placement. Reload the live view before continuing; do not repeat the command.");
+          return;
+        }
+      }
       if (readGate.current.isCurrent(ticket)) {
         setSnapshot(parsed);
         setPrepared(marker);
+        setNeedsRefresh(false);
       }
     } catch (cause) {
       if (readGate.current.isCurrent(ticket)) {
         setSnapshot(null);
         setPrepared(null);
+        setNeedsRefresh(true);
         setError(cause instanceof Error ? cause.message : "The compiled runtime rejected the local command.");
       }
     } finally {
       if (readGate.current.isCurrent(ticket)) setBridgeBusy(false);
+    }
+  }
+
+  function prepareFixedGroup(requirementId: string, location: string) {
+    if (!snapshot || !requestedSide) return;
+    try {
+      const command = prepareFixedOpeningGroupCommand(snapshot, requestedSide, requirementId, location, crypto.randomUUID());
+      void deliverCommand(command, setPreparedFixedGroup, requirementId);
+    } catch (cause) {
+      setPreparedFixedGroup(null);
+      setError(cause instanceof Error ? cause.message : "The fixed-group command could not be prepared.");
+    }
+  }
+
+  function prepareFixedUnit(requirementId: string) {
+    if (!snapshot || !requestedSide) return;
+    try {
+      const command = prepareFixedOpeningUnitCommand(snapshot, requestedSide, requirementId, crypto.randomUUID());
+      void deliverCommand(command, setPreparedFixedUnit, requirementId);
+    } catch (cause) {
+      setPreparedFixedUnit(null);
+      setError(cause instanceof Error ? cause.message : "The fixed-unit command could not be prepared.");
     }
   }
 
@@ -155,6 +229,9 @@ export function HotseatSideView() {
     setPreparedReserveCommand(null);
     setSelectedDummyLocations({});
     setPreparedDummyCommand(null);
+    setPreparedFixedGroup(null);
+    setPreparedFixedUnit(null);
+    setNeedsRefresh(false);
     input.value = "";
     if (!file) return;
     if (!side) {
@@ -276,14 +353,14 @@ export function HotseatSideView() {
   const pendingTruckSplits = snapshot
     ? snapshot.own.first_line_truck_splits?.filter((split) => split.recorded_value === null) ?? []
     : [];
-  const playerSupplyGroups = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13"
+  const playerSupplyGroups = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14"
     ? snapshot.own.player_supply_groups
     : [];
-  const hasV10View = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13";
-  const openingDummyGroups = snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13"
+  const hasV10View = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14";
+  const openingDummyGroups = snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14"
     ? snapshot.own.opening_dummy_supply_groups
     : [];
-  const openingRailTerminal = snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13"
+  const openingRailTerminal = snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14"
     ? snapshot.own.opening_rail_terminal
     : null;
   const fixedGroups = snapshot
@@ -327,8 +404,13 @@ export function HotseatSideView() {
             Load live compiled session view
           </button>
         )}
+        {needsRefresh && bridgeNonce && requestedSide && (
+          <button type="button" disabled={bridgeBusy} onClick={() => void loadLiveView(requestedSide)}>
+            Reload after uncertain command outcome
+          </button>
+        )}
       </div>
-      {error && <p className="progress-error" role="alert">{error} No setup details are shown.</p>}
+      {error && <p className="progress-error" role="alert">{error}</p>}
       {bridgeBusy && <p role="status">Submitting the selected choice to the compiled local runtime…</p>}
       {snapshot && (
         <div className="hotseat-view-result">
@@ -449,6 +531,14 @@ export function HotseatSideView() {
                         {group.starting_attachment_rule && (
                           <span>Starting attachment rule: {group.starting_attachment_rule.reference}</span>
                         )}
+                        {snapshot.schema === "cna-local-hotseat-view/v14" && !group.recorded && (
+                          <button type="button" disabled={bridgeBusy} onClick={() => prepareFixedGroup(group.id, group.location)}>
+                            {bridgeNonce ? "Confirm this fixed group in the local session" : "Prepare fixed-group command · not applied"}
+                          </button>
+                        )}
+                        {preparedFixedGroup === group.id && (
+                          <span role="status">{bridgeNonce ? "The compiled view confirms this group was saved." : "The command file is prepared only; it has not changed the save."}</span>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -466,6 +556,27 @@ export function HotseatSideView() {
                       )}
                     </>
                   )}
+                </>
+              )}
+              {snapshot.schema === "cna-local-hotseat-view/v14" && snapshot.own.fixed_units.length > 0 && (
+                <>
+                  <h4>Fixed opening units</h4>
+                  <ul className="hotseat-view-list">
+                    {snapshot.own.fixed_units.map((unit) => (
+                      <li key={unit.requirement_id}>
+                        <strong>{unit.unit_id} · {unit.location}</strong>
+                        <span>{unit.recorded_value === unit.location ? "Confirmed in the saved setup" : "Not yet confirmed"}</span>
+                        {unit.recorded_value === null && (
+                          <button type="button" disabled={bridgeBusy} onClick={() => prepareFixedUnit(unit.requirement_id)}>
+                            {bridgeNonce ? "Confirm this fixed unit in the local session" : "Prepare fixed-unit command · not applied"}
+                          </button>
+                        )}
+                        {preparedFixedUnit === unit.requirement_id && (
+                          <span role="status">{bridgeNonce ? "The compiled view confirms this unit was saved." : "The command file is prepared only; it has not changed the save."}</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
                 </>
               )}
               {snapshot.own.initial_units.length > 0 && (

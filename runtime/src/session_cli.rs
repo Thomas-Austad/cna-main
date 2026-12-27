@@ -570,6 +570,19 @@ struct HotseatPreparedPlayerSupplyGroupCommand {
     distribution: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatPreparedFixedOpeningCommand {
+    schema: String,
+    operation: String,
+    session: HotseatSessionBinding,
+    actor: String,
+    requirement_id: String,
+    request_id: String,
+    location: String,
+    unit_ids: Vec<String>,
+}
+
 fn run_source_bound(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let options = parse_source_arguments(arguments)?;
     validate_source_action(&options)?;
@@ -1199,6 +1212,15 @@ fn hotseat_apply_command(
         .get("schema")
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| invalid_input("prepared hotseat command has no schema"))?;
+    if schema == "cna-local-hotseat-command/v4" {
+        let command: HotseatPreparedFixedOpeningCommand = serde_json::from_value(document)
+            .map_err(|error| {
+                invalid_input(format!(
+                    "prepared fixed-opening command is invalid: {error}"
+                ))
+            })?;
+        return hotseat_apply_fixed_opening_command(options, policy, contract, command);
+    }
     if schema == "cna-local-hotseat-command/v3" {
         let command: HotseatPreparedPlayerSupplyGroupCommand = serde_json::from_value(document)
             .map_err(|error| {
@@ -1294,6 +1316,87 @@ fn hotseat_apply_command(
         )?,
         CommandPublication::Duplicate => {
             return Err(invalid_input("duplicate command request ID is rejected").into());
+        }
+    }
+    Ok(())
+}
+
+fn hotseat_apply_fixed_opening_command(
+    options: &HotseatSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupHotseat,
+    command: HotseatPreparedFixedOpeningCommand,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if command.schema != "cna-local-hotseat-command/v4"
+        || !matches!(
+            command.operation.as_str(),
+            "fixed-opening-unit-confirmation" | "fixed-opening-group-confirmation"
+        )
+    {
+        return Err(invalid_input(
+            "prepared fixed-opening command schema or operation is unsupported",
+        )
+        .into());
+    }
+    if command.actor != "axis" && command.actor != "cw" {
+        return Err(invalid_input("prepared fixed-opening actor must be axis or cw").into());
+    }
+    let source_match = if command.operation == "fixed-opening-group-confirmation" {
+        contract.groups().iter().any(|group| {
+            group.id() == command.requirement_id
+                && group.side().as_str() == command.actor
+                && group.location_id() == command.location
+                && group.unit_ids() == command.unit_ids.as_slice()
+        })
+    } else {
+        command.unit_ids.len() == 1
+            && contract.selections().iter().any(|selection| {
+                selection.side().as_str() == command.actor
+                    && selection.coverage_kind() == "direct-fixed-single-unit-rows"
+                    && selection.requirements().iter().any(|requirement| {
+                        requirement.id() == command.requirement_id
+                            && requirement.unit_id() == command.unit_ids[0]
+                            && requirement.location_id() == command.location
+                    })
+            })
+    };
+    if !source_match {
+        return Err(invalid_input(
+            "prepared fixed-opening command does not match an exact verified unit or whole group",
+        )
+        .into());
+    }
+
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let (mut store, snapshot) = load_session_store(&repository, policy)?;
+    ensure_snapshot_matches(&store, snapshot.json())?;
+    let expected_binding =
+        hotseat_session_binding(policy, contract, snapshot.digest(), snapshot.version())?;
+    if command.session != expected_binding {
+        return Err(invalid_input(
+            "prepared fixed-opening command belongs to a different or stale verified session generation",
+        )
+        .into());
+    }
+    let receipt = apply_setup_record(
+        &mut store,
+        policy,
+        SessionToken::new(command.request_id)?.as_str(),
+        expected_binding.store_version,
+        SessionToken::new(command.actor)?,
+        SessionToken::new(command.requirement_id)?,
+        SessionToken::new(command.location)?,
+    )
+    .map_err(command_error)?;
+    match receipt.publication {
+        CommandPublication::Published(commit) => print_hotseat_status(
+            "accepted",
+            store.store(),
+            commit.snapshot().digest(),
+            contract,
+        )?,
+        CommandPublication::Duplicate => {
+            return Err(invalid_input("duplicate fixed-opening request ID is rejected").into());
         }
     }
     Ok(())

@@ -41,6 +41,13 @@ type HotseatSideViewBase = {
       current_toe_points: number;
       maximum_toe_points: number;
     }>;
+    fixed_units?: Array<{
+      requirement_id: string;
+      unit_id: string;
+      location: string;
+      source_pointer: string;
+      recorded_value: string | null;
+    }>;
   initial_supplies?: Array<{
     inventory_id: string;
     kind: "regular-supply-unit";
@@ -413,6 +420,31 @@ export type HotseatSideView =
         scheduled_opening_arrivals: NonNullable<HotseatSideViewBase["own"]["scheduled_opening_arrivals"]>;
         player_supply_groups: NonNullable<HotseatSideViewBase["own"]["player_supply_groups"]>;
         opening_dummy_supply_groups: NonNullable<HotseatSideViewBase["own"]["opening_dummy_supply_groups"]>;
+        opening_rail_terminal: NonNullable<HotseatSideViewBase["own"]["opening_rail_terminal"]> | null;
+      };
+    })
+  | (HotseatSideViewBase & {
+      schema: "cna-local-hotseat-view/v14";
+      session_binding: HotseatSessionBinding;
+      own: HotseatSideViewBase["own"] & {
+        fixed_groups: Array<{
+          id: string;
+          location: string;
+          unit_ids: string[];
+          attachments: Array<{ unit_id: string; attached_to: string; assigned_parent: string }>;
+          opening_relationships: NonNullable<HotseatSideViewBase["own"]["fixed_groups"][number]["opening_relationships"]>;
+          starting_attachment_rule: NonNullable<HotseatSideViewBase["own"]["fixed_groups"][number]["starting_attachment_rule"]> | null;
+        }>;
+        fixed_units: NonNullable<HotseatSideViewBase["own"]["fixed_units"]>;
+        initial_supplies: NonNullable<HotseatSideViewBase["own"]["initial_supplies"]>;
+        conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
+        first_line_truck_splits: NonNullable<HotseatSideViewBase["own"]["first_line_truck_splits"]>;
+        setup_coverage: NonNullable<HotseatSideViewBase["own"]["setup_coverage"]>;
+        readiness_reasons: NonNullable<HotseatSideViewBase["own"]["readiness_reasons"]>;
+        opening_headquarters: NonNullable<HotseatSideViewBase["own"]["opening_headquarters"]>;
+        scheduled_opening_arrivals: NonNullable<HotseatSideViewBase["own"]["scheduled_opening_arrivals"]>;
+        player_supply_groups: NonNullable<HotseatSideViewBase["own"]["player_supply_groups"]>;
+        opening_dummy_supply_groups: NonNullable<HotseatSideViewBase["own"]["opening_dummy_supply_groups"]>;
         opening_rail_terminal: NonNullable<HotseatSideViewBase["own"]["opening_rail_terminal"]>;
       };
     });
@@ -506,6 +538,37 @@ export function prepareFirstLineTruckBatchCommand(
   actor: HotseatSide;
   request_id: string;
   splits: Array<{ requirement_id: string; value: string }>;
+};
+export function prepareFixedOpeningGroupCommand(
+  snapshot: HotseatSideView,
+  selectedSide: HotseatSide,
+  requirementId: string,
+  location: string,
+  requestId: string,
+): {
+  schema: "cna-local-hotseat-command/v4";
+  operation: "fixed-opening-group-confirmation";
+  session: HotseatSessionBinding;
+  actor: HotseatSide;
+  requirement_id: string;
+  request_id: string;
+  location: string;
+  unit_ids: string[];
+};
+export function prepareFixedOpeningUnitCommand(
+  snapshot: HotseatSideView,
+  selectedSide: HotseatSide,
+  requirementId: string,
+  requestId: string,
+): {
+  schema: "cna-local-hotseat-command/v4";
+  operation: "fixed-opening-unit-confirmation";
+  session: HotseatSessionBinding;
+  actor: HotseatSide;
+  requirement_id: string;
+  request_id: string;
+  location: string;
+  unit_ids: [string];
 };
 export function createHotseatReadGate(): {
   selectSide(side: HotseatSide | ""): void;

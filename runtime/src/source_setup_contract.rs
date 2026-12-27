@@ -130,6 +130,7 @@ pub struct VerifiedSetupHotseat {
     document: Value,
     scenario_id: String,
     mode: String,
+    fixed_group_schema_version: Option<u64>,
     coverage_complete: bool,
     start_eligible: bool,
     selections: Vec<VerifiedSetupSelection>,
@@ -756,6 +757,11 @@ impl VerifiedSetupHotseat {
 
     pub fn groups(&self) -> &[VerifiedSetupAtomicGroup] {
         &self.groups
+    }
+
+    /// Schema version of the source-verified fixed-group extension, when present.
+    pub fn fixed_group_schema_version(&self) -> Option<u64> {
+        self.fixed_group_schema_version
     }
 
     pub fn contract_sha256(&self) -> &str {
@@ -3361,6 +3367,10 @@ fn validate_hotseat_contract_document(
         selections.push(side_verified);
     }
 
+    let fixed_group_schema_version = parsed
+        .fixed_groups
+        .as_ref()
+        .and_then(|fixed_groups| fixed_groups.schema_version);
     let groups = if let Some(fixed_groups) = parsed.fixed_groups {
         let fixed_groups_schema_v2 = fixed_groups.schema_version == Some(2);
         if fixed_groups
@@ -3677,6 +3687,7 @@ fn validate_hotseat_contract_document(
         document,
         scenario_id: scenario_id.to_owned(),
         mode: mode.to_owned(),
+        fixed_group_schema_version,
         coverage_complete: parsed.coverage.complete,
         start_eligible: parsed.coverage.start_eligible,
         selections,

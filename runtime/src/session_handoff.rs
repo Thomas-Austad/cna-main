@@ -1026,6 +1026,8 @@ pub struct LocalHotseatOwnState {
     pub readiness_reasons: Vec<LocalHotseatReadinessReason>,
     pub requirements: Vec<LocalHotseatRequirement>,
     pub fixed_groups: Vec<LocalHotseatFixedGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_units: Option<Vec<LocalHotseatFixedUnit>>,
     pub initial_units: Vec<LocalHotseatInitialUnit>,
     pub initial_supplies: Vec<LocalHotseatInitialSupply>,
     pub conditional_opening_reserve_candidates: Vec<LocalHotseatConditionalReserveCandidate>,
@@ -1223,6 +1225,15 @@ pub struct LocalHotseatFixedGroup {
     pub attachments: Vec<LocalHotseatFixedGroupAttachment>,
     pub opening_relationships: Vec<LocalHotseatFixedGroupOpeningRelationship>,
     pub starting_attachment_rule: Option<LocalHotseatStartingAttachmentRule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatFixedUnit {
+    pub requirement_id: String,
+    pub unit_id: String,
+    pub location: String,
+    pub source_pointer: String,
+    pub recorded_value: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1797,6 +1808,7 @@ impl SessionState {
             .iter()
             .filter(|selection| selection.side().as_str() == viewer_side.as_str())
             .collect::<Vec<_>>();
+        let has_fixed_confirmation_path = contract.fixed_group_schema_version() == Some(2);
         let own = LocalHotseatOwnState {
             required: own_requirements.len(),
             recorded: recorded_count(&own_requirements),
@@ -1898,6 +1910,26 @@ impl SessionState {
                     }),
                 })
                 .collect(),
+            fixed_units: has_fixed_confirmation_path.then(|| {
+                own_selections
+                    .iter()
+                    .filter(|selection| {
+                        selection.coverage_kind() == "direct-fixed-single-unit-rows"
+                    })
+                    .flat_map(|selection| selection.requirements())
+                    .map(|requirement| LocalHotseatFixedUnit {
+                        requirement_id: requirement.id().to_owned(),
+                        unit_id: requirement.unit_id().to_owned(),
+                        location: requirement.location_id().to_owned(),
+                        source_pointer: requirement.source_pointer().to_owned(),
+                        recorded_value: own_requirements
+                            .iter()
+                            .find(|candidate| candidate.id.as_str() == requirement.id())
+                            .and_then(|candidate| self.records.get(&candidate.id))
+                            .map(|record| record.value.as_str().to_owned()),
+                    })
+                    .collect()
+            }),
             initial_units,
             initial_supplies,
             conditional_opening_reserve_candidates,
@@ -2080,7 +2112,9 @@ impl SessionState {
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
-            schema: if contract
+            schema: if has_fixed_confirmation_path {
+                "cna-local-hotseat-view/v14"
+            } else if contract
                 .groups()
                 .iter()
                 .any(|group| !group.opening_relationships().is_empty())
