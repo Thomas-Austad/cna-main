@@ -1162,6 +1162,113 @@ def test_hotseat_projects_one_direct_attachment_without_expanding_oa_children(
     )
 
 
+def test_hotseat_derives_all_source_pinned_graziani_tank_attachments() -> None:
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    contract, _bundle = setup_contract._produce_hotseat_from_project(selection)
+    groups = contract["fixed_groups"]["by_side"]["axis"]
+    attachments = {
+        group["source_pointer"]: group for group in groups if group["attachments"]
+    }
+    expected_pointers = {
+        "/sides/axis/deployments/0",
+        "/sides/axis/deployments/1",
+        "/sides/axis/deployments/3",
+        "/sides/axis/deployments/5",
+        "/sides/axis/deployments/6",
+    }
+    assert set(attachments) == expected_pointers
+    assert contract["fixed_groups"]["complete"] is False
+    assert contract["fixed_groups"]["start_eligible"] is False
+    assert [
+        group["source_pointer"]
+        for group in contract["first_line_truck_splits"]["allocations"]
+    ] == ["/sides/cw/deployments/0", "/sides/cw/deployments/3"]
+
+    scenario = json.loads(
+        (
+            setup_contract.ROOT / "vendor/cna/data/scenarios/grazianis-offensive.json"
+        ).read_text(encoding="utf-8")
+    )
+    for source_pointer, group in attachments.items():
+        row = scenario["sides"]["axis"]["deployments"][
+            int(source_pointer.rsplit("/", 1)[1])
+        ]
+        parent = row["units"][0]["unit"]
+        child = row["units"][0]["attached"][0]
+        attachment = group["attachments"][0]
+        assert group["unit_ids"] == [parent, child]
+        assert group["location"] == {
+            "kind": "fixed-hex",
+            "id": row["placement"]["hexes"][0],
+        }
+        assert attachment["attached_to"] == parent
+        assert attachment["unit_id"] == child
+        assert attachment["scenario_source_pointer"] == (
+            f"{source_pointer}/units/0/attached/0"
+        )
+        nominal_matches = []
+        for deployment_index, deployment in enumerate(
+            scenario["sides"]["axis"]["deployments"]
+        ):
+            for unit_index, unit in enumerate(deployment.get("units", [])):
+                if unit.get("unit") != attachment["assigned_parent"]:
+                    continue
+                for detached_index, detached in enumerate(unit.get("detached", [])):
+                    if detached == child:
+                        nominal_matches.append(
+                            f"/sides/axis/deployments/{deployment_index}/units/"
+                            f"{unit_index}/detached/{detached_index}"
+                        )
+        assert len(nominal_matches) == 1
+
+    marmarica = attachments["/sides/axis/deployments/5"]
+    aresca_parent = scenario["sides"]["axis"]["deployments"][4]["units"][0]["unit"]
+    assert scenario["sides"]["axis"]["deployments"][5]["units"][0]["notes"] == [
+        setup_contract.MARMARICA_OPENING_ATTACHMENT_NOTE
+    ]
+    assert marmarica["attachments"][0]["assigned_parent"] == aresca_parent
+
+
+def test_hotseat_legacy_v10_keeps_its_original_attachment_projection(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _bundle = setup_contract._produce_hotseat_from_project(selection)
+    previous = (
+        setup_contract._legacy_hotseat_v10_without_new_direct_opening_attachments(
+            current
+        )
+    )
+    previous_pointers = {
+        group["source_pointer"]
+        for groups in previous["fixed_groups"]["by_side"].values()
+        for group in groups
+        if group["attachments"]
+    }
+    assert previous_pointers == setup_contract.LEGACY_DIRECT_OPENING_ATTACHMENT_POINTERS
+    contract_path = tmp_path / "previous-v10-hotseat.json"
+    contract_path.write_text(json.dumps(previous), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(contract_path),
+            ]
+        )
+        == 0
+    )
+    assert "Verified schema v10" in capsys.readouterr().out
+
+
 def test_hotseat_cli_exports_and_recomputes_two_side_contract(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

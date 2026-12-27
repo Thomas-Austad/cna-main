@@ -213,10 +213,12 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     clock_cases = {"5.1", "5.2"}
     opening_initiative_cases = {"7.11", "60.6"}
     opening_rail_terminal_cases = {"60.7"}
+    opening_axis_attachment_cases = {"60.31"}
     partially_implemented = (
         clock_cases
         | opening_initiative_cases
         | opening_rail_terminal_cases
+        | opening_axis_attachment_cases
         | {"32.11", "32.18", "59.2", "59.65", "60.92"}
     )
     assert {
@@ -271,6 +273,29 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         )
         assert row["review_evidence"] == (
             "docs/evidence/P07-01-opening-rail-terminus-2026-12-21.md"
+        )
+    for case in opening_axis_attachment_cases:
+        row = by_case[case]
+        assert row["owner_or_issue"] == (
+            "P07-01 (#86; source-bound typed projection of five directly attached "
+            "opening tank battalions; the separate two-point Autoblinda alternative "
+            "and complete formation state remain unresolved)"
+        )
+        assert row["code_path"] == (
+            "scripts/setup_contract.py::_project_direct_opening_attachment; "
+            "scripts/setup_contract.py::_derive_atomic_fixed_groups; "
+            "runtime/src/source_setup_contract.rs::verify_setup_hotseat_contract"
+        )
+        assert row["tests"] == (
+            "scripts/test_setup_contract.py::"
+            "test_hotseat_derives_all_source_pinned_graziani_tank_attachments; "
+            "scripts/test_setup_contract.py::"
+            "test_hotseat_legacy_v10_keeps_its_original_attachment_projection; "
+            "runtime/tests/source_bound_session.rs::"
+            "compiled_hotseat_records_all_source_verified_axis_attachment_groups"
+        )
+        assert row["review_evidence"] == (
+            "docs/evidence/P07-01-axis-fixed-opening-attachments-2026-12-27.md"
         )
     assert len(references) == 119
     overlay_cases = {

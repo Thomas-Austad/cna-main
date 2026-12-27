@@ -61,10 +61,21 @@ HOTSEAT_PLAYER_SUPPLY_GROUP_SCHEMA_VERSION = 2
 HOTSEAT_PLAYER_SUPPLY_GROUP_KIND = "direct-player-supply-group-placements"
 HOTSEAT_OPENING_DUMMY_SUPPLY_GROUP_SCHEMA_VERSION = 1
 HOTSEAT_OPENING_DUMMY_SUPPLY_GROUP_KIND = "direct-player-opening-dummy-supply-groups"
-# Keep the partial contract bounded while adding one additional opening
-# attachment row to the previously supported first row. This is a coverage
-# limit, not a game rule or a claim that later source rows are absent.
-MAX_DIRECT_OPENING_ATTACHMENT_ROWS = 2
+# Preserve the two direct attachments present in earlier v10 contracts. The
+# current projector admits other rows only when they satisfy its source-backed
+# structural checks; this list is used to reconstruct the prior projection.
+LEGACY_DIRECT_OPENING_ATTACHMENT_POINTERS = {
+    "/sides/axis/deployments/0",
+    "/sides/axis/deployments/1",
+}
+NEW_DIRECT_OPENING_ATTACHMENT_POINTERS = {
+    "/sides/axis/deployments/3",
+    "/sides/axis/deployments/5",
+    "/sides/axis/deployments/6",
+}
+MARMARICA_OPENING_ATTACHMENT_NOTE = (
+    "spelled 'Marmarcia' in the scan; tank bn LXII(L) attached from Ar/LTC"
+)
 LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 1
 LEGACY_HOTSEAT_V6_SCHEMA_VERSION = 6
 LEGACY_HOTSEAT_V6_KIND = (
@@ -668,7 +679,7 @@ def _fixed_multi_unit_values(
 
 def _fixed_attached_unit_values(
     row: Any,
-) -> tuple[str, str, str, list[str]] | None:
+) -> tuple[str, str, str, list[str], list[str]] | None:
     """Read one literal, one-hex parent with one directly listed attachment."""
     if (
         not isinstance(row, dict)
@@ -692,7 +703,7 @@ def _fixed_attached_unit_values(
     unit = units[0]
     if (
         not isinstance(unit, dict)
-        or set(unit) != {"unit", "attached"}
+        or set(unit) not in ({"unit", "attached"}, {"unit", "attached", "notes"})
         or not isinstance(unit["unit"], str)
         or UNIT_ID.fullmatch(unit["unit"]) is None
         or not isinstance(unit["attached"], list)
@@ -702,11 +713,17 @@ def _fixed_attached_unit_values(
         or unit["unit"] == unit["attached"][0]
     ):
         return None
+    notes = unit.get("notes", [])
+    if not isinstance(notes, list) or any(
+        not isinstance(note, str) or not note.strip() for note in notes
+    ):
+        return None
     return (
         unit["unit"],
         unit["attached"][0],
         placement["hexes"][0],
         sorted(set(row) - {"placement", "units"}),
+        notes,
     )
 
 
@@ -760,7 +777,15 @@ def _project_direct_opening_attachment(
     values = _fixed_attached_unit_values(row)
     if values is None:
         return None
-    parent_id, child_id, location_id, ignored_fields = values
+    parent_id, child_id, location_id, ignored_fields, scenario_notes = values
+    if scenario_notes and not (
+        side == "axis"
+        and index == 5
+        and parent_id == "unit:it:62nd-marmarica-div-hq"
+        and child_id == "unit:it:lxiil-tank-bn"
+        and scenario_notes == [MARMARICA_OPENING_ATTACHMENT_NOTE]
+    ):
+        return None
     parent_record = oa_records.get(parent_id)
     child_record = oa_records.get(child_id)
     assigned_parent = (
@@ -2928,10 +2953,6 @@ def _derive_hotseat_contract(
                 ):
                     continue
                 attached_source_pointers.add(f"/sides/{side}/deployments/{index}")
-                if len(attached_source_pointers) >= MAX_DIRECT_OPENING_ATTACHMENT_ROWS:
-                    break
-            if len(attached_source_pointers) >= MAX_DIRECT_OPENING_ATTACHMENT_ROWS:
-                break
     groups_by_side = {
         side: _derive_atomic_fixed_groups(
             source_document,
@@ -3036,6 +3057,11 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    legacy_before_new_attachments = (
+        _legacy_hotseat_v10_without_new_direct_opening_attachments(expected)
+    )
+    if contract == legacy_before_new_attachments:
+        return legacy_before_new_attachments["contract_sha256"]
     legacy_before_axis_dummy = _legacy_hotseat_v10_without_axis_dummy_groups(expected)
     if contract == legacy_before_axis_dummy:
         return legacy_before_axis_dummy["contract_sha256"]
@@ -3125,10 +3151,79 @@ def verify_hotseat_contract(
     )
 
 
+def _legacy_hotseat_v10_without_new_direct_opening_attachments(
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """Reconstruct the v10 fixed-group rows before the three later attachments."""
+    if (
+        current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v10")
+    selection = current.get("selection", {})
+    is_target = (
+        isinstance(selection, dict)
+        and selection.get("scenario_id") == "scenario:grazianis-offensive"
+        and selection.get("mode") == "land-only"
+    )
+    if not is_target:
+        return current
+
+    fixed_groups = current.get("fixed_groups")
+    by_side = fixed_groups.get("by_side") if isinstance(fixed_groups, dict) else None
+    if not isinstance(by_side, dict):
+        raise SetupContractError("current fixed-group projection is malformed")
+    attachment_pointers: set[str] = set()
+    for side, groups in by_side.items():
+        if side not in SIDES or not isinstance(groups, list):
+            raise SetupContractError("current fixed-group side list is malformed")
+        for group in groups:
+            if not isinstance(group, dict):
+                raise SetupContractError("current fixed-group row is malformed")
+            attachments = group.get("attachments")
+            if attachments:
+                pointer = group.get("source_pointer")
+                if not isinstance(pointer, str) or pointer in attachment_pointers:
+                    raise SetupContractError("current attachment source is ambiguous")
+                attachment_pointers.add(pointer)
+    expected_pointers = (
+        LEGACY_DIRECT_OPENING_ATTACHMENT_POINTERS
+        | NEW_DIRECT_OPENING_ATTACHMENT_POINTERS
+    )
+    if attachment_pointers == LEGACY_DIRECT_OPENING_ATTACHMENT_POINTERS:
+        return current
+    if attachment_pointers != expected_pointers:
+        raise SetupContractError("current direct-attachment projection differs")
+
+    legacy = copy.deepcopy(
+        {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    legacy_by_side = legacy["fixed_groups"]["by_side"]
+    for side, groups in legacy_by_side.items():
+        legacy_by_side[side] = [
+            group
+            for group in groups
+            if group.get("source_pointer") not in NEW_DIRECT_OPENING_ATTACHMENT_POINTERS
+        ]
+    kept_pointers = {
+        group["source_pointer"]
+        for groups in legacy_by_side.values()
+        for group in groups
+        if group.get("attachments")
+    }
+    if kept_pointers != LEGACY_DIRECT_OPENING_ATTACHMENT_POINTERS:
+        raise SetupContractError("prior v10 direct-attachment projection differs")
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
 def _legacy_hotseat_v10_without_axis_dummy_groups(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Preserve the earlier contract with only the Commonwealth dummy group."""
+    current = _legacy_hotseat_v10_without_new_direct_opening_attachments(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -3181,6 +3276,7 @@ def _legacy_hotseat_v10_without_axis_dump2_group(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Preserve the v10 contract that already offered Dump 1 but not Dump 2."""
+    current = _legacy_hotseat_v10_without_new_direct_opening_attachments(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -3232,6 +3328,7 @@ def _legacy_hotseat_v10_without_axis_dump_groups(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Preserve the v10 supply-group contract issued before Axis dump groups."""
+    current = _legacy_hotseat_v10_without_new_direct_opening_attachments(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -3532,6 +3629,7 @@ def _legacy_hotseat_v10_without_player_supply_groups(
 
 def _legacy_hotseat_v9_contract(current: dict[str, Any]) -> dict[str, Any]:
     """Reconstruct schema v9, which predates typed fixed-group attachments."""
+    current = _legacy_hotseat_v10_without_new_direct_opening_attachments(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -6689,6 +6787,9 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
+                legacy_before_new_attachments = (
+                    _legacy_hotseat_v10_without_new_direct_opening_attachments(computed)
+                )
                 legacy_before_axis_dummy = (
                     _legacy_hotseat_v10_without_axis_dummy_groups(computed)
                 )
@@ -6753,7 +6854,9 @@ def main(argv: list[str] | None = None) -> int:
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_before_axis_dummy:
+                if submitted == legacy_before_new_attachments:
+                    verified = legacy_before_new_attachments
+                elif submitted == legacy_before_axis_dummy:
                     verified = legacy_before_axis_dummy
                 elif submitted == legacy_before_axis_dump2:
                     verified = legacy_before_axis_dump2

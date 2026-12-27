@@ -1,5 +1,33 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-27 (P07-01/#86 five Axis opening attachments)
+
+- Baseline public `main`: `88b547bf07bbfbf2bf8b4a5760ac2a6d869d7616`, matched
+  `origin/main` before edits. The source-bound Graziani's Offensive Land-only
+  contract now includes all five directly authored one-child Axis tank
+  attachment rows at C4218, C4120, C3920, C3918, and C3617. Each confirmation
+  preserves the active parent separately from the OA-assigned parent; no
+  unrelated HQ descendants or combat strengths are inferred. The exact
+  Marmarica note is accepted only on its matching row and unit IDs.
+- The compiled acceptance test records each attachment through the real
+  command path, rejects wrong-side input without save mutation, reopens the
+  full group in a separate process, confirms owner visibility/opponent
+  redaction, and keeps Start blocked. A reconstructed earlier v10 contract
+  still reopens with only its original two attachment rows.
+- Verification: full source-bound runtime integration **18 passed** (final
+  log `target/source-bound-session-2026-12-27-final.log`); Python contract
+  tests **34 passed**; table manifest tests **4 passed**; Rust format/Clippy
+  and Ruff passed. Traceability (145 links / 1,736 cases), SPI trace (1,736
+  cases / 39 references / 0 unclassified), 28-component rights inventory,
+  pinned vendor source, backlog, data, OA/scenario catalogs, table manifest,
+  bundle, source quarantine, and `git diff --check` passed.
+- Evidence: `docs/evidence/P07-01-axis-fixed-opening-attachments-2026-12-27.md`.
+  Setup remains incomplete and Start-ineligible. Commonwealth row 7, the
+  Autoblinda alternative, complete formation state, legal stacking/terrain,
+  all remaining setup, a browser choice flow and any playable turn are not
+  established. Issues #86/#88 remain open. Exact-SHA hosted Windows/Ubuntu CI
+  is pending publication.
+
 ## Current checkpoint — 2026-12-27 (P07-01/#86 paired Axis dummy-supply choices)
 
 - Baseline public `main`: `9cc2ec1d987bfa13049d4d42acf04f7f42f6d291`, matched
