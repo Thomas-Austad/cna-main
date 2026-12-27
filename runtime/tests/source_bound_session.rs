@@ -7388,6 +7388,244 @@ fn compiled_hotseat_records_and_reopens_matruh_garrison_relationship_group() {
 }
 
 #[test]
+fn compiled_hotseat_reopens_exact_sixec_five_axis_attachment_contract() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary.path().join("sixec-hotseat-contract.json");
+    let selection =
+        produce_public_hotseat(root, &contract_path, Some("scenario:grazianis-offensive"));
+    let current_bytes = fs::read(&contract_path).expect("read current source contract");
+    let mut historical: Value =
+        serde_json::from_slice(&current_bytes).expect("parse current source contract");
+
+    // The exact 6ec producer emitted this v10 projection: the current source
+    // rows minus only the later Matruh group and fixed-group schema marker.
+    historical["fixed_groups"]["by_side"]["cw"]
+        .as_array_mut()
+        .expect("CW fixed groups")
+        .retain(|group| group["source_pointer"] != "/sides/cw/deployments/7");
+    historical["fixed_groups"]
+        .as_object_mut()
+        .expect("fixed-group object")
+        .remove("schema_version");
+    refresh_hotseat_contract_digest(&mut historical);
+    assert_eq!(
+        historical["contract_sha256"],
+        "b30b9ecffdedcee688dd210052a5ec19958317eeddce7da53bd160994639c722",
+        "the source-derived historical projection must match the exact prior producer"
+    );
+    assert_eq!(
+        historical["fixed_groups"]["by_side"]["axis"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    assert!(
+        historical["fixed_groups"]["by_side"]["cw"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|group| group["source_pointer"] != "/sides/cw/deployments/7")
+    );
+    fs::write(
+        &contract_path,
+        serde_json::to_vec_pretty(&historical).expect("encode exact historical contract"),
+    )
+    .expect("write exact historical contract");
+
+    let save_dir = temporary.path().join("sixec-five-axis-session");
+    let initialized = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(
+        &initialized,
+        "initialize exact 6ec five-attachment contract",
+    );
+    let initial_bytes = capture_tree(&save_dir).expect("capture 6ec session");
+    let axis_groups = historical["fixed_groups"]["by_side"]["axis"]
+        .as_array()
+        .expect("historical Axis groups")
+        .iter()
+        .filter(|group| {
+            group["attachments"]
+                .as_array()
+                .is_some_and(|attachments| !attachments.is_empty())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(axis_groups.len(), 5);
+
+    let first_requirement = HotseatRequirement {
+        id: axis_groups[0]["id"].as_str().unwrap().to_owned(),
+        side: "axis".to_owned(),
+        value: axis_groups[0]["location"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    };
+    let wrong_owner = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &first_requirement,
+            "sixec-axis-wrong-owner",
+            0,
+            "cw",
+            &first_requirement.value,
+        ),
+    );
+    assert_failure_contains(&wrong_owner, "does not own setup requirement");
+    assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
+
+    let mut accepted_version = 0_u64;
+    for (index, group) in axis_groups.iter().enumerate() {
+        let requirement = HotseatRequirement {
+            id: group["id"].as_str().unwrap().to_owned(),
+            side: "axis".to_owned(),
+            value: group["location"]["id"].as_str().unwrap().to_owned(),
+        };
+        let accepted = invoke_hotseat(
+            &save_dir,
+            &contract_path,
+            &selection,
+            "source-hotseat-record",
+            &hotseat_record_arguments(
+                &requirement,
+                &format!("sixec-axis-group-{index}"),
+                accepted_version,
+                "axis",
+                &requirement.value,
+            ),
+        );
+        assert_success(&accepted, "record one historical Axis attachment group");
+        accepted_version += 1;
+        assert!(String::from_utf8_lossy(&accepted.stdout).contains(&format!(
+            "accepted version={accepted_version} phase=session.setup started=false"
+        )));
+    }
+    let accepted_bytes = capture_tree(&save_dir).expect("capture all five historical choices");
+    let reopened = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(&reopened, "reopen exact 6ec save in a fresh process");
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+    assert!(String::from_utf8_lossy(&reopened.stdout).contains("opened version=5"));
+
+    let owner_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("axis"),
+    );
+    assert_success(&owner_view, "view the five saved Axis attachments");
+    let owner_view: Value = serde_json::from_slice(&owner_view.stdout).unwrap();
+    assert_eq!(
+        owner_view["own"]["fixed_groups"].as_array().unwrap().len(),
+        5
+    );
+    for group in &axis_groups {
+        let group_id = group["id"].as_str().unwrap();
+        assert!(
+            owner_view["own"]["fixed_groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|visible| visible["id"] == group_id)
+        );
+        for unit in group["unit_ids"].as_array().unwrap() {
+            assert!(owner_view.to_string().contains(unit.as_str().unwrap()));
+        }
+        let requirement = owner_view["own"]["requirements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == group_id)
+            .expect("owner sees the requirement for every saved Axis group");
+        assert_eq!(
+            requirement["recorded_value"], group["location"]["id"],
+            "the group remains recorded at its source-fixed location"
+        );
+    }
+    assert!(
+        !owner_view
+            .to_string()
+            .contains("unit:cw:selby-force-the-matruh-garrison")
+    );
+
+    let opponent_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(&opponent_view, "view redacted CW setup state");
+    let opponent_text = String::from_utf8_lossy(&opponent_view.stdout);
+    for group in &axis_groups {
+        for unit in group["unit_ids"].as_array().unwrap() {
+            assert!(!opponent_text.contains(unit.as_str().unwrap()));
+        }
+    }
+
+    let blocked_start = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-start",
+        &start_arguments("sixec-premature-start", accepted_version),
+    );
+    assert_failure_contains(
+        &blocked_start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+
+    let mut omitted_group = historical.clone();
+    omitted_group["fixed_groups"]["by_side"]["axis"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    refresh_hotseat_contract_digest(&mut omitted_group);
+    fs::write(
+        &contract_path,
+        serde_json::to_vec(&omitted_group).expect("encode tampered historical contract"),
+    )
+    .unwrap();
+    let rejected_tamper = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_failure_contains(&rejected_tamper, "source-bound hotseat verification failed");
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+    fs::write(&contract_path, serde_json::to_vec(&historical).unwrap()).unwrap();
+    let final_reopen = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(&final_reopen, "reopen restored exact historical contract");
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+}
+
+#[test]
 fn compiled_hotseat_reopens_detached_counter_with_roles_and_redaction() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

@@ -3262,6 +3262,9 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    legacy_before_matruh_garrison = _legacy_hotseat_v10_before_matruh_garrison(expected)
+    if contract == legacy_before_matruh_garrison:
+        return legacy_before_matruh_garrison["contract_sha256"]
     legacy_before_new_attachments = (
         _legacy_hotseat_v10_without_new_direct_opening_attachments(expected)
     )
@@ -3354,6 +3357,82 @@ def verify_hotseat_contract(
     raise SetupContractError(
         "contract differs from the recomputed source-backed hotseat result"
     )
+
+
+def _legacy_hotseat_v10_before_matruh_garrison(
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """Reconstruct v10 after all five Axis attachments but before Matruh."""
+    if (
+        current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v10")
+    selection = current.get("selection", {})
+    is_target = (
+        isinstance(selection, dict)
+        and selection.get("scenario_id") == "scenario:grazianis-offensive"
+        and selection.get("mode") == "land-only"
+    )
+    if not is_target:
+        return current
+
+    fixed_groups = current.get("fixed_groups")
+    by_side = fixed_groups.get("by_side") if isinstance(fixed_groups, dict) else None
+    if (
+        not isinstance(fixed_groups, dict)
+        or fixed_groups.get("schema_version") != HOTSEAT_FIXED_GROUP_SCHEMA_VERSION
+        or not isinstance(by_side, dict)
+        or set(by_side) != SIDES
+    ):
+        raise SetupContractError("current fixed-group projection is malformed")
+
+    attachment_pointers: set[str] = set()
+    for groups in by_side.values():
+        if not isinstance(groups, list):
+            raise SetupContractError("current fixed-group side list is malformed")
+        for group in groups:
+            if not isinstance(group, dict):
+                raise SetupContractError("current fixed-group row is malformed")
+            attachments = group.get("attachments")
+            if attachments:
+                pointer = group.get("source_pointer")
+                if not isinstance(pointer, str) or pointer in attachment_pointers:
+                    raise SetupContractError("current attachment source is ambiguous")
+                attachment_pointers.add(pointer)
+    if attachment_pointers != (
+        LEGACY_DIRECT_OPENING_ATTACHMENT_POINTERS
+        | NEW_DIRECT_OPENING_ATTACHMENT_POINTERS
+    ):
+        raise SetupContractError("current five-attachment projection differs")
+
+    garrison_groups = [
+        group
+        for group in by_side["cw"]
+        if group.get("source_pointer") == MATRUH_GARRISON_OPENING_POINTER
+    ]
+    if (
+        len(garrison_groups) != 1
+        or garrison_groups[0].get("id") != "setup.cw.deployment.7.group.location"
+        or garrison_groups[0].get("unit_ids")
+        != [MATRUH_GARRISON_ID, *MATRUH_GARRISON_MEMBERS]
+        or garrison_groups[0].get("location") != {"kind": "fixed-hex", "id": "D3714"}
+    ):
+        raise SetupContractError("current Matruh garrison projection differs")
+
+    legacy = copy.deepcopy(
+        {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    legacy["fixed_groups"]["by_side"]["cw"] = [
+        group
+        for group in legacy["fixed_groups"]["by_side"]["cw"]
+        if group.get("source_pointer") != MATRUH_GARRISON_OPENING_POINTER
+    ]
+    legacy["fixed_groups"].pop("schema_version", None)
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
 
 
 def _legacy_hotseat_v10_without_new_direct_opening_attachments(
@@ -7029,6 +7108,9 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
+                legacy_before_matruh_garrison = (
+                    _legacy_hotseat_v10_before_matruh_garrison(computed)
+                )
                 legacy_before_new_attachments = (
                     _legacy_hotseat_v10_without_new_direct_opening_attachments(computed)
                 )
@@ -7096,7 +7178,9 @@ def main(argv: list[str] | None = None) -> int:
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_before_new_attachments:
+                if submitted == legacy_before_matruh_garrison:
+                    verified = legacy_before_matruh_garrison
+                elif submitted == legacy_before_new_attachments:
                     verified = legacy_before_new_attachments
                 elif submitted == legacy_before_axis_dummy:
                     verified = legacy_before_axis_dummy

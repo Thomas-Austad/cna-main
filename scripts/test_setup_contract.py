@@ -1356,6 +1356,74 @@ def test_hotseat_legacy_v10_keeps_its_original_attachment_projection(
     assert "Verified schema v10" in capsys.readouterr().out
 
 
+def test_hotseat_legacy_v10_before_matruh_keeps_all_five_axis_attachments(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _bundle = setup_contract._produce_hotseat_from_project(selection)
+    previous = setup_contract._legacy_hotseat_v10_before_matruh_garrison(current)
+    assert previous["contract_sha256"] == (
+        "b30b9ecffdedcee688dd210052a5ec19958317eeddce7da53bd160994639c722"
+    )
+    assert previous["fixed_groups"].get("schema_version") is None
+    assert len(previous["fixed_groups"]["by_side"]["axis"]) == 5
+    assert not any(
+        group["source_pointer"] == setup_contract.MATRUH_GARRISON_OPENING_POINTER
+        for groups in previous["fixed_groups"]["by_side"].values()
+        for group in groups
+    )
+    assert {
+        group["source_pointer"]
+        for group in previous["fixed_groups"]["by_side"]["axis"]
+        if group["attachments"]
+    } == (
+        setup_contract.LEGACY_DIRECT_OPENING_ATTACHMENT_POINTERS
+        | setup_contract.NEW_DIRECT_OPENING_ATTACHMENT_POINTERS
+    )
+    contract_path = tmp_path / "previous-v10-before-matruh.json"
+    contract_path.write_text(json.dumps(previous), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(contract_path),
+            ]
+        )
+        == 0
+    )
+    assert "Verified schema v10" in capsys.readouterr().out
+
+    omitted_group = copy.deepcopy(previous)
+    omitted_group["fixed_groups"]["by_side"]["axis"].pop()
+    omitted_group.pop("contract_sha256")
+    omitted_group["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(omitted_group)
+    )
+    contract_path.write_text(json.dumps(omitted_group), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(contract_path),
+            ]
+        )
+        == 1
+    )
+    assert capsys.readouterr().err.startswith("setup contract: ")
+
+
 def test_hotseat_cli_exports_and_recomputes_two_side_contract(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

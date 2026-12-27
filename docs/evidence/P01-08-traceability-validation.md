@@ -2,7 +2,7 @@
 
 - Issue: https://github.com/Thomas-Austad/cna-main/issues/15
 - Source snapshot: `vendor/cna` at `c8769224721feb252cef530a2099cb44efbd6f28`, tree `56bfb4f6a5a89e1452e89a640347029765749c4a`.
-- Independent fixture: [`P01-08-spi-golden.json`](P01-08-spi-golden.json), SHA-256 `b221e02418051e7da1ec5a92da0175e7a5498d5dca8e095024b1181c87f05838`.
+- Independent fixture: [`P01-08-spi-golden.json`](P01-08-spi-golden.json), SHA-256 `4af0f5a960514882e8a85428eb22764eb37ec013972df8a8a223cc244c28b898` after the 2026-12-27 trace-register metadata refresh.
 - The fixture fingerprints normalized parsed register rows so Windows CRLF checkout conversion does not change the result.
 
 ## Verified source coverage
@@ -51,6 +51,15 @@ UV_PROJECT_ENVIRONMENT=/tmp/cna-upstream-venv UV_CACHE_DIR=/tmp/cna-uv-cache uv 
 ```
 
 Ruff lint and formatting passed for the changed audit and schedule scripts. The root CI workflow now runs the frozen badge audit on both Windows and Ubuntu and includes the audit's positive and negative tests.
+
+### 2026-12-27 trace-register metadata refresh
+
+The `normalized_trace_register_rows` input digest was refreshed after adding
+the exact pre-Matruh v10 replay test and evidence path to the 59.2 and 60.31
+trace rows. The audit's source pin, badges, source case count and coverage
+summary are unchanged: 1,736 cases, 1,572 primary, 164 omitted, 39 references,
+and zero unclassified cases. The current audit passes against the refreshed
+golden.
 
 ## Status and limits
 

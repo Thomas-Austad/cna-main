@@ -279,7 +279,8 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         assert row["owner_or_issue"] == (
             "P07-01 (#86; source-bound typed projection of five directly attached "
             "opening tank battalions; the separate two-point Autoblinda alternative "
-            "and complete formation state remain unresolved)"
+            "and complete formation state remain unresolved; the pre-Matruh v10 "
+            "attachment projection is replay compatibility only)"
         )
         assert row["code_path"] == (
             "scripts/setup_contract.py::_project_direct_opening_attachment; "
@@ -291,11 +292,16 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
             "test_hotseat_derives_all_source_pinned_graziani_tank_attachments; "
             "scripts/test_setup_contract.py::"
             "test_hotseat_legacy_v10_keeps_its_original_attachment_projection; "
+            "scripts/test_setup_contract.py::"
+            "test_hotseat_legacy_v10_before_matruh_keeps_all_five_axis_attachments; "
             "runtime/tests/source_bound_session.rs::"
-            "compiled_hotseat_records_all_source_verified_axis_attachment_groups"
+            "compiled_hotseat_records_all_source_verified_axis_attachment_groups; "
+            "runtime/tests/source_bound_session.rs::"
+            "compiled_hotseat_reopens_exact_sixec_five_axis_attachment_contract"
         )
         assert row["review_evidence"] == (
-            "docs/evidence/P07-01-axis-fixed-opening-attachments-2026-12-27.md"
+            "docs/evidence/P07-01-axis-fixed-opening-attachments-2026-12-27.md; "
+            "docs/evidence/P07-01-legacy-v10-five-axis-attachment-reopen-2026-12-27.md"
         )
     assert len(references) == 119
     overlay_cases = {
