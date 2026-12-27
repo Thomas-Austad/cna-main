@@ -1341,9 +1341,97 @@ _RETAINED_HQ_ROWS = {
 }
 
 
-def _project_retained_hq_group(source, bundle, root, side, index, occupied):
+_NAMED_HQ_ROWS = {
+    ("axis", 9): (
+        "it",
+        15,
+        {
+            "placement": {"place": "bardia"},
+            "units": [
+                {
+                    "unit": "unit:it:trivioli-2nd-regt-hq",
+                    "detached": ["unit:it:iim-tank-bn", "unit:it:ixl-tank-bn"],
+                },
+                {"formation": "it:bardia-garrison-hex-c4321"},
+            ],
+            "trucks": {"medium": 20},
+            "notes": ["Printed as Bardia (C4321)."],
+        },
+    ),
+    ("axis", 10): (
+        "it",
+        23,
+        {
+            "placement": {"place": "tobruk"},
+            "units": [
+                {"unit": "unit:it:libyan-tank-command-hq", "alone": True},
+                {
+                    "formation": "it:the-tobruk-garrison-hex-c4807",
+                    "less": ["unit:it:the-san-giorgio"],
+                    "notes": [
+                        (
+                            "The San Giorgio is the partly sunk "
+                            "cruiser in Tobruk harbour (a note on "
+                            "the OA sheet), a fixed harbour "
+                            "blockship with no ID code or TOE, not "
+                            "placed with the garrison: its OA "
+                            "entry's `blockship` gives its hex and "
+                            "values, and R-151 puts it in play in "
+                            "every scenario that starts on Game-Turn "
+                            "1."
+                        )
+                    ],
+                },
+            ],
+            "trucks": {"medium": 5},
+            "notes": [
+                (
+                    "Printed as Tobruk (C4807). 'HQ:' read as the HQ "
+                    "counter only; unconfirmed."
+                )
+            ],
+        },
+    ),
+}
+_NAMED_HQ_ROWS[("axis", 20)] = (
+    "it",
+    3,
+    {
+        "placement": {"place": "soluch"},
+        "units": [
+            {"unit": "unit:it:soluch-garrison-at-coy"},
+            {
+                "unit": "unit:it:soluch-garrison-arty-regt",
+                "notes": [
+                    (
+                        "The printed 'Soluch Garrison' is taken as both Soluch "
+                        "garrison counters of the Minor Garrison Units sheet "
+                        "(the AT company and the artillery regiment); the X "
+                        "Corps artillery regiment is the separate 'X Cp "
+                        "(Ar)'."
+                    )
+                ],
+            },
+            {"unit": "unit:it:x-corps-artillery-regt"},
+        ],
+        "notes": ["Printed as Soluch (A4130)."],
+    },
+)
+_NAMED_HQ_CELLS = {9: "C4321", 10: "C4807", 20: "A4130"}
+
+
+def _project_retained_hq_group(source, bundle, root, side, index, occupied, places):
     """Resolve the exact retained roster, not the truck pool or combat state."""
-    nation, count, expected = _RETAINED_HQ_ROWS[(side, index)]
+    nation, count, expected = (_RETAINED_HQ_ROWS | _NAMED_HQ_ROWS)[(side, index)]
+    if (side, index) in _NAMED_HQ_ROWS:
+        cell = _NAMED_HQ_CELLS[index]
+        if (
+            not places
+            or places.get(expected["placement"]["place"], (None, None))[1] != cell
+        ):
+            return None
+    else:
+        cell = expected["placement"]["hexes"][0]
     rows = source["sides"][side]["deployments"]
     if len(rows) <= index or rows[index] != expected:
         return None
@@ -1391,8 +1479,7 @@ def _project_retained_hq_group(source, bundle, root, side, index, occupied):
             + entry.get("assigned", [])
         )
 
-    entry = expected["units"][0]
-    members = expand(entry)
+    members = [uid for entry in expected["units"] for uid in expand(entry)]
     selected = set(members)
     if len(selected) != count or len(members) != count or selected & occupied:
         return None
@@ -1406,46 +1493,61 @@ def _project_retained_hq_group(source, bundle, root, side, index, occupied):
         for other_entry in other.get("units", [])
     ):
         return None
-    for key in entry.get("detached", []) + entry.get("less", []):
-        if key not in descendants(entry["unit"]):
-            return None
-        # A detached counter must be placed elsewhere or have an explicit future OA arrival.
-        elsewhere = any(
-            key in expand(other_entry)
-            for other_side, doc in source["sides"].items()
-            for other_index, other in enumerate(doc["deployments"])
-            if (other_side, other_index) != (side, index)
-            for other_entry in other.get("units", [])
-        )
-        arrival = records[key][0].get("arrives")
-        if not elsewhere and not isinstance(arrival, dict):
-            return None
-        if key in {"unit:cw:7-in-hq", "unit:cw:1-fld"}:
-            schedule, _ = _verified_bundle_bytes(
-                bundle,
-                root,
-                "data/tables/reinforcement-schedule.json",
-                "retained HQ future arrival",
-            )
-            event = _strict_json_bytes(schedule, "future arrival")["rows"][
-                4 if key == "unit:cw:7-in-hq" else 2
-            ]
+    for entry in expected["units"]:
+        for key in entry.get("detached", []) + entry.get("less", []):
             if (
-                key not in event["units"]
-                or event["kind"] != "arrives"
-                or (event["game_turn"], event["opstage"])
-                != (arrival["game_turn"], arrival["opstage"])
+                index == 10
+                and side == "axis"
+                and key == "unit:it:the-san-giorgio"
+                and entry.get("formation") == "it:the-tobruk-garrison-hex-c4807"
             ):
+                if records[key][2] != entry["formation"].split(":", 1)[
+                    1
+                ] or not records[key][0].get("blockship"):
+                    return None
+                _verified_bundle_bytes(
+                    bundle, root, "rulings/R-151.md", "excluded harbour blockship"
+                )
+                continue
+            if "unit" not in entry or key not in descendants(entry["unit"]):
                 return None
+            # A detached counter must be placed elsewhere or have an explicit future OA arrival.
+            elsewhere = any(
+                key in expand(other_entry)
+                for other_side, doc in source["sides"].items()
+                for other_index, other in enumerate(doc["deployments"])
+                if (other_side, other_index) != (side, index)
+                for other_entry in other.get("units", [])
+            )
+            arrival = records[key][0].get("arrives")
+            if not elsewhere and not isinstance(arrival, dict):
+                return None
+            if key in {"unit:cw:7-in-hq", "unit:cw:1-fld"}:
+                schedule, _ = _verified_bundle_bytes(
+                    bundle,
+                    root,
+                    "data/tables/reinforcement-schedule.json",
+                    "retained HQ future arrival",
+                )
+                event = _strict_json_bytes(schedule, "future arrival")["rows"][
+                    4 if key == "unit:cw:7-in-hq" else 2
+                ]
+                if (
+                    key not in event["units"]
+                    or event["kind"] != "arrives"
+                    or (event["game_turn"], event["opstage"])
+                    != (arrival["game_turn"], arrival["opstage"])
+                ):
+                    return None
     for path_rule in ("rules/scenarios/00-reading-scenarios.md", "rulings/R-189.md"):
         _verified_bundle_bytes(bundle, root, path_rule, "forced retained HQ placement")
     return {
         "id": f"setup.{side}.deployment.{index}.group.location",
         "side": side,
         "unit_ids": members,
-        "location": {"kind": "fixed-hex", "id": expected["placement"]["hexes"][0]},
+        "location": {"kind": "fixed-hex", "id": cell},
         "source_pointer": f"/sides/{side}/deployments/{index}",
-        "ignored_fields": ["trucks"],
+        "ignored_fields": ["trucks"] if "trucks" in expected else [],
         "attachments": [],
         "oa_members": [
             {
@@ -3679,9 +3781,15 @@ def _derive_hotseat_contract(
             key=lambda group: int(group["source_pointer"].rsplit("/", 1)[1])
         )
 
-        for side, index in _RETAINED_HQ_ROWS:
+        for side, index in _RETAINED_HQ_ROWS | _NAMED_HQ_ROWS:
             group = _project_retained_hq_group(
-                source_document, bundle_manifest, root, side, index, occupied
+                source_document,
+                bundle_manifest,
+                root,
+                side,
+                index,
+                occupied,
+                named_place_locations,
             )
             if group is not None:
                 groups_by_side[side].append(group)
@@ -3792,7 +3900,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    before_hq = _legacy_hotseat_before_retained_hq(expected)
+    before_named = _legacy_hotseat_before_named_hq(expected)
+    if contract == before_named:
+        return before_named["contract_sha256"]
+    before_hq = _legacy_hotseat_before_retained_hq(before_named)
     if contract == before_hq:
         return before_hq["contract_sha256"]
     before_garrisons = _legacy_hotseat_before_fixed_garrisons(before_hq)
@@ -3911,7 +4022,27 @@ def verify_hotseat_contract(
     )
 
 
+def _legacy_hotseat_before_named_hq(current):
+    legacy = copy.deepcopy(current)
+    groups = legacy["fixed_groups"]["by_side"]["axis"]
+    old = [
+        g
+        for g in groups
+        if (g["side"], int(g["source_pointer"].rsplit("/", 1)[1])) not in _NAMED_HQ_ROWS
+        or "oa_members" not in g
+    ]
+    if old == groups:
+        return current
+    legacy["fixed_groups"]["by_side"]["axis"] = old
+    legacy.pop("contract_sha256")
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
 def _legacy_hotseat_before_retained_hq(current):
+    current = _legacy_hotseat_before_named_hq(current)
     legacy = copy.deepcopy(current)
     groups_by_side = legacy.get("fixed_groups", {}).get("by_side", {})
     changed = False
@@ -7884,12 +8015,15 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
-            before_hq = _legacy_hotseat_before_retained_hq(computed)
+            before_named = _legacy_hotseat_before_named_hq(computed)
+            before_hq = _legacy_hotseat_before_retained_hq(before_named)
             before_garrisons = _legacy_hotseat_before_fixed_garrisons(before_hq)
             legacy_before_tripoli = _legacy_hotseat_before_tripoli_group(
                 before_garrisons
             )
-            if submitted == before_hq:
+            if submitted == before_named:
+                verified = before_named
+            elif submitted == before_hq:
                 verified = before_hq
             elif submitted == before_garrisons:
                 verified = before_garrisons

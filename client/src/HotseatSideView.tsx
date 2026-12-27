@@ -523,7 +523,7 @@ export function HotseatSideView() {
                         <span>{group.recorded ? `Recorded at ${group.location}` : `Not recorded · expected at ${group.location}`}</span>
                         <span>{group.unit_ids.join(", ")}</span>
                         {group.location_kind === "holding-box" && <span>Off-map region box · {group.unit_ids.length} members</span>}
-                        {group.location_kind === "fixed-hex" && group.oa_members && <span>Retained OA roster · {group.unit_ids.length} members; first-line trucks pending</span>}
+                        {group.location_kind === "fixed-hex" && group.oa_members && <span>Retained OA roster · {group.unit_ids.length} members{group.id !== "setup.axis.deployment.20.group.location" && "; first-line trucks pending"}</span>}
                         {group.oa_members?.filter((member) => member.assigned_parent !== null).map((member) => <span key={member.unit_id}>OA nominal parent: {member.unit_id} to {member.assigned_parent}</span>)}
                         {group.attachments?.map((attachment) => (
                           <span key={`${group.id}:${attachment.unit_id}`}>

@@ -7827,6 +7827,9 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
     accepted.push((fort_id.to_owned(), "C3019"));
     for (side, row, hex, count) in [
         ("axis", 4, "C3919", 2),
+        ("axis", 9, "C4321", 15),
+        ("axis", 10, "C4807", 23),
+        ("axis", 20, "A4130", 3),
         ("cw", 8, "D3612", 7),
         ("cw", 9, "D3615", 11),
     ] {
@@ -7885,13 +7888,35 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
             assert_eq!(capture_tree(&save_dir).unwrap(), before);
             fs::write(&contract_path, contract_bytes).unwrap();
         }
-        let command = json!({"schema":"cna-local-hotseat-command/v4", "operation":"fixed-opening-group-confirmation", "session": owner["session_binding"], "actor":side,"requirement_id":id,"request_id":format!("retained-hq-{row}"),"location":hex,"unit_ids":group["unit_ids"]});
+        let command = json!({"schema":"cna-local-hotseat-command/v4", "operation":"fixed-opening-group-confirmation", "session": owner["session_binding"], "actor":side,"requirement_id":id,"request_id":format!("retained-hq-{side}-{row}"),"location":hex,"unit_ids":group["unit_ids"]});
         let before = capture_tree(&save_dir).unwrap();
         let mut partial = command.clone();
         partial["unit_ids"].as_array_mut().unwrap().pop();
         assert!(!apply(&partial).status.success());
         assert_eq!(capture_tree(&save_dir).unwrap(), before);
+        if side == "axis" && row == 9 {
+            for (field, value) in [
+                ("location", json!("C4807")),
+                ("actor", json!("cw")),
+                ("schema", json!("cna-local-hotseat-command/v6")),
+            ] {
+                let mut forged = command.clone();
+                forged[field] = value;
+                assert!(!apply(&forged).status.success());
+                assert_eq!(capture_tree(&save_dir).unwrap(), before);
+            }
+        }
         assert_success(&apply(&command), "confirm retained HQ group");
+        if side == "axis" && row == 9 {
+            let saved = capture_tree(&save_dir).unwrap();
+            assert!(!apply(&command).status.success());
+            assert_eq!(capture_tree(&save_dir).unwrap(), saved);
+            let mut duplicate = command.clone();
+            duplicate["session"] = view(side)["session_binding"].clone();
+            duplicate["request_id"] = json!("bardia-duplicate");
+            assert!(!apply(&duplicate).status.success());
+            assert_eq!(capture_tree(&save_dir).unwrap(), saved);
+        }
         assert!(
             !view(if side == "axis" { "cw" } else { "axis" })
                 .to_string()
@@ -7923,7 +7948,7 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
         validate_client_hotseat_view(root, &final_axis.to_string(), "axis"),
         final_axis
     );
-    assert_eq!(final_axis["session_binding"]["store_version"], 12);
+    assert_eq!(final_axis["session_binding"]["store_version"], 15);
     let opposing = view("cw").to_string();
     for (id, cell) in accepted {
         assert!(

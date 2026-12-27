@@ -4610,7 +4610,11 @@ fn validate_hotseat_setup_contract(
                     && scenario_id == "scenario:grazianis-offensive"
                     && mode == "land-only"
                     && location.get("kind").and_then(Value::as_str) == Some("fixed-hex")
-                    && ignored_fields == &[Value::from("trucks")]
+                    && (if side == "axis" && index == 20 {
+                        ignored_fields.is_empty()
+                    } else {
+                        ignored_fields == &[Value::from("trucks")]
+                    })
                     && attachments.is_some_and(Vec::is_empty)
                     && item.get("oa_members").is_some_and(|members| {
                         let units = group_unit_ids

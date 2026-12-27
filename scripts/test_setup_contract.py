@@ -3451,6 +3451,9 @@ def test_retained_hq_rosters_and_legacy():
     contract, _ = setup_contract._produce_hotseat_from_project(selection)
     for side, row, count, cell in (
         ("axis", 4, 2, "C3919"),
+        ("axis", 9, 15, "C4321"),
+        ("axis", 10, 23, "C4807"),
+        ("axis", 20, 3, "A4130"),
         ("cw", 8, 7, "D3612"),
         ("cw", 9, 11, "D3615"),
     ):
@@ -3460,9 +3463,13 @@ def test_retained_hq_rosters_and_legacy():
             if g["source_pointer"] == f"/sides/{side}/deployments/{row}"
         )
         assert group["location"] == {"kind": "fixed-hex", "id": cell}
-        assert group["ignored_fields"] == ["trucks"]
+        assert group["ignored_fields"] == (
+            [] if side == "axis" and row == 20 else ["trucks"]
+        )
         assert len(set(group["unit_ids"])) == count
         assert [m["unit_id"] for m in group["oa_members"]] == group["unit_ids"]
+    prior_named = setup_contract._legacy_hotseat_before_named_hq(contract)
+    assert sum(len(g) for g in prior_named["fixed_groups"]["by_side"].values()) == 16
     prior = setup_contract._legacy_hotseat_before_retained_hq(contract)
     assert (
         len(prior["fixed_groups"]["by_side"]["axis"])
