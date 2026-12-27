@@ -3442,3 +3442,31 @@ def test_fixed_garrisons_complete_roster():
         }
         for g in prior["fixed_groups"]["by_side"]["axis"]
     )
+
+
+def test_retained_hq_rosters_and_legacy():
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    contract, _ = setup_contract._produce_hotseat_from_project(selection)
+    for side, row, count, cell in (
+        ("axis", 4, 2, "C3919"),
+        ("cw", 8, 7, "D3612"),
+        ("cw", 9, 11, "D3615"),
+    ):
+        group = next(
+            g
+            for g in contract["fixed_groups"]["by_side"][side]
+            if g["source_pointer"] == f"/sides/{side}/deployments/{row}"
+        )
+        assert group["location"] == {"kind": "fixed-hex", "id": cell}
+        assert group["ignored_fields"] == ["trucks"]
+        assert len(set(group["unit_ids"])) == count
+        assert [m["unit_id"] for m in group["oa_members"]] == group["unit_ids"]
+    prior = setup_contract._legacy_hotseat_before_retained_hq(contract)
+    assert (
+        len(prior["fixed_groups"]["by_side"]["axis"])
+        + len(prior["fixed_groups"]["by_side"]["cw"])
+        == 13
+    )
+    assert not contract["coverage"]["start_eligible"]

@@ -1,5 +1,22 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-27 (P07-03/#88 retained headquarters groups)
+
+- Baseline `774fe4166cc118472efe36391a3748de5423adef`; prior exact CI passed.
+  Three forced headquarters rows now resolve 20 retained members in source
+  order, excluding explicitly detached and later-arriving members.
+  The v17 owner view exposes the source-bound nominal OA roster, preserving
+  prior command behavior. Their first-line truck pools remain pending.
+- Actual browser confirmed all three (HTTP 200 each), with explicit side
+  handoff, exact compiled save/reopen and stale/wrong-side rejections leaving
+  saved bytes unchanged. Prior exact producer independently reverified as v16.
+  Full locked runtime 46 tests (21 source-bound), 39 Python, 20 client and
+  9 bridge passed; no change beyond a redundant-borrow correction before
+  final actual browser verification.
+  [Evidence](../evidence/P07-03-retained-headquarters-2026-12-27.md).
+- Full setup and Start remain unavailable. #86/#88 remain open and hosted
+  exact Windows/Ubuntu CI remains required.
+
 ## Current checkpoint — 2026-12-27 (P07-03/#88 fixed Axis garrison batch)
 
 - Baseline `6418638a71778ef7682323544282eb9c2e05e95e`; exact hosted CI passed.

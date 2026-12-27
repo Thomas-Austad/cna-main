@@ -970,6 +970,33 @@ pub(crate) struct VerifiedStartingAttachmentRule {
     pub(crate) sha256: String,
 }
 
+pub(crate) fn is_retained_hq_row(scenario_id: &str, mode: &str, side: &str, row: u64) -> bool {
+    scenario_id == "scenario:grazianis-offensive"
+        && mode == "land-only"
+        && matches!((side, row), ("axis", 4) | ("cw", 8) | ("cw", 9))
+}
+
+pub(crate) fn valid_retained_hq_members(
+    id: &str,
+    location: &str,
+    unit_ids: &[String],
+    members: &serde_json::Value,
+) -> bool {
+    const EXPECTED: &str = r#"{"setup.axis.deployment.4.group.location":{"location":"C3919","side":"axis","members":[{"unit_id":"unit:it:aresca-1st-regt-hq","assigned_parent":"unit:it:libyan-tank-command-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/4/units/1"}},{"unit_id":"unit:it:xxil-tank-bn","assigned_parent":"unit:it:aresca-1st-regt-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/4/units/2"}}]},"setup.cw.deployment.8.group.location":{"location":"D3612","side":"cw","members":[{"unit_id":"unit:cw:7th-armored-div-hq","assigned_parent":null,"oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/0/units/0"}},{"unit_id":"unit:cw:4th-armored-bde-hq","assigned_parent":"unit:cw:7th-armored-div-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/0/units/1"}},{"unit_id":"unit:cw:6-rtr","assigned_parent":"unit:cw:4th-armored-bde-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/0/units/2"}},{"unit_id":"unit:cw:7-hus","assigned_parent":"unit:cw:4th-armored-bde-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/0/units/3"}},{"unit_id":"unit:cw:7th-armored-bde-hq","assigned_parent":"unit:cw:7th-armored-div-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/0/units/4"}},{"unit_id":"unit:cw:8-hus","assigned_parent":"unit:cw:7th-armored-bde-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/0/units/6"}},{"unit_id":"unit:cw:7-spt-hq","assigned_parent":"unit:cw:7th-armored-div-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/0/units/7"}}]},"setup.cw.deployment.9.group.location":{"location":"D3615","side":"cw","members":[{"unit_id":"unit:cw:4-in-hq","assigned_parent":null,"oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/0"}},{"unit_id":"unit:cw:5-in-hq","assigned_parent":"unit:cw:4-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/1"}},{"unit_id":"unit:cw:1-rfslr","assigned_parent":"unit:cw:5-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/2"}},{"unit_id":"unit:cw:3-1-pjb","assigned_parent":"unit:cw:5-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/3"}},{"unit_id":"unit:cw:4-6-rajrf","assigned_parent":"unit:cw:5-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/4"}},{"unit_id":"unit:cw:11-in-hq","assigned_parent":"unit:cw:4-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/9"}},{"unit_id":"unit:cw:2-cmrn","assigned_parent":"unit:cw:11-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/10"}},{"unit_id":"unit:cw:1-6-rajrf","assigned_parent":"unit:cw:11-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/11"}},{"unit_id":"unit:cw:4-7-rajpt","assigned_parent":"unit:cw:11-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/12"}},{"unit_id":"unit:cw:1-cih","assigned_parent":"unit:cw:4-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/13"}},{"unit_id":"unit:cw:25-fld","assigned_parent":"unit:cw:4-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/15"}}]}}"#;
+    let expected: serde_json::Value =
+        serde_json::from_str(EXPECTED).expect("static retained OA roster");
+    let Some(entry) = expected.get(id) else {
+        return false;
+    };
+    entry["location"] == location
+        && &entry["members"] == members
+        && members.as_array().is_some_and(|rows| {
+            rows.iter()
+                .map(|row| row["unit_id"].as_str().unwrap())
+                .eq(unit_ids.iter().map(String::as_str))
+        })
+}
+
 pub(crate) fn valid_tripoli_group_members(
     unit_ids: &[String],
     members: &serde_json::Value,
@@ -3474,6 +3501,20 @@ fn validate_hotseat_contract_document(
                     })
                     && group.ignored_fields.is_empty()
                     && group.attachments.as_ref().is_some_and(Vec::is_empty);
+                let retained_hq = fixed_groups_schema_v2
+                    && scenario_id == "scenario:grazianis-offensive"
+                    && mode == "land-only"
+                    && group.location.kind == "fixed-hex"
+                    && group.ignored_fields == ["trucks"]
+                    && group.attachments.as_ref().is_some_and(Vec::is_empty)
+                    && group.oa_members.as_ref().is_some_and(|members| {
+                        valid_retained_hq_members(
+                            &group.id,
+                            &group.location.id,
+                            &group.unit_ids,
+                            members,
+                        )
+                    });
                 if group.id != expected_id
                     || group.side != side_name
                     || group.source_pointer != expected_pointer
@@ -3482,9 +3523,11 @@ fn validate_hotseat_contract_document(
                     || previous_index.is_some_and(|previous| previous >= index)
                     || group.unit_ids.len() < 2
                     || !(tripoli
+                        || retained_hq
                         || (group.location.kind == "fixed-hex"
                             && is_valid_hex_id(&group.location.id)
-                            && group.oa_members.is_none()))
+                            && group.oa_members.is_none()
+                            && !is_retained_hq_row(scenario_id, mode, side_name, index as u64)))
                     || !group.ignored_fields.is_empty()
                         && group.ignored_fields != ["trucks".to_owned()]
                     || !requirement_ids.insert(group.id.clone())

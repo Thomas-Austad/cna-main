@@ -1820,6 +1820,10 @@ impl SessionState {
             .iter()
             .flat_map(|selection| selection.requirements())
             .any(|requirement| requirement.location_kind() == "holding-box");
+        let has_retained_hq = contract
+            .groups()
+            .iter()
+            .any(|group| group.location_kind() == "fixed-hex" && group.oa_members().is_some());
         let has_tripoli_group = contract
             .groups()
             .iter()
@@ -1889,7 +1893,8 @@ impl SessionState {
                 .filter(|group| group.side().as_str() == viewer_side.as_str())
                 .map(|group| LocalHotseatFixedGroup {
                     id: group.id().to_owned(),
-                    location_kind: has_tripoli_group.then(|| group.location_kind().to_owned()),
+                    location_kind: (has_tripoli_group || has_retained_hq)
+                        .then(|| group.location_kind().to_owned()),
                     oa_members: group.oa_members().cloned(),
                     location: group.location_id().to_owned(),
                     unit_ids: group.unit_ids().to_vec(),
@@ -1937,7 +1942,7 @@ impl SessionState {
                     .map(|requirement| LocalHotseatFixedUnit {
                         requirement_id: requirement.id().to_owned(),
                         unit_id: requirement.unit_id().to_owned(),
-                        location_kind: has_fixed_box_unit
+                        location_kind: (has_fixed_box_unit || has_retained_hq)
                             .then(|| requirement.location_kind().to_owned()),
                         location: requirement.location_id().to_owned(),
                         source_pointer: requirement.source_pointer().to_owned(),
@@ -2132,7 +2137,9 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if has_tripoli_group {
+                if has_retained_hq {
+                    "cna-local-hotseat-view/v17"
+                } else if has_tripoli_group {
                     "cna-local-hotseat-view/v16"
                 } else if has_fixed_box_unit {
                     "cna-local-hotseat-view/v15"
@@ -4599,8 +4606,28 @@ fn validate_hotseat_setup_contract(
                                 &units, members,
                             )
                     });
+                let retained_hq = has_matruh_relationships
+                    && scenario_id == "scenario:grazianis-offensive"
+                    && mode == "land-only"
+                    && location.get("kind").and_then(Value::as_str) == Some("fixed-hex")
+                    && ignored_fields == &[Value::from("trucks")]
+                    && attachments.is_some_and(Vec::is_empty)
+                    && item.get("oa_members").is_some_and(|members| {
+                        let units = group_unit_ids
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>();
+                        units.len() == group_unit_ids.len()
+                            && crate::source_setup_contract::valid_retained_hq_members(
+                                id,
+                                location_id,
+                                &units,
+                                members,
+                            )
+                    });
                 if item.len()
-                    != if tripoli {
+                    != if tripoli || retained_hq {
                         8
                     } else if is_matruh_group {
                         9
@@ -4620,9 +4647,16 @@ fn validate_hotseat_setup_contract(
                     || group_unit_ids.len() < 2
                     || location.len() != 2
                     || !(tripoli
+                        || retained_hq
                         || (location.get("kind").and_then(Value::as_str) == Some("fixed-hex")
                             && is_valid_hex_id(location_id)
-                            && !item.contains_key("oa_members")))
+                            && !item.contains_key("oa_members")
+                            && !crate::source_setup_contract::is_retained_hq_row(
+                                scenario_id,
+                                mode,
+                                side,
+                                index,
+                            )))
                     || ignored_fields.len() > 1
                     || ignored_fields
                         .iter()

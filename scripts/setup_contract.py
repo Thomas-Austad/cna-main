@@ -1264,6 +1264,204 @@ def _project_tripoli_box(
     }
 
 
+_RETAINED_HQ_ROWS = {
+    ("axis", 4): (
+        "it",
+        2,
+        {
+            "placement": {"hexes": ["C3919"]},
+            "trucks": {"heavy": 5, "medium": 5},
+            "units": [
+                {
+                    "detached": [
+                        "unit:it:lxiil-tank-bn",
+                        "unit:it:lxiiil-tank-bn",
+                        "unit:it:im-tank-bn",
+                    ],
+                    "unit": "unit:it:aresca-1st-regt-hq",
+                }
+            ],
+        },
+    ),
+    ("cw", 8): (
+        "cw",
+        7,
+        {
+            "placement": {"hexes": ["D3612"]},
+            "trucks": {"heavy": 5, "light": 5, "medium": 5},
+            "units": [
+                {
+                    "detached": [
+                        "unit:cw:1-krrc",
+                        "unit:cw:2-rflbde",
+                        "unit:cw:3-rha",
+                        "unit:cw:4-rha",
+                        "unit:cw:11-hus",
+                        "unit:cw:1-rtr",
+                    ],
+                    "less": ["unit:cw:7-mtr-hq"],
+                    "notes": [
+                        (
+                            "Every 7th Armoured unit placed elsewhere in this set-up "
+                            "starts detached from it."
+                        ),
+                        (
+                            "The 7th Motor Bde HQ arrives at OpStage 2 of Game-Turn 68 "
+                            "(OA, 7th Armored Division sheet), so it is not set up."
+                        ),
+                    ],
+                    "unit": "unit:cw:7th-armored-div-hq",
+                }
+            ],
+        },
+    ),
+    ("cw", 9): (
+        "cw",
+        11,
+        {
+            "placement": {"hexes": ["D3615"]},
+            "trucks": {"heavy": 2, "light": 5, "medium": 20},
+            "units": [
+                {
+                    "detached": ["unit:cw:31-fld", "unit:cw:7-in-hq"],
+                    "less": ["unit:cw:1-fld"],
+                    "notes": [
+                        (
+                            "The 1st Field Artillery Regt arrives at OpStage 3 of "
+                            "Game-Turn 3 (OA, Indian sheet; reinforcement schedule), so "
+                            "it is not set up; 60.41 detaches only the 31st Field "
+                            "Artillery and the 7th Indian Bde."
+                        )
+                    ],
+                    "unit": "unit:cw:4-in-hq",
+                }
+            ],
+        },
+    ),
+}
+
+
+def _project_retained_hq_group(source, bundle, root, side, index, occupied):
+    """Resolve the exact retained roster, not the truck pool or combat state."""
+    nation, count, expected = _RETAINED_HQ_ROWS[(side, index)]
+    rows = source["sides"][side]["deployments"]
+    if len(rows) <= index or rows[index] != expected:
+        return None
+    path = f"data/oa/{nation}.json"
+    data, ledger = _verified_bundle_bytes(bundle, root, path, "retained HQ OA")
+    formations = _strict_json_bytes(data, "retained HQ OA")["formations"]
+    records = {
+        u["id"]: (u, f"/formations/{i}/units/{j}", f["id"])
+        for i, f in enumerate(formations)
+        for j, u in enumerate(f["units"])
+    }
+
+    def descendants(uid):
+        return [
+            uid,
+            *(
+                d
+                for key, (u, _, _) in records.items()
+                if u.get("parent") == uid
+                for d in descendants(key)
+            ),
+        ]
+
+    def expand(entry):
+        if "unit" in entry:
+            uid = entry["unit"]
+            if uid not in records:
+                return []
+            members = [uid] if entry.get("alone") else descendants(uid)
+        else:
+            members = [
+                uid
+                for uid, (_, _, fid) in records.items()
+                if entry.get("formation") == f"{nation}:{fid}"
+            ]
+        exclusions = {
+            uid
+            for key in entry.get("less", []) + entry.get("detached", [])
+            if key in records
+            for uid in descendants(key)
+        }
+        return (
+            [uid for uid in members if uid not in exclusions]
+            + entry.get("attached", [])
+            + entry.get("assigned", [])
+        )
+
+    entry = expected["units"][0]
+    members = expand(entry)
+    selected = set(members)
+    if len(selected) != count or len(members) != count or selected & occupied:
+        return None
+    if any(records[uid][0].get("arrives") != "deployed" for uid in members):
+        return None
+    if any(
+        selected.intersection(expand(other_entry))
+        for other_side, doc in source["sides"].items()
+        for other_index, other in enumerate(doc["deployments"])
+        if (other_side, other_index) != (side, index)
+        for other_entry in other.get("units", [])
+    ):
+        return None
+    for key in entry.get("detached", []) + entry.get("less", []):
+        if key not in descendants(entry["unit"]):
+            return None
+        # A detached counter must be placed elsewhere or have an explicit future OA arrival.
+        elsewhere = any(
+            key in expand(other_entry)
+            for other_side, doc in source["sides"].items()
+            for other_index, other in enumerate(doc["deployments"])
+            if (other_side, other_index) != (side, index)
+            for other_entry in other.get("units", [])
+        )
+        arrival = records[key][0].get("arrives")
+        if not elsewhere and not isinstance(arrival, dict):
+            return None
+        if key in {"unit:cw:7-in-hq", "unit:cw:1-fld"}:
+            schedule, _ = _verified_bundle_bytes(
+                bundle,
+                root,
+                "data/tables/reinforcement-schedule.json",
+                "retained HQ future arrival",
+            )
+            event = _strict_json_bytes(schedule, "future arrival")["rows"][
+                4 if key == "unit:cw:7-in-hq" else 2
+            ]
+            if (
+                key not in event["units"]
+                or event["kind"] != "arrives"
+                or (event["game_turn"], event["opstage"])
+                != (arrival["game_turn"], arrival["opstage"])
+            ):
+                return None
+    for path_rule in ("rules/scenarios/00-reading-scenarios.md", "rulings/R-189.md"):
+        _verified_bundle_bytes(bundle, root, path_rule, "forced retained HQ placement")
+    return {
+        "id": f"setup.{side}.deployment.{index}.group.location",
+        "side": side,
+        "unit_ids": members,
+        "location": {"kind": "fixed-hex", "id": expected["placement"]["hexes"][0]},
+        "source_pointer": f"/sides/{side}/deployments/{index}",
+        "ignored_fields": ["trucks"],
+        "attachments": [],
+        "oa_members": [
+            {
+                "unit_id": uid,
+                "assigned_parent": records[uid][0].get("parent"),
+                "oa_source": {
+                    "path": path,
+                    "sha256": ledger["sha256"],
+                    "pointer": records[uid][1],
+                },
+            }
+            for uid in members
+        ],
+    }
+
+
 def _derive_atomic_fixed_groups(
     source_document: dict[str, Any],
     side: str,
@@ -3481,6 +3679,18 @@ def _derive_hotseat_contract(
             key=lambda group: int(group["source_pointer"].rsplit("/", 1)[1])
         )
 
+        for side, index in _RETAINED_HQ_ROWS:
+            group = _project_retained_hq_group(
+                source_document, bundle_manifest, root, side, index, occupied
+            )
+            if group is not None:
+                groups_by_side[side].append(group)
+                occupied.update(group["unit_ids"])
+        for side in SIDES:
+            groups_by_side[side].sort(
+                key=lambda group: int(group["source_pointer"].rsplit("/", 1)[1])
+            )
+
     first_line_truck_splits = _derive_first_line_truck_splits(
         selection,
         source_document,
@@ -3582,7 +3792,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    before_garrisons = _legacy_hotseat_before_fixed_garrisons(expected)
+    before_hq = _legacy_hotseat_before_retained_hq(expected)
+    if contract == before_hq:
+        return before_hq["contract_sha256"]
+    before_garrisons = _legacy_hotseat_before_fixed_garrisons(before_hq)
     if contract == before_garrisons:
         return before_garrisons["contract_sha256"]
     prior = _legacy_hotseat_before_tripoli_group(before_garrisons)
@@ -3698,7 +3911,31 @@ def verify_hotseat_contract(
     )
 
 
+def _legacy_hotseat_before_retained_hq(current):
+    legacy = copy.deepcopy(current)
+    groups_by_side = legacy.get("fixed_groups", {}).get("by_side", {})
+    changed = False
+    for side, groups in groups_by_side.items():
+        old = [
+            g
+            for g in groups
+            if (side, int(g["source_pointer"].rsplit("/", 1)[1]))
+            not in _RETAINED_HQ_ROWS
+            or "oa_members" not in g
+        ]
+        changed |= old != groups
+        groups_by_side[side] = old
+    if not changed:
+        return current
+    legacy.pop("contract_sha256")
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
 def _legacy_hotseat_before_fixed_garrisons(current: dict[str, Any]) -> dict[str, Any]:
+    current = _legacy_hotseat_before_retained_hq(current)
     if current.get("selection") != {
         "scenario_id": "scenario:grazianis-offensive",
         "mode": "land-only",
@@ -7647,11 +7884,14 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
-            before_garrisons = _legacy_hotseat_before_fixed_garrisons(computed)
+            before_hq = _legacy_hotseat_before_retained_hq(computed)
+            before_garrisons = _legacy_hotseat_before_fixed_garrisons(before_hq)
             legacy_before_tripoli = _legacy_hotseat_before_tripoli_group(
                 before_garrisons
             )
-            if submitted == before_garrisons:
+            if submitted == before_hq:
+                verified = before_hq
+            elif submitted == before_garrisons:
                 verified = before_garrisons
             elif submitted == legacy_before_tripoli:
                 verified = legacy_before_tripoli

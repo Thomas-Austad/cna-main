@@ -7492,7 +7492,7 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
         )
     };
     let mut axis_view = view("axis");
-    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v16");
+    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v17");
     let axis_command = json!({
         "schema": "cna-local-hotseat-command/v4",
         "operation": "fixed-opening-group-confirmation",
@@ -7575,7 +7575,7 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
     assert_eq!(capture_tree(&save_dir).unwrap(), axis_saved_bytes);
 
     let cw_view_before = view("cw");
-    assert_eq!(cw_view_before["schema"], "cna-local-hotseat-view/v16");
+    assert_eq!(cw_view_before["schema"], "cna-local-hotseat-view/v17");
     let mut cw_command = json!({
         "schema": "cna-local-hotseat-command/v4",
         "operation": "fixed-opening-group-confirmation",
@@ -7825,6 +7825,86 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
     });
     assert_success(&apply(&fort), "confirm the fixed Fort Maddalena counter");
     accepted.push((fort_id.to_owned(), "C3019"));
+    for (side, row, hex, count) in [
+        ("axis", 4, "C3919", 2),
+        ("cw", 8, "D3612", 7),
+        ("cw", 9, "D3615", 11),
+    ] {
+        let owner = view(side);
+        let id = format!("setup.{side}.deployment.{row}.group.location");
+        let group = owner["own"]["fixed_groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == id)
+            .unwrap();
+        assert_eq!(group["unit_ids"].as_array().unwrap().len(), count);
+        assert_eq!(group["oa_members"].as_array().unwrap().len(), count);
+        assert_eq!(
+            validate_client_hotseat_view(root, &owner.to_string(), side),
+            owner
+        );
+        if side == "axis" {
+            let mut forged_view = owner.clone();
+            forged_view["own"]["fixed_groups"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|g| g["id"] == id)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove("oa_members");
+            assert!(
+                !run_client_hotseat_view_parser(root, &forged_view.to_string(), side)
+                    .status
+                    .success()
+            );
+            let contract_bytes = fs::read(&contract_path).unwrap();
+            let mut forged: Value = serde_json::from_slice(&contract_bytes).unwrap();
+            forged["fixed_groups"]["by_side"][side]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|g| g["id"] == id)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove("oa_members");
+            refresh_hotseat_contract_digest(&mut forged);
+            let before = capture_tree(&save_dir).unwrap();
+            fs::write(&contract_path, serde_json::to_vec_pretty(&forged).unwrap()).unwrap();
+            let rejected = invoke_hotseat(
+                &save_dir,
+                &contract_path,
+                &selection,
+                "source-hotseat-open",
+                &[],
+            );
+            assert!(!rejected.status.success());
+            assert_eq!(capture_tree(&save_dir).unwrap(), before);
+            fs::write(&contract_path, contract_bytes).unwrap();
+        }
+        let command = json!({"schema":"cna-local-hotseat-command/v4", "operation":"fixed-opening-group-confirmation", "session": owner["session_binding"], "actor":side,"requirement_id":id,"request_id":format!("retained-hq-{row}"),"location":hex,"unit_ids":group["unit_ids"]});
+        let before = capture_tree(&save_dir).unwrap();
+        let mut partial = command.clone();
+        partial["unit_ids"].as_array_mut().unwrap().pop();
+        assert!(!apply(&partial).status.success());
+        assert_eq!(capture_tree(&save_dir).unwrap(), before);
+        assert_success(&apply(&command), "confirm retained HQ group");
+        assert!(
+            !view(if side == "axis" { "cw" } else { "axis" })
+                .to_string()
+                .contains(&id)
+        );
+        assert!(
+            view(side)["own"]["requirements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["id"] == id && r["recorded_value"] == hex)
+        );
+    }
     let final_bytes = capture_tree(&save_dir).unwrap();
     let reopened = invoke_hotseat(
         &save_dir,
@@ -7843,7 +7923,7 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
         validate_client_hotseat_view(root, &final_axis.to_string(), "axis"),
         final_axis
     );
-    assert_eq!(final_axis["session_binding"]["store_version"], 9);
+    assert_eq!(final_axis["session_binding"]["store_version"], 12);
     let opposing = view("cw").to_string();
     for (id, cell) in accepted {
         assert!(
@@ -8997,7 +9077,10 @@ fn assert_hotseat_side_view(
     }
     if matches!(
         expected_hotseat_view_schema(contract),
-        "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15" | "cna-local-hotseat-view/v16"
+        "cna-local-hotseat-view/v14"
+            | "cna-local-hotseat-view/v15"
+            | "cna-local-hotseat-view/v16"
+            | "cna-local-hotseat-view/v17"
     ) {
         expected_own_keys.insert("fixed_units".to_owned());
     }
@@ -9143,10 +9226,13 @@ fn assert_hotseat_side_view(
             "opening_relationships".to_owned(),
             "starting_attachment_rule".to_owned(),
         ]);
-        if expected_hotseat_view_schema(contract) == "cna-local-hotseat-view/v16" {
+        if matches!(
+            expected_hotseat_view_schema(contract),
+            "cna-local-hotseat-view/v16" | "cna-local-hotseat-view/v17"
+        ) {
             visible_keys.insert("location_kind".to_owned());
             assert_eq!(visible["location_kind"], group["location"]["kind"]);
-            if group["location"]["kind"] == "holding-box" {
+            if group.get("oa_members").is_some() {
                 visible_keys.insert("oa_members".to_owned());
                 assert_eq!(visible["oa_members"], group["oa_members"]);
             }
@@ -9492,6 +9578,20 @@ fn assert_hotseat_side_view(
 }
 
 fn validate_client_hotseat_view(root: &Path, output: &str, viewer_side: &str) -> Value {
+    let parsed = run_client_hotseat_view_parser(root, output, viewer_side);
+    assert!(
+        parsed.status.success(),
+        "client parser rejected compiled view: {}",
+        String::from_utf8_lossy(&parsed.stderr)
+    );
+    serde_json::from_slice(&parsed.stdout).expect("client parser returns normalized JSON")
+}
+
+fn run_client_hotseat_view_parser(
+    root: &Path,
+    output: &str,
+    viewer_side: &str,
+) -> std::process::Output {
     let module_path = serde_json::to_string(
         &root
             .join("client/src/hotseat-side-view-parser.js")
@@ -9521,15 +9621,9 @@ fn validate_client_hotseat_view(root: &Path, output: &str, viewer_side: &str) ->
         .expect("Node parser has stdin")
         .write_all(output.as_bytes())
         .expect("send compiled view to client parser");
-    let parsed = child
+    child
         .wait_with_output()
-        .expect("wait for client parser process");
-    assert!(
-        parsed.status.success(),
-        "client parser rejected compiled view: {}",
-        String::from_utf8_lossy(&parsed.stderr)
-    );
-    serde_json::from_slice(&parsed.stdout).expect("client parser returns normalized JSON")
+        .expect("wait for client parser process")
 }
 
 fn prepare_client_hotseat_command(
@@ -10443,6 +10537,17 @@ fn refresh_hotseat_contract_digest(contract: &mut Value) {
 }
 
 fn expected_hotseat_view_schema(contract: &Value) -> &'static str {
+    if ["axis", "cw"].iter().any(|side| {
+        contract["fixed_groups"]["by_side"][side]
+            .as_array()
+            .is_some_and(|groups| {
+                groups.iter().any(|group| {
+                    group["location"]["kind"] == "fixed-hex" && group.get("oa_members").is_some()
+                })
+            })
+    }) {
+        return "cna-local-hotseat-view/v17";
+    }
     if contract["fixed_groups"]["by_side"]["axis"]
         .as_array()
         .is_some_and(|groups| {
@@ -10521,6 +10626,13 @@ fn remove_axis_dump_supply_group_extensions(contract: &mut Value) {
 }
 
 fn remove_tripolitania_box_extension(contract: &mut Value) {
+    for side in ["axis", "cw"] {
+        if let Some(groups) = contract["fixed_groups"]["by_side"][side].as_array_mut() {
+            groups.retain(|g| {
+                !(g["location"]["kind"] == "fixed-hex" && g.get("oa_members").is_some())
+            });
+        }
+    }
     if let Some(groups) = contract["fixed_groups"]["by_side"]["axis"].as_array_mut() {
         groups.retain(|group| {
             !matches!(
