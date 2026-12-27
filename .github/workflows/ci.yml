@@ -29,6 +29,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Fetch historical v10 producer for exact save compatibility tests
+        run: git fetch --no-tags --depth=1 origin 6ec196ea144f028c2457414037e211a9e91aaf36
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

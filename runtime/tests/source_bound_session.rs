@@ -16,6 +16,7 @@ use cna_runtime::{CommandPublication, DurableEventStore, FileSaveRepository};
 use serde_json::{Value, json};
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+const LEGACY_HOTSEAT_PRODUCER_COMMIT: &str = "6ec196ea144f028c2457414037e211a9e91aaf36";
 
 struct Selection {
     scenario: String,
@@ -7393,28 +7394,41 @@ fn compiled_hotseat_reopens_exact_sixec_five_axis_attachment_contract() {
         .parent()
         .expect("runtime has project root");
     let temporary = TestDirectory::new();
-    let contract_path = temporary.path().join("sixec-hotseat-contract.json");
-    let selection =
-        produce_public_hotseat(root, &contract_path, Some("scenario:grazianis-offensive"));
-    let current_bytes = fs::read(&contract_path).expect("read current source contract");
-    let mut historical: Value =
+    let current_contract_path = temporary.path().join("current-hotseat-contract.json");
+    let selection = produce_public_hotseat(
+        root,
+        &current_contract_path,
+        Some("scenario:grazianis-offensive"),
+    );
+    let current_bytes = fs::read(&current_contract_path).expect("read current source contract");
+    let mut current_projection: Value =
         serde_json::from_slice(&current_bytes).expect("parse current source contract");
 
-    // The exact 6ec producer emitted this v10 projection: the current source
-    // rows minus only the later Matruh group and fixed-group schema marker.
-    historical["fixed_groups"]["by_side"]["cw"]
+    // Reconstruct the precise pre-Matruh projection, then compare every field
+    // with output from the actual public 6ec producer on this platform.
+    current_projection["fixed_groups"]["by_side"]["cw"]
         .as_array_mut()
         .expect("CW fixed groups")
         .retain(|group| group["source_pointer"] != "/sides/cw/deployments/7");
-    historical["fixed_groups"]
+    current_projection["fixed_groups"]
         .as_object_mut()
         .expect("fixed-group object")
         .remove("schema_version");
-    refresh_hotseat_contract_digest(&mut historical);
-    assert_eq!(
-        historical["contract_sha256"],
-        "b30b9ecffdedcee688dd210052a5ec19958317eeddce7da53bd160994639c722",
-        "the source-derived historical projection must match the exact prior producer"
+    refresh_hotseat_contract_digest(&mut current_projection);
+
+    let historical_contract_path = temporary.path().join("sixec-hotseat-contract.json");
+    let historical = produce_hotseat_from_commit(
+        root,
+        &temporary,
+        LEGACY_HOTSEAT_PRODUCER_COMMIT,
+        &historical_contract_path,
+    );
+    let differences = json_difference_paths(&historical, &current_projection);
+    assert!(
+        differences.is_empty(),
+        "current projection sha {} differs from exact 6ec producer sha {}; differing JSON paths: {differences:?}",
+        current_projection["contract_sha256"],
+        historical["contract_sha256"]
     );
     assert_eq!(
         historical["fixed_groups"]["by_side"]["axis"]
@@ -7430,16 +7444,11 @@ fn compiled_hotseat_reopens_exact_sixec_five_axis_attachment_contract() {
             .iter()
             .all(|group| group["source_pointer"] != "/sides/cw/deployments/7")
     );
-    fs::write(
-        &contract_path,
-        serde_json::to_vec_pretty(&historical).expect("encode exact historical contract"),
-    )
-    .expect("write exact historical contract");
 
     let save_dir = temporary.path().join("sixec-five-axis-session");
     let initialized = invoke_hotseat(
         &save_dir,
-        &contract_path,
+        &historical_contract_path,
         &selection,
         "source-hotseat-init",
         &[],
@@ -7471,7 +7480,7 @@ fn compiled_hotseat_reopens_exact_sixec_five_axis_attachment_contract() {
     };
     let wrong_owner = invoke_hotseat(
         &save_dir,
-        &contract_path,
+        &historical_contract_path,
         &selection,
         "source-hotseat-record",
         &hotseat_record_arguments(
@@ -7494,7 +7503,7 @@ fn compiled_hotseat_reopens_exact_sixec_five_axis_attachment_contract() {
         };
         let accepted = invoke_hotseat(
             &save_dir,
-            &contract_path,
+            &historical_contract_path,
             &selection,
             "source-hotseat-record",
             &hotseat_record_arguments(
@@ -7514,7 +7523,7 @@ fn compiled_hotseat_reopens_exact_sixec_five_axis_attachment_contract() {
     let accepted_bytes = capture_tree(&save_dir).expect("capture all five historical choices");
     let reopened = invoke_hotseat(
         &save_dir,
-        &contract_path,
+        &historical_contract_path,
         &selection,
         "source-hotseat-open",
         &[],
@@ -7525,7 +7534,7 @@ fn compiled_hotseat_reopens_exact_sixec_five_axis_attachment_contract() {
 
     let owner_view = invoke_hotseat(
         &save_dir,
-        &contract_path,
+        &historical_contract_path,
         &selection,
         "source-hotseat-view",
         &viewer_side_arguments("axis"),
@@ -7567,7 +7576,7 @@ fn compiled_hotseat_reopens_exact_sixec_five_axis_attachment_contract() {
 
     let opponent_view = invoke_hotseat(
         &save_dir,
-        &contract_path,
+        &historical_contract_path,
         &selection,
         "source-hotseat-view",
         &viewer_side_arguments("cw"),
@@ -7582,7 +7591,7 @@ fn compiled_hotseat_reopens_exact_sixec_five_axis_attachment_contract() {
 
     let blocked_start = invoke_hotseat(
         &save_dir,
-        &contract_path,
+        &historical_contract_path,
         &selection,
         "source-hotseat-start",
         &start_arguments("sixec-premature-start", accepted_version),
@@ -7600,23 +7609,27 @@ fn compiled_hotseat_reopens_exact_sixec_five_axis_attachment_contract() {
         .pop();
     refresh_hotseat_contract_digest(&mut omitted_group);
     fs::write(
-        &contract_path,
+        &historical_contract_path,
         serde_json::to_vec(&omitted_group).expect("encode tampered historical contract"),
     )
     .unwrap();
     let rejected_tamper = invoke_hotseat(
         &save_dir,
-        &contract_path,
+        &historical_contract_path,
         &selection,
         "source-hotseat-open",
         &[],
     );
     assert_failure_contains(&rejected_tamper, "source-bound hotseat verification failed");
     assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
-    fs::write(&contract_path, serde_json::to_vec(&historical).unwrap()).unwrap();
+    fs::write(
+        &historical_contract_path,
+        serde_json::to_vec(&historical).unwrap(),
+    )
+    .unwrap();
     let final_reopen = invoke_hotseat(
         &save_dir,
-        &contract_path,
+        &historical_contract_path,
         &selection,
         "source-hotseat-open",
         &[],
@@ -9605,6 +9618,96 @@ fn produce_first_public_supported_contract(root: &Path, output: &Path) -> Select
         }
     }
     panic!("the pinned public scenario catalog has no supported direct fixed-placement row");
+}
+
+fn produce_hotseat_from_commit(
+    root: &Path,
+    temporary: &TestDirectory,
+    commit: &str,
+    output: &Path,
+) -> Value {
+    let archive_path = temporary.path().join("historical-producer.tar");
+    let historical_root = temporary.path().join("historical-producer");
+    fs::create_dir_all(&historical_root).expect("create historical producer directory");
+
+    let archive = Command::new("git")
+        .current_dir(root)
+        .args(["archive", "--format=tar", commit])
+        .output()
+        .expect("archive the exact historical producer commit");
+    assert_success(&archive, "archive exact historical hotseat producer");
+    fs::write(&archive_path, archive.stdout).expect("write historical producer archive");
+
+    let python = venv_python(root);
+    let extraction = Command::new(&python)
+        .arg("-c")
+        .arg(
+            "import sys, tarfile; tarfile.open(sys.argv[1], 'r:').extractall(sys.argv[2], filter='data')",
+        )
+        .arg(&archive_path)
+        .arg(&historical_root)
+        .output()
+        .expect("extract exact historical producer source");
+    assert_success(&extraction, "extract exact historical hotseat producer");
+
+    let produced = Command::new(&python)
+        .current_dir(historical_root.join("vendor/cna"))
+        .env_remove("PYTHONPATH")
+        .env_remove("PYTHONHOME")
+        .arg(historical_root.join("scripts/setup_contract.py"))
+        .args([
+            "produce-hotseat",
+            "--scenario",
+            "scenario:grazianis-offensive",
+            "--mode",
+            "land-only",
+            "--out",
+        ])
+        .arg(output)
+        .output()
+        .expect("run exact historical hotseat producer");
+    assert_success(&produced, "produce contract with exact historical source");
+
+    serde_json::from_slice(&fs::read(output).expect("read historical hotseat contract"))
+        .expect("parse historical hotseat contract")
+}
+
+fn json_difference_paths(left: &Value, right: &Value) -> Vec<String> {
+    fn collect(path: &str, left: &Value, right: &Value, differences: &mut Vec<String>) {
+        match (left.as_object(), right.as_object()) {
+            (Some(left), Some(right)) => {
+                let keys = left
+                    .keys()
+                    .chain(right.keys())
+                    .cloned()
+                    .collect::<BTreeSet<_>>();
+                for key in keys {
+                    let child = format!("{path}[{key:?}]");
+                    match (left.get(&key), right.get(&key)) {
+                        (Some(left), Some(right)) => collect(&child, left, right, differences),
+                        _ => differences.push(child),
+                    }
+                }
+            }
+            (Some(_), None) | (None, Some(_)) => differences.push(path.to_owned()),
+            _ => match (left.as_array(), right.as_array()) {
+                (Some(left), Some(right)) => {
+                    if left.len() != right.len() {
+                        differences.push(format!("{path}.length"));
+                    }
+                    for (index, (left, right)) in left.iter().zip(right).enumerate() {
+                        collect(&format!("{path}[{index}]"), left, right, differences);
+                    }
+                }
+                _ if left != right => differences.push(path.to_owned()),
+                _ => {}
+            },
+        }
+    }
+
+    let mut differences = Vec::new();
+    collect("$", left, right, &mut differences);
+    differences
 }
 
 fn is_supported_source_shape(row: &Value) -> bool {

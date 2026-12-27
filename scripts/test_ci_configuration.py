@@ -180,6 +180,17 @@ def test_P00_02_workflow_verifies_the_pinned_vendor_tree() -> None:
     assert "scripts/test_cna_source_import.py" in content
 
 
+def test_P07_01_workflow_fetches_the_exact_historical_hotseat_producer() -> None:
+    content = WORKFLOW.read_text(encoding="utf-8")
+    fetch = (
+        "git fetch --no-tags --depth=1 origin 6ec196ea144f028c2457414037e211a9e91aaf36"
+    )
+    assert fetch in content
+    assert content.index(fetch) < content.index(
+        "Test crash-safe headless persistence boundary"
+    )
+
+
 def test_P02_05_workflow_checks_the_locked_rust_clock_on_both_platforms() -> None:
     content = WORKFLOW.read_text(encoding="utf-8")
     assert "os: [ubuntu-latest, windows-latest]" in content

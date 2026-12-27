@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
 import re
+import subprocess
 import sys
+import tarfile
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -31,6 +34,45 @@ SYNTHETIC_NOTICES = {
     "ATTRIBUTION.md": b"synthetic attribution\n",
     "EXTRACTION.md": b"synthetic provenance\n",
 }
+LEGACY_HOTSEAT_PRODUCER_COMMIT = "6ec196ea144f028c2457414037e211a9e91aaf36"
+
+
+def _produce_hotseat_contract_from_commit(
+    tmp_path: Path, commit: str = LEGACY_HOTSEAT_PRODUCER_COMMIT
+) -> dict[str, Any]:
+    archive = subprocess.run(
+        ["git", "archive", "--format=tar", commit],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+    )
+    assert archive.returncode == 0, archive.stderr.decode("utf-8", errors="replace")
+    historical_root = tmp_path / "historical-producer"
+    historical_root.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as source:
+        source.extractall(historical_root, filter="data")
+
+    output = tmp_path / "historical-hotseat-contract.json"
+    producer = subprocess.run(
+        [
+            sys.executable,
+            str(historical_root / "scripts/setup_contract.py"),
+            "produce-hotseat",
+            "--scenario",
+            "scenario:grazianis-offensive",
+            "--mode",
+            "land-only",
+            "--out",
+            str(output),
+        ],
+        cwd=historical_root / "vendor/cna",
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert producer.returncode == 0, producer.stderr
+    return json.loads(output.read_text(encoding="utf-8"))
 
 
 def _manifest(files: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1364,8 +1406,11 @@ def test_hotseat_legacy_v10_before_matruh_keeps_all_five_axis_attachments(
     )
     current, _bundle = setup_contract._produce_hotseat_from_project(selection)
     previous = setup_contract._legacy_hotseat_v10_before_matruh_garrison(current)
-    assert previous["contract_sha256"] == (
-        "b30b9ecffdedcee688dd210052a5ec19958317eeddce7da53bd160994639c722"
+    produced_by_6ec = _produce_hotseat_contract_from_commit(tmp_path)
+    assert previous == produced_by_6ec, (
+        "the compatibility projection must equal the actual 6ec producer result "
+        f"(producer sha={produced_by_6ec['contract_sha256']}, "
+        f"projection sha={previous['contract_sha256']})"
     )
     assert previous["fixed_groups"].get("schema_version") is None
     assert len(previous["fixed_groups"]["by_side"]["axis"]) == 5
