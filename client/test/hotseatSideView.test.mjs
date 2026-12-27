@@ -86,6 +86,68 @@ test("v14 offers only exact fixed unit/group confirmations and binds commands to
   assert.throws(() => parseHotseatSideView(changedSourceShape, "axis"), /exact source-verified requirement/);
 });
 
+test("v15 keeps the directly sourced Tripolitania region box typed through confirmation", () => {
+  const binding = {
+    scenario_id: "scenario:grazianis-offensive", mode: "land-only", contract_sha256: "a".repeat(64),
+    bundle_id: `sha256:${"b".repeat(64)}`, content_sha256: "c".repeat(64), source_commit: "d".repeat(40),
+    source_tree: "e".repeat(40), policy_fingerprint: `sha256:${"f".repeat(64)}`,
+    snapshot_digest: `sha256:${"1".repeat(64)}`, store_version: 7,
+  };
+  const requirementId = "setup.axis.deployment.25.unit.0.location";
+  const unitId = "unit:it:4th-fanterie-mtr-regt";
+  const snapshot = {
+    schema: "cna-local-hotseat-view/v15",
+    session_binding: binding,
+    viewer_side: "axis",
+    phase: "session.setup",
+    started: false,
+    start_eligible: false,
+    opponent_readiness: { required: 2, recorded: 0, complete: false },
+    own: {
+      required: 2,
+      recorded: 0,
+      requirements: [
+        { id: requirementId, allowed_values: ["tripolitania"], recorded_value: null },
+        { id: "setup.axis.synthetic.second", allowed_values: ["A0001"], recorded_value: null },
+      ],
+      fixed_groups: [],
+      fixed_units: [{
+        requirement_id: requirementId, unit_id: unitId, location_kind: "holding-box",
+        location: "tripolitania", source_pointer: "/sides/axis/deployments/25", recorded_value: null,
+      }],
+      initial_units: [], initial_supplies: [], conditional_opening_reserve_candidates: [],
+      first_line_truck_splits: [],
+      setup_coverage: {
+        single_unit_deployment_rows: 2, single_unit_supported_rows: 2,
+        single_unit_uninterpreted_rows: 0, verified_fixed_groups: 0, complete: false, start_eligible: false,
+      },
+      readiness_reasons: [{ code: "setup_coverage_unverified", reference_id: null }],
+      opening_headquarters: [], scheduled_opening_arrivals: [], player_supply_groups: [],
+      opening_dummy_supply_groups: [], opening_rail_terminal: null,
+    },
+  };
+  const parsed = parseHotseatSideView(snapshot, "axis");
+  assert.equal(parsed.own.fixed_units[0].location_kind, "holding-box");
+  assert.deepEqual(prepareFixedOpeningUnitCommand(parsed, "axis", requirementId, "box-request"), {
+    schema: "cna-local-hotseat-command/v5",
+    operation: "fixed-opening-unit-confirmation",
+    session: binding,
+    actor: "axis",
+    requirement_id: requirementId,
+    request_id: "box-request",
+    location: "tripolitania",
+    location_kind: "holding-box",
+    unit_ids: [unitId],
+  });
+  const wrongBox = structuredClone(snapshot);
+  wrongBox.own.fixed_units[0].location = "tripoli";
+  wrongBox.own.requirements[0].allowed_values = ["tripoli"];
+  assert.throws(() => parseHotseatSideView(wrongBox, "axis"), /exact source-verified requirement/);
+  const wrongKind = structuredClone(snapshot);
+  wrongKind.own.fixed_units[0].location_kind = "fixed-hex";
+  assert.throws(() => parseHotseatSideView(wrongKind, "axis"), /exact source-verified requirement/);
+});
+
 test("accepts and copies a versioned side-scoped local snapshot", () => {
   const parsed = parseHotseatSideView(fixture, "axis");
   assert.deepEqual(parsed, fixture);

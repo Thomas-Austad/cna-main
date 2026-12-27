@@ -445,6 +445,24 @@ def _fixed_single_unit_values(row: Any) -> tuple[str, str] | None:
     return units[0]["unit"], hexes[0]
 
 
+def _graziani_tripolitania_single_unit_values(
+    scenario_id: str, side: str, index: int, row: Any
+) -> tuple[str, str] | None:
+    """Project only the directly authored Tripolitania single-unit opening row."""
+    if (
+        scenario_id != "scenario:grazianis-offensive"
+        or side != "axis"
+        or index != 25
+        or row
+        != {
+            "placement": {"box": "tripolitania"},
+            "units": [{"unit": "unit:it:4th-fanterie-mtr-regt"}],
+        }
+    ):
+        return None
+    return "unit:it:4th-fanterie-mtr-regt", "tripolitania"
+
+
 def _fixed_single_named_place_values(
     row: Any, named_place_locations: dict[str, tuple[str, str]]
 ) -> tuple[str, str] | None:
@@ -492,6 +510,7 @@ def _fixed_single_named_place_values(
 def _derive_selection_contract(
     scope: SelectionScope,
     *,
+    mode: str | None = None,
     scenario_record: scenario_manifest.ScenarioRecord,
     scenario_catalog: scenario_manifest.ScenarioCatalog | None = None,
     scenario_source_pin: dict[str, str],
@@ -540,10 +559,38 @@ def _derive_selection_contract(
             root=root,
         )
 
-    projected: list[tuple[int, str, str]] = []
+    projected: list[tuple[int, str, str, str]] = []
     used_fields: set[str] = set()
     for index, row in enumerate(rows):
         values = _fixed_single_unit_values(row)
+        location_kind = "fixed-hex"
+        # One directly authored opening unit is placed in the Tripolitania
+        # region box. Keep this exception exact: the other off-map formations
+        # have different expansion semantics and remain uninterpreted here.
+        if values is None and inherited_block is None and mode == "land-only":
+            values = _graziani_tripolitania_single_unit_values(
+                scope.scenario_id, scope.side, index, row
+            )
+            if values is not None:
+                location_kind = "holding-box"
+        if location_kind == "holding-box":
+            oa_record = oa_records.get(values[0]) if oa_records is not None else None
+            has_children = (
+                any(
+                    isinstance(candidate, dict) and candidate.get("parent") == values[0]
+                    for candidate in oa_records.values()
+                )
+                if oa_records is not None
+                else True
+            )
+            if (
+                not isinstance(oa_record, dict)
+                or oa_record.get("nation") != "it"
+                or oa_record.get("parent") is not None
+                or oa_record.get("arrives") != "deployed"
+                or has_children
+            ):
+                continue
         if values is None and named_place_locations is not None:
             values = _fixed_single_named_place_values(row, named_place_locations)
         if values is None:
@@ -560,16 +607,16 @@ def _derive_selection_contract(
                 or oa_record.get("arrives") != "deployed"
             ):
                 continue
-        projected.append((index, unit_id, location_id))
+        projected.append((index, unit_id, location_kind, location_id))
         used_fields.update(set(row) - {"placement", "units"})
 
     unit_counts: dict[str, int] = {}
-    for _index, unit_id, _location_id in projected:
+    for _index, unit_id, _location_kind, _location_id in projected:
         unit_counts[unit_id] = unit_counts.get(unit_id, 0) + 1
     duplicated_units = {unit_id for unit_id, count in unit_counts.items() if count > 1}
     requirements: list[dict[str, Any]] = []
     included_indexes: set[int] = set()
-    for index, unit_id, location_id in projected:
+    for index, unit_id, location_kind, location_id in projected:
         if unit_id in duplicated_units:
             continue
         pointer = f"/sides/{scope.side}/deployments/{index}"
@@ -578,7 +625,7 @@ def _derive_selection_contract(
                 "id": f"setup.{scope.side}.deployment.{index}.unit.0.location",
                 "side": scope.side,
                 "unit_id": unit_id,
-                "location": {"kind": "fixed-hex", "id": location_id},
+                "location": {"kind": location_kind, "id": location_id},
                 "source_pointer": pointer,
             }
         )
@@ -591,7 +638,9 @@ def _derive_selection_contract(
     # Reuse the v1 source/catalog/ledger verifier for the first included row;
     # all other rows are drawn from the same exact document and block.
     first_index = next(
-        index for index, _unit, _location in projected if index in included_indexes
+        index
+        for index, _unit, _location_kind, _location in projected
+        if index in included_indexes
     )
     if inherited_block is None:
         verified_source = _derive_contract(
@@ -3040,6 +3089,7 @@ def _derive_hotseat_contract(
     for side in sorted(SIDES):
         side_inputs[side] = _derive_selection_contract(
             SelectionScope(selection.scenario_id, side),
+            mode=selection.mode,
             scenario_record=scenario_record,
             scenario_catalog=scenario_catalog,
             scenario_source_pin=scenario_source_pin,
@@ -3262,21 +3312,34 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    legacy_before_matruh_garrison = _legacy_hotseat_v10_before_matruh_garrison(expected)
+    legacy_before_tripolitania = _legacy_hotseat_v10_before_tripolitania_box(expected)
+    if contract == legacy_before_tripolitania:
+        return legacy_before_tripolitania["contract_sha256"]
+    legacy_before_matruh_garrison = _legacy_hotseat_v10_before_matruh_garrison(
+        legacy_before_tripolitania
+    )
     if contract == legacy_before_matruh_garrison:
         return legacy_before_matruh_garrison["contract_sha256"]
     legacy_before_new_attachments = (
-        _legacy_hotseat_v10_without_new_direct_opening_attachments(expected)
+        _legacy_hotseat_v10_without_new_direct_opening_attachments(
+            legacy_before_tripolitania
+        )
     )
     if contract == legacy_before_new_attachments:
         return legacy_before_new_attachments["contract_sha256"]
-    legacy_before_axis_dummy = _legacy_hotseat_v10_without_axis_dummy_groups(expected)
+    legacy_before_axis_dummy = _legacy_hotseat_v10_without_axis_dummy_groups(
+        legacy_before_tripolitania
+    )
     if contract == legacy_before_axis_dummy:
         return legacy_before_axis_dummy["contract_sha256"]
-    legacy_before_axis_dump2 = _legacy_hotseat_v10_without_axis_dump2_group(expected)
+    legacy_before_axis_dump2 = _legacy_hotseat_v10_without_axis_dump2_group(
+        legacy_before_tripolitania
+    )
     if contract == legacy_before_axis_dump2:
         return legacy_before_axis_dump2["contract_sha256"]
-    legacy_before_axis_dump1 = _legacy_hotseat_v10_without_axis_dump_groups(expected)
+    legacy_before_axis_dump1 = _legacy_hotseat_v10_without_axis_dump_groups(
+        legacy_before_tripolitania
+    )
     if contract == legacy_before_axis_dump1:
         return legacy_before_axis_dump1["contract_sha256"]
     legacy_without_rail = _legacy_hotseat_v10_without_opening_rail_terminal(
@@ -3359,10 +3422,98 @@ def verify_hotseat_contract(
     )
 
 
+def _legacy_hotseat_v10_before_tripolitania_box(
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """Reconstruct v10 before the direct Tripolitania box requirement."""
+    selection = current.get("selection")
+    if not (
+        current.get("schema_version") == HOTSEAT_CONTRACT_SCHEMA_VERSION
+        and current.get("contract_kind") == HOTSEAT_CONTRACT_KIND
+        and isinstance(selection, dict)
+        and selection.get("scenario_id") == "scenario:grazianis-offensive"
+        and selection.get("mode") == "land-only"
+    ):
+        return current
+    side_inputs = current.get("side_inputs")
+    axis = side_inputs.get("axis") if isinstance(side_inputs, dict) else None
+    if not isinstance(axis, dict):
+        raise SetupContractError(
+            "current Tripolitania selection projection is malformed"
+        )
+    requirements = axis.get("requirements")
+    coverage = axis.get("coverage")
+    if not isinstance(requirements, list) or not isinstance(coverage, dict):
+        raise SetupContractError(
+            "current Tripolitania selection projection is malformed"
+        )
+    matching = [
+        requirement
+        for requirement in requirements
+        if isinstance(requirement, dict)
+        and requirement.get("source_pointer") == "/sides/axis/deployments/25"
+    ]
+    supported = coverage.get("supported_requirement_count")
+    uninterpreted = coverage.get("uninterpreted_row_indexes")
+    if not isinstance(supported, int) or not isinstance(uninterpreted, list):
+        raise SetupContractError(
+            "current Tripolitania coverage projection is malformed"
+        )
+    if not matching and 25 in uninterpreted:
+        return current
+    if len(matching) != 1 or matching[0] != {
+        "id": "setup.axis.deployment.25.unit.0.location",
+        "side": "axis",
+        "unit_id": "unit:it:4th-fanterie-mtr-regt",
+        "location": {"kind": "holding-box", "id": "tripolitania"},
+        "source_pointer": "/sides/axis/deployments/25",
+    }:
+        raise SetupContractError("current Tripolitania requirement differs")
+    legacy = copy.deepcopy(
+        {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    legacy_axis = legacy["side_inputs"]["axis"]
+    legacy_axis["requirements"] = [
+        requirement
+        for requirement in legacy_axis["requirements"]
+        if requirement.get("source_pointer") != "/sides/axis/deployments/25"
+    ]
+    legacy_coverage = legacy_axis["coverage"]
+    if supported < 3 or 25 in uninterpreted:
+        raise SetupContractError("prior Tripolitania coverage projection differs")
+    legacy_coverage["supported_requirement_count"] = supported - 1
+    legacy_coverage["uninterpreted_row_indexes"] = sorted([*uninterpreted, 25])
+    legacy_axis["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(
+            {
+                key: value
+                for key, value in legacy_axis.items()
+                if key != "contract_sha256"
+            }
+        )
+    )
+    top_coverage = legacy.get("coverage")
+    by_side = top_coverage.get("by_side") if isinstance(top_coverage, dict) else None
+    axis_summary = by_side.get("axis") if isinstance(by_side, dict) else None
+    if (
+        not isinstance(axis_summary, dict)
+        or axis_summary.get("supported_rows") != supported
+        or axis_summary.get("uninterpreted_rows") != len(uninterpreted)
+    ):
+        raise SetupContractError("prior Tripolitania summary coverage differs")
+    axis_summary["supported_rows"] = supported - 1
+    axis_summary["uninterpreted_rows"] = len(uninterpreted) + 1
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
 def _legacy_hotseat_v10_before_matruh_garrison(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct v10 after all five Axis attachments but before Matruh."""
+    current = _legacy_hotseat_v10_before_tripolitania_box(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -3439,6 +3590,7 @@ def _legacy_hotseat_v10_without_new_direct_opening_attachments(
     current: dict[str, Any],
 ) -> dict[str, Any]:
     """Reconstruct v10 before the later Axis attachments and CW garrison group."""
+    current = _legacy_hotseat_v10_before_tripolitania_box(current)
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -4054,10 +4206,25 @@ def _hotseat_fixed_hex_ids(contract: dict[str, Any]) -> list[str]:
     locations: set[str] = set()
     for side in sorted(SIDES):
         side_contract = contract["side_inputs"][side]
-        locations.update(
-            requirement["location"]["id"]
-            for requirement in side_contract["requirements"]
-        )
+        for requirement in side_contract["requirements"]:
+            location = requirement["location"]
+            if location["kind"] == "fixed-hex":
+                locations.add(location["id"])
+            elif not (
+                location == {"kind": "holding-box", "id": "tripolitania"}
+                and contract["selection"]
+                == {
+                    "scenario_id": "scenario:grazianis-offensive",
+                    "mode": "land-only",
+                }
+                and side == "axis"
+                and requirement["id"] == "setup.axis.deployment.25.unit.0.location"
+                and requirement["unit_id"] == "unit:it:4th-fanterie-mtr-regt"
+                and requirement["source_pointer"] == "/sides/axis/deployments/25"
+            ):
+                raise SetupContractError(
+                    "hotseat map lookup found an unsupported location"
+                )
         for group in contract.get("fixed_groups", {}).get("by_side", {}).get(side, []):
             locations.add(group["location"]["id"])
     for group in contract.get("player_supply_groups", {}).get("groups", []):
@@ -5210,6 +5377,8 @@ def _resolve_hotseat_initial_units(
     for side in sorted(SIDES):
         side_contract = contract["side_inputs"][side]
         for requirement in side_contract["requirements"]:
+            if requirement["location"]["kind"] != "fixed-hex":
+                continue
             unit_id = requirement["unit_id"]
             record = record_by_id.get(unit_id)
             if record is None:
@@ -7108,20 +7277,29 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
+                legacy_before_tripolitania = (
+                    _legacy_hotseat_v10_before_tripolitania_box(computed)
+                )
                 legacy_before_matruh_garrison = (
-                    _legacy_hotseat_v10_before_matruh_garrison(computed)
+                    _legacy_hotseat_v10_before_matruh_garrison(
+                        legacy_before_tripolitania
+                    )
                 )
                 legacy_before_new_attachments = (
-                    _legacy_hotseat_v10_without_new_direct_opening_attachments(computed)
+                    _legacy_hotseat_v10_without_new_direct_opening_attachments(
+                        legacy_before_tripolitania
+                    )
                 )
                 legacy_before_axis_dummy = (
-                    _legacy_hotseat_v10_without_axis_dummy_groups(computed)
+                    _legacy_hotseat_v10_without_axis_dummy_groups(
+                        legacy_before_tripolitania
+                    )
                 )
                 legacy_before_axis_dump2 = _legacy_hotseat_v10_without_axis_dump2_group(
-                    computed
+                    legacy_before_tripolitania
                 )
                 legacy_before_axis_dump1 = _legacy_hotseat_v10_without_axis_dump_groups(
-                    computed
+                    legacy_before_tripolitania
                 )
                 legacy_without_rail = _legacy_hotseat_v10_without_opening_rail_terminal(
                     legacy_before_axis_dump1
@@ -7178,7 +7356,9 @@ def main(argv: list[str] | None = None) -> int:
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_before_matruh_garrison:
+                if submitted == legacy_before_tripolitania:
+                    verified = legacy_before_tripolitania
+                elif submitted == legacy_before_matruh_garrison:
                     verified = legacy_before_matruh_garrison
                 elif submitted == legacy_before_new_attachments:
                     verified = legacy_before_new_attachments

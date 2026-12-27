@@ -1231,6 +1231,8 @@ pub struct LocalHotseatFixedGroup {
 pub struct LocalHotseatFixedUnit {
     pub requirement_id: String,
     pub unit_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location_kind: Option<String>,
     pub location: String,
     pub source_pointer: String,
     pub recorded_value: Option<String>,
@@ -1809,6 +1811,11 @@ impl SessionState {
             .filter(|selection| selection.side().as_str() == viewer_side.as_str())
             .collect::<Vec<_>>();
         let has_fixed_confirmation_path = contract.fixed_group_schema_version() == Some(2);
+        let has_fixed_box_unit = contract
+            .selections()
+            .iter()
+            .flat_map(|selection| selection.requirements())
+            .any(|requirement| requirement.location_kind() == "holding-box");
         let own = LocalHotseatOwnState {
             required: own_requirements.len(),
             recorded: recorded_count(&own_requirements),
@@ -1920,6 +1927,8 @@ impl SessionState {
                     .map(|requirement| LocalHotseatFixedUnit {
                         requirement_id: requirement.id().to_owned(),
                         unit_id: requirement.unit_id().to_owned(),
+                        location_kind: has_fixed_box_unit
+                            .then(|| requirement.location_kind().to_owned()),
                         location: requirement.location_id().to_owned(),
                         source_pointer: requirement.source_pointer().to_owned(),
                         recorded_value: own_requirements
@@ -2113,7 +2122,11 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                "cna-local-hotseat-view/v14"
+                if has_fixed_box_unit {
+                    "cna-local-hotseat-view/v15"
+                } else {
+                    "cna-local-hotseat-view/v14"
+                }
             } else if contract
                 .groups()
                 .iter()
@@ -3365,7 +3378,7 @@ fn validate_partial_setup_contract(
         .as_object()
         .ok_or_else(|| "source setup contract must be an object".to_owned())?;
     if object.get("schema_version").and_then(Value::as_u64) == Some(2) {
-        return validate_selection_setup_contract(contract, object, requirements);
+        return validate_selection_setup_contract(contract, object, requirements, None);
     }
     if matches!(
         object.get("schema_version").and_then(Value::as_u64),
@@ -3551,6 +3564,7 @@ fn validate_selection_setup_contract(
     contract: &Value,
     object: &serde_json::Map<String, Value>,
     policy_requirements: &[SetupRequirement],
+    mode: Option<&str>,
 ) -> Result<(), String> {
     let expected_keys = [
         "schema_version",
@@ -3740,10 +3754,10 @@ fn validate_selection_setup_contract(
             .get("location")
             .and_then(Value::as_object)
             .ok_or_else(|| "source setup selection location is malformed".to_owned())?;
-        if location.len() != 2 || location.get("kind").and_then(Value::as_str) != Some("fixed-hex")
-        {
+        if location.len() != 2 {
             return Err("source setup selection location kind is unsupported".to_owned());
         }
+        let location_kind = location.get("kind").and_then(Value::as_str);
         let location_id = location
             .get("id")
             .and_then(Value::as_str)
@@ -3754,11 +3768,19 @@ fn validate_selection_setup_contract(
             .and_then(|value| value.parse::<usize>().ok())
             .ok_or_else(|| "source setup selection source pointer is malformed".to_owned())?;
         let expected_id = format!("setup.{side}.deployment.{index}.unit.0.location");
+        let fixed_hex = location_kind == Some("fixed-hex") && is_valid_hex_id(location_id);
+        let tripolitania_box = scenario_id == "scenario:grazianis-offensive"
+            && mode == Some("land-only")
+            && side == "axis"
+            && index == 25
+            && unit_id == "unit:it:4th-fanterie-mtr-regt"
+            && location_kind == Some("holding-box")
+            && location_id == "tripolitania";
         if requirement_side != side
             || pointer != format!("{prefix}{index}")
             || id != expected_id
             || !is_valid_unit_id(unit_id)
-            || !is_valid_hex_id(location_id)
+            || !(fixed_hex || tripolitania_box)
             || index >= deployment_count
             || excluded_indexes.contains(&index)
             || !included_indexes.insert(index)
@@ -4407,7 +4429,7 @@ fn validate_hotseat_setup_contract(
             expected_policy.insert((id.to_owned(), side.to_owned()), vec![location.to_owned()]);
             side_policy.push(setup_requirement);
         }
-        validate_selection_setup_contract(side_contract, side_object, &side_policy)?;
+        validate_selection_setup_contract(side_contract, side_object, &side_policy, Some(mode))?;
 
         let row_coverage = coverage_by_side
             .get(side)

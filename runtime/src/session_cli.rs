@@ -580,6 +580,8 @@ struct HotseatPreparedFixedOpeningCommand {
     requirement_id: String,
     request_id: String,
     location: String,
+    #[serde(default)]
+    location_kind: Option<String>,
     unit_ids: Vec<String>,
 }
 
@@ -1212,7 +1214,16 @@ fn hotseat_apply_command(
         .get("schema")
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| invalid_input("prepared hotseat command has no schema"))?;
-    if schema == "cna-local-hotseat-command/v4" {
+    if matches!(
+        schema,
+        "cna-local-hotseat-command/v4" | "cna-local-hotseat-command/v5"
+    ) {
+        if schema == "cna-local-hotseat-command/v4" && document.get("location_kind").is_some() {
+            return Err(invalid_input(
+                "prepared v4 fixed-opening command does not accept a location kind",
+            )
+            .into());
+        }
         let command: HotseatPreparedFixedOpeningCommand = serde_json::from_value(document)
             .map_err(|error| {
                 invalid_input(format!(
@@ -1327,12 +1338,20 @@ fn hotseat_apply_fixed_opening_command(
     contract: &VerifiedSetupHotseat,
     command: HotseatPreparedFixedOpeningCommand,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if command.schema != "cna-local-hotseat-command/v4"
-        || !matches!(
-            command.operation.as_str(),
-            "fixed-opening-unit-confirmation" | "fixed-opening-group-confirmation"
-        )
-    {
+    let command_version_valid = match command.schema.as_str() {
+        "cna-local-hotseat-command/v4" => {
+            matches!(
+                command.operation.as_str(),
+                "fixed-opening-unit-confirmation" | "fixed-opening-group-confirmation"
+            ) && command.location_kind.is_none()
+        }
+        "cna-local-hotseat-command/v5" => {
+            command.operation == "fixed-opening-unit-confirmation"
+                && command.location_kind.is_some()
+        }
+        _ => false,
+    };
+    if !command_version_valid {
         return Err(invalid_input(
             "prepared fixed-opening command schema or operation is unsupported",
         )
@@ -1357,6 +1376,16 @@ fn hotseat_apply_fixed_opening_command(
                         requirement.id() == command.requirement_id
                             && requirement.unit_id() == command.unit_ids[0]
                             && requirement.location_id() == command.location
+                            && match command.schema.as_str() {
+                                "cna-local-hotseat-command/v4" => {
+                                    requirement.location_kind() == "fixed-hex"
+                                }
+                                "cna-local-hotseat-command/v5" => {
+                                    command.location_kind.as_deref()
+                                        == Some(requirement.location_kind())
+                                }
+                                _ => false,
+                            }
                     })
             })
     };

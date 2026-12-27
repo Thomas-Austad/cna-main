@@ -89,6 +89,7 @@ pub struct VerifiedSetupContract {
 pub struct VerifiedSetupRequirement {
     id: String,
     unit_id: String,
+    location_kind: String,
     location_id: String,
     source_pointer: String,
 }
@@ -104,6 +105,10 @@ impl VerifiedSetupRequirement {
 
     pub fn location_id(&self) -> &str {
         &self.location_id
+    }
+
+    pub fn location_kind(&self) -> &str {
+        &self.location_kind
     }
 
     pub fn source_pointer(&self) -> &str {
@@ -1831,7 +1836,7 @@ pub fn verify_setup_selection_contract(
         .map_err(|error| format!("verified selection output was not JSON: {error}"))?;
     let parsed: SelectionContractDocument = serde_json::from_value(document.clone())
         .map_err(|error| format!("verified selection output has an invalid shape: {error}"))?;
-    validate_selection_contract_document(parsed, document, scenario_id, side)
+    validate_selection_contract_document(parsed, document, scenario_id, side, None)
 }
 
 /// Recompute both side contracts and their shared scenario/mode selection.
@@ -2737,7 +2742,9 @@ fn validate_hotseat_map_resolution(
     let mut expected_ids = BTreeSet::new();
     for selection in &contract.selections {
         for requirement in &selection.requirements {
-            expected_ids.insert(requirement.location_id.clone());
+            if requirement.location_kind == "fixed-hex" {
+                expected_ids.insert(requirement.location_id.clone());
+            }
         }
     }
     for group in &contract.groups {
@@ -2968,6 +2975,7 @@ fn validate_selection_contract_document(
     document: Value,
     scenario_id: &str,
     side: SetupSide,
+    mode: Option<&str>,
 ) -> Result<VerifiedSetupSelection, String> {
     if parsed.schema_version != SELECTION_CONTRACT_VERSION
         || parsed.contract_kind != SELECTION_CONTRACT_KIND
@@ -3041,12 +3049,20 @@ fn validate_selection_contract_document(
             .map_err(|_| "selection requirement source pointer is malformed".to_owned())?;
         let expected_pointer = format!("{pointer_prefix}{index}");
         let expected_id = format!("setup.{}.deployment.{index}.unit.0.location", side.as_str());
+        let fixed_hex =
+            requirement.location.kind == "fixed-hex" && is_valid_hex_id(&requirement.location.id);
+        let tripolitania_box = scenario_id == "scenario:grazianis-offensive"
+            && side == SetupSide::Axis
+            && mode == Some("land-only")
+            && index == 25
+            && requirement.unit_id == "unit:it:4th-fanterie-mtr-regt"
+            && requirement.location.kind == "holding-box"
+            && requirement.location.id == "tripolitania";
         if requirement.source_pointer != expected_pointer
             || requirement.id != expected_id
             || requirement.side != side.as_str()
             || !is_valid_unit_id(&requirement.unit_id)
-            || requirement.location.kind != "fixed-hex"
-            || !is_valid_hex_id(&requirement.location.id)
+            || !(fixed_hex || tripolitania_box)
             || index >= coverage.deployment_row_count
             || uninterpreted.contains(&index)
             || !requirement_indexes.insert(index)
@@ -3062,6 +3078,7 @@ fn validate_selection_contract_document(
         requirements.push(VerifiedSetupRequirement {
             id: requirement.id.clone(),
             unit_id: requirement.unit_id.clone(),
+            location_kind: requirement.location.kind.clone(),
             location_id: requirement.location.id.clone(),
             source_pointer: requirement.source_pointer.clone(),
         });
@@ -3340,6 +3357,7 @@ fn validate_hotseat_contract_document(
             side_document.clone(),
             scenario_id,
             side,
+            Some(parsed.selection.mode.as_str()),
         )?;
         if side_verified.bundle_identity != bundle_identity {
             return Err("hotseat side contract has a different content bundle".to_owned());

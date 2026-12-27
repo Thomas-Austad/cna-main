@@ -98,3 +98,24 @@ test("a successful read-only side view returns HTTP 200, not an apply uncertaint
   assert.equal(bridgeResponseStatus("/api/apply", { outcome: "committed-needs-refresh" }), 202);
   assert.equal(bridgeResponseStatus("/api/apply", { outcome: "unknown" }), 503);
 });
+
+test("v5 records a typed box only when the exact authoritative view confirms it", async () => {
+  const typed = { ...command, schema: "cna-local-hotseat-command/v5",
+    operation: "fixed-opening-unit-confirmation", unit_ids: ["unit:axis:synthetic"],
+    location: "synthetic-box", location_kind: "holding-box" };
+  const typedView = (recorded, session_binding = binding) => ({
+    schema: "cna-local-hotseat-view/v15", viewer_side: "axis", session_binding,
+    own: { requirements: [{ id: typed.requirement_id, recorded_value: recorded }],
+      fixed_units: [{ requirement_id: typed.requirement_id, unit_id: typed.unit_ids[0],
+        location: typed.location, location_kind: typed.location_kind, recorded_value: recorded }] },
+  });
+  const recorded = typedView(typed.location, { ...binding, store_version: 5 });
+  assert.equal(commandIsRecorded(recorded, typed), true);
+  assert.equal(commandIsRecorded(recorded, { ...typed, location_kind: "fixed-hex" }), false);
+  assert.equal(commandIsRecorded(recorded, { ...typed, schema: "cna-local-hotseat-command/v4" }), false);
+  assert.equal(commandIsRecorded(recorded, { ...typed, actor: "cw" }), false);
+  const result = await applyAndRefresh({ apply: async () => {}, refresh: async () => recorded,
+    beforeView: typedView(null), command: typed });
+  assert.equal(result.outcome, "recorded");
+  assert.equal(bridgeResponseStatus("/api/apply", result), 200);
+});

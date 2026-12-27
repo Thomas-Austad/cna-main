@@ -44,6 +44,7 @@ type HotseatSideViewBase = {
     fixed_units?: Array<{
       requirement_id: string;
       unit_id: string;
+      location_kind?: "holding-box";
       location: string;
       source_pointer: string;
       recorded_value: string | null;
@@ -424,7 +425,7 @@ export type HotseatSideView =
       };
     })
   | (HotseatSideViewBase & {
-      schema: "cna-local-hotseat-view/v14";
+      schema: "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15";
       session_binding: HotseatSessionBinding;
       own: HotseatSideViewBase["own"] & {
         fixed_groups: Array<{
@@ -561,12 +562,13 @@ export function prepareFixedOpeningUnitCommand(
   requirementId: string,
   requestId: string,
 ): {
-  schema: "cna-local-hotseat-command/v4";
+  schema: "cna-local-hotseat-command/v4" | "cna-local-hotseat-command/v5";
   operation: "fixed-opening-unit-confirmation";
   session: HotseatSessionBinding;
   actor: HotseatSide;
   requirement_id: string;
   request_id: string;
+  location_kind?: "fixed-hex" | "holding-box";
   location: string;
   unit_ids: [string];
 };

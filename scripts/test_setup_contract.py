@@ -18,6 +18,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import content_bundle
+import oa_manifest
 import scenario_manifest
 import schedule_manifest
 import setup_contract
@@ -679,6 +680,54 @@ def test_named_place_rows_require_exact_single_cell_catalog_identity() -> None:
         is None
     )
     assert setup_contract._fixed_single_named_place_values(row, {}) is None
+
+
+def test_tripolitania_single_unit_is_a_typed_exact_source_exception() -> None:
+    scenario_path = ROOT / "vendor/cna/data/scenarios/grazianis-offensive.json"
+    scenario = json.loads(scenario_path.read_text(encoding="utf-8"))
+    row = scenario["sides"]["axis"]["deployments"][25]
+    assert setup_contract._graziani_tripolitania_single_unit_values(
+        "scenario:grazianis-offensive", "axis", 25, row
+    ) == ("unit:it:4th-fanterie-mtr-regt", "tripolitania")
+    assert (
+        setup_contract._graziani_tripolitania_single_unit_values(
+            "scenario:grazianis-offensive", "axis", 24, row
+        )
+        is None
+    )
+    assert (
+        setup_contract._graziani_tripolitania_single_unit_values(
+            "scenario:grazianis-offensive", "cw", 25, row
+        )
+        is None
+    )
+    assert (
+        setup_contract._graziani_tripolitania_single_unit_values(
+            "scenario:other", "axis", 25, row
+        )
+        is None
+    )
+    altered = copy.deepcopy(row)
+    altered["units"][0]["unit"] = "unit:it:unverified"
+    assert (
+        setup_contract._graziani_tripolitania_single_unit_values(
+            "scenario:grazianis-offensive", "axis", 25, altered
+        )
+        is None
+    )
+
+    catalog = oa_manifest.load_catalog(ROOT / "vendor/cna/data")
+    record = next(
+        item
+        for item in catalog.records
+        if item.unit_id == "unit:it:4th-fanterie-mtr-regt"
+    )
+    assert record.payload["arrives"] == "deployed"
+    assert record.payload["parent"] is None
+    assert not any(
+        candidate.payload.get("parent") == record.unit_id
+        for candidate in catalog.records
+    )
 
 
 def test_selection_contract_resolves_only_verified_named_place_rows() -> None:
@@ -1407,6 +1456,19 @@ def test_hotseat_legacy_v10_before_matruh_keeps_all_five_axis_attachments(
     current, _bundle = setup_contract._produce_hotseat_from_project(selection)
     previous = setup_contract._legacy_hotseat_v10_before_matruh_garrison(current)
     produced_by_6ec = _produce_hotseat_contract_from_commit(tmp_path)
+    tripolitania_pointer = "/sides/axis/deployments/25"
+    assert any(
+        requirement["source_pointer"] == tripolitania_pointer
+        and requirement["location"] == {"kind": "holding-box", "id": "tripolitania"}
+        for requirement in current["side_inputs"]["axis"]["requirements"]
+    )
+    assert not any(
+        requirement["source_pointer"] == tripolitania_pointer
+        for requirement in previous["side_inputs"]["axis"]["requirements"]
+    )
+    assert (
+        25 in previous["side_inputs"]["axis"]["coverage"]["uninterpreted_row_indexes"]
+    )
     assert previous == produced_by_6ec, (
         "the compatibility projection must equal the actual 6ec producer result "
         f"(producer sha={produced_by_6ec['contract_sha256']}, "

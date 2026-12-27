@@ -126,7 +126,7 @@ async function main() {
         }
         if (path !== "/api/apply" || !exactKeys(body, ["side", "command"]) || !["axis", "cw"].includes(body.side)) fail("Unsupported local action.");
         const command = body.command;
-        if (!command || typeof command !== "object" || command.actor !== body.side || !allowedOperations.has(command.operation) || !["cna-local-hotseat-command/v1", "cna-local-hotseat-command/v2", "cna-local-hotseat-command/v3", "cna-local-hotseat-command/v4"].includes(command.schema)) fail("Command does not match the explicit side handoff.");
+        if (!command || typeof command !== "object" || command.actor !== body.side || !allowedOperations.has(command.operation) || !["cna-local-hotseat-command/v1", "cna-local-hotseat-command/v2", "cna-local-hotseat-command/v3", "cna-local-hotseat-command/v4", "cna-local-hotseat-command/v5"].includes(command.schema)) fail("Command does not match the explicit side handoff.");
         const viewArgs = ["session", "source-hotseat-view", "--save-dir", saveDir, "--contract", contract, "--scenario", args["--scenario"], "--mode", args["--mode"], "--viewer-side", body.side];
         const beforeResult = await runFile(binary, viewArgs, { maxBuffer: MAX_OUTPUT_BYTES, windowsHide: true });
         const beforeView = JSON.parse(beforeResult.stdout);

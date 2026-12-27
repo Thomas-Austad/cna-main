@@ -1,5 +1,22 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-27 (P07-03/#88 Tripolitania off-map confirmation)
+
+- Baseline `a9b4e0ba0a2141e4e3a29475527634f3c6ba055b`; exact prior hosted CI
+  passed Windows and Ubuntu. A single source-declared Axis region-box
+  placement is now offered as typed holding-box, not a fake hex. A v5 command
+  and v15 owner view preserve the existing fixed-confirmation workflow.
+- Actual browser recorded the unit at the source-authored box, refreshed its
+  typed saved state, and separately reopened via compiled runtime. A stale
+  duplicate and wrong-side request left the save byte-identical; the explicit
+  side handoff redacted the opposing placement. No command download, browser
+  script errors, or invented strength/supply/movement. Earlier actual v14
+  contract initializes and renders unchanged. All 21 source-bound cases passed
+  across the reconciled run and two corrected final fixture tests; production
+  code unchanged between them. [Evidence](../evidence/P07-03-tripolitania-box-confirmation-2026-12-27.md).
+- Tripoli's multi-member row remains unconfirmed; no full setup, Start, first
+  legal turn or scenario play. #86 and #88 remain open, exact hosted CI required.
+
 ## Current checkpoint — 2026-12-27 (P07-03/#88 fixed unit and group browser confirmation)
 
 - Baseline `e3e89b1c2433b7f83d21d808badee4de9b182d10`. The strict v4
