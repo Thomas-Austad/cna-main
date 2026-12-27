@@ -573,6 +573,18 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
                 .map(|location| location.as_str().unwrap().to_owned()),
         );
     }
+    for group in contract_document["opening_dummy_supply_groups"]["groups"]
+        .as_array()
+        .expect("opening dummy groups")
+    {
+        expected_locations.extend(
+            group["location_options"]
+                .as_array()
+                .expect("verified dummy options")
+                .iter()
+                .map(|location| location.as_str().unwrap().to_owned()),
+        );
+    }
     expected_locations.extend(
         selection
             .initial_supplies
@@ -3305,6 +3317,21 @@ fn compiled_hotseat_records_and_reopens_both_axis_dumps_at_verified_libyan_hexes
         side: "axis".to_owned(),
         value: "C0102".to_owned(),
     };
+    let axis_dummy_groups = contract["opening_dummy_supply_groups"]["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|group| group["owner"] == "axis")
+        .collect::<Vec<_>>();
+    let axis_dummy_requirements = axis_dummy_groups
+        .iter()
+        .map(|group| HotseatRequirement {
+            id: group["requirement_id"].as_str().unwrap().to_owned(),
+            side: "axis".to_owned(),
+            value: group["location_options"][0].as_str().unwrap().to_owned(),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(axis_dummy_requirements.len(), 2);
     let mut prior_dump1_contract = contract.clone();
     prior_dump1_contract["player_supply_groups"]["groups"]
         .as_array_mut()
@@ -3407,7 +3434,29 @@ fn compiled_hotseat_records_and_reopens_both_axis_dumps_at_verified_libyan_hexes
         .expect("Axis sees its own Dump 2 option");
     assert_eq!(visible_dump2["location_options"], json!(["C0102"]));
     assert_eq!(visible_dump2["recorded_value"], Value::Null);
+    let initially_hidden_dummies = axis_view["own"]["opening_dummy_supply_groups"]
+        .as_array()
+        .expect("Axis sees its two pending dummy groups");
+    assert_eq!(initially_hidden_dummies.len(), 2);
+    assert!(initially_hidden_dummies.iter().all(|group| {
+        group["location_options"] == json!([]) && group["recorded_value"].is_null()
+    }));
     assert_eq!(axis_view["start_eligible"], false);
+    let wrong_owner_dummy = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &axis_dummy_requirements[0],
+            "axis-dummy-wrong-owner",
+            0,
+            "cw",
+            "C0103",
+        ),
+    );
+    assert_failure_contains(&wrong_owner_dummy, "does not own setup requirement");
+    assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
 
     let cw_view_output = invoke_hotseat(
         &save_dir,
@@ -3434,6 +3483,22 @@ fn compiled_hotseat_records_and_reopens_both_axis_dumps_at_verified_libyan_hexes
     assert!(!cw_view_text.contains("C0101"));
     assert!(!cw_view_text.contains("C0102"));
     assert_eq!(cw_view["start_eligible"], false);
+
+    let early_dummy = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &axis_dummy_requirements[0],
+            "axis-dummy-before-real-stock",
+            0,
+            "axis",
+            "C0103",
+        ),
+    );
+    assert_failure_contains(&early_dummy, "both Axis real supply groups");
+    assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
 
     let wrong_owner = invoke_hotseat(
         &save_dir,
@@ -3569,12 +3634,159 @@ fn compiled_hotseat_records_and_reopens_both_axis_dumps_at_verified_libyan_hexes
         dump2_promoted["source_pointer"],
         "/abstractions/air_and_logistics/replaces/axis/supply/6"
     );
+    let before_dummy_bytes = accepted_bytes.clone();
+    let stale_dummy_path = temporary.path().join("stale-axis-dummy-command.json");
+    let stale_dummy_command = json!({
+        "schema": "cna-local-hotseat-command/v1",
+        "operation": "opening-dummy-supply-group-location",
+        "session": axis_view["session_binding"].clone(),
+        "actor": "axis",
+        "requirement_id": axis_dummy_requirements[0].id,
+        "request_id": "axis-dummy-stale-choice",
+        "value": "C0103",
+    });
+    fs::write(
+        &stale_dummy_path,
+        serde_json::to_vec(&stale_dummy_command).unwrap(),
+    )
+    .unwrap();
+    let stale_dummy = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-apply-command",
+        &[
+            "--command-file".to_owned(),
+            stale_dummy_path.display().to_string(),
+        ],
+    );
+    assert_failure_contains(
+        &stale_dummy,
+        "different or stale verified session generation",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), before_dummy_bytes);
+    let overlapping_dummy = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &axis_dummy_requirements[1],
+            "axis-dummy-overlap-first-site",
+            2,
+            "axis",
+            "C0103",
+        ),
+    );
+    assert_failure_contains(&overlapping_dummy, "is not allowed for setup requirement");
+    assert_eq!(capture_tree(&save_dir).unwrap(), before_dummy_bytes);
+
+    let first_dummy = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &axis_dummy_requirements[0],
+            "axis-dummy-first-site",
+            2,
+            "axis",
+            "C0103",
+        ),
+    );
+    assert_success(&first_dummy, "record the first whole Axis dummy group");
+    let after_first_dummy = capture_tree(&save_dir).expect("capture first Axis dummy choice");
+    let stale_first_dummy = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &axis_dummy_requirements[0],
+            "axis-dummy-first-site-repeat",
+            3,
+            "axis",
+            "C0103",
+        ),
+    );
+    assert_failure_contains(&stale_first_dummy, "already has a record");
+    assert_eq!(capture_tree(&save_dir).unwrap(), after_first_dummy);
+    let middle_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("axis"),
+    );
+    assert_success(
+        &middle_view,
+        "keep the second Axis dummy option after the first choice",
+    );
+    let middle_view: Value = serde_json::from_slice(&middle_view.stdout).unwrap();
+    let middle_dummies = middle_view["own"]["opening_dummy_supply_groups"]
+        .as_array()
+        .unwrap();
+    assert_eq!(middle_dummies.len(), 2);
+    assert_eq!(
+        middle_dummies
+            .iter()
+            .find(|group| group["requirement_id"] == axis_dummy_requirements[0].id)
+            .unwrap()["recorded_value"],
+        "C0103"
+    );
+    assert_eq!(
+        middle_dummies
+            .iter()
+            .find(|group| group["requirement_id"] == axis_dummy_requirements[1].id)
+            .unwrap()["location_options"],
+        json!(["C0104"])
+    );
+    let second_dummy = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &axis_dummy_requirements[1],
+            "axis-dummy-second-site",
+            3,
+            "axis",
+            "C0104",
+        ),
+    );
+    assert_success(&second_dummy, "record the second whole Axis dummy group");
+    let after_both_dummies = capture_tree(&save_dir).expect("capture both Axis dummy choices");
+    let both_dummy_snapshot: Value = after_both_dummies
+        .iter()
+        .filter(|(path, _)| path.file_name().is_some_and(|name| name == "snapshot.json"))
+        .map(|(_, bytes)| serde_json::from_slice(bytes).expect("parse dummy snapshot"))
+        .max_by_key(|snapshot: &Value| snapshot["version"].as_u64().unwrap_or_default())
+        .expect("snapshot with both Axis dummy choices");
+    assert_eq!(
+        both_dummy_snapshot["state"]["policy"]["initial_supplies"], initial_stock,
+        "non-spendable dummies do not alter regular opening stock"
+    );
+    assert_eq!(
+        both_dummy_snapshot["state"]["promoted_player_supply_groups"],
+        both_dump_snapshot["state"]["promoted_player_supply_groups"],
+        "dummy choices do not promote or spend regular supply"
+    );
+    let dummy_records = &both_dummy_snapshot["state"]["records"];
+    assert_eq!(
+        dummy_records[&axis_dummy_requirements[0].id]["value"],
+        "C0103"
+    );
+    assert_eq!(
+        dummy_records[&axis_dummy_requirements[1].id]["value"],
+        "C0104"
+    );
+    let accepted_bytes = after_both_dummies;
     let repeated_dump2 = invoke_hotseat(
         &save_dir,
         &contract_path,
         &selection,
         "source-hotseat-record",
-        &hotseat_record_arguments(&dump2_requirement, "axis-dump2-repeat", 2, "axis", "C0102"),
+        &hotseat_record_arguments(&dump2_requirement, "axis-dump2-repeat", 4, "axis", "C0102"),
     );
     assert_failure_contains(&repeated_dump2, "already has a record");
     assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
@@ -3647,6 +3859,53 @@ fn compiled_hotseat_records_and_reopens_both_axis_dumps_at_verified_libyan_hexes
             && supply["ammo_points"] == 40
             && supply["fuel_points"] == 50
     }));
+    let visible_axis_dummies = parsed["own"]["opening_dummy_supply_groups"]
+        .as_array()
+        .expect("Axis owner view includes both dummy choices");
+    assert_eq!(visible_axis_dummies.len(), 2);
+    for (requirement, expected_location) in [
+        (&axis_dummy_requirements[0], "C0103"),
+        (&axis_dummy_requirements[1], "C0104"),
+    ] {
+        let visible = visible_axis_dummies
+            .iter()
+            .find(|group| group["requirement_id"] == requirement.id)
+            .expect("own Axis dummy group survives reopening");
+        assert_eq!(visible["owner"], "axis");
+        assert_eq!(visible["count"], 3);
+        assert_eq!(visible["kind"], "dummy-supply-unit");
+        assert_eq!(visible["non_spendable"], true);
+        assert_eq!(visible["recorded_value"], expected_location);
+        assert_eq!(visible["location_options"], json!([]));
+        assert_eq!(visible["marker_ids"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            visible["marker_ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|marker| marker.as_str().unwrap())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            3
+        );
+    }
+    assert_eq!(
+        parsed["own"]["initial_supplies"].as_array().unwrap().len(),
+        21,
+        "15 fixed plus six promoted regular counters; dummy markers are not inventory"
+    );
+    assert!(
+        parsed["own"]["initial_supplies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|supply| {
+                !supply["inventory_id"]
+                    .as_str()
+                    .unwrap()
+                    .contains("dummy-location")
+            })
+    );
     assert_eq!(parsed["start_eligible"], false);
     let cw_reopened = invoke_hotseat(
         &save_dir,
@@ -3661,12 +3920,17 @@ fn compiled_hotseat_records_and_reopens_both_axis_dumps_at_verified_libyan_hexes
     assert!(!cw_reopened_text.contains(&dump2_requirement.id));
     assert!(!cw_reopened_text.contains("C0101"));
     assert!(!cw_reopened_text.contains("C0102"));
+    for requirement in &axis_dummy_requirements {
+        assert!(!cw_reopened_text.contains(&requirement.id));
+    }
+    assert!(!cw_reopened_text.contains("C0103"));
+    assert!(!cw_reopened_text.contains("C0104"));
     let premature_start = invoke_hotseat(
         &save_dir,
         &contract_path,
         &selection,
         "source-hotseat-start",
-        &start_arguments("axis-dump1-premature-start", 1),
+        &start_arguments("axis-dump1-premature-start", 4),
     );
     assert_failure_contains(
         &premature_start,
@@ -3738,6 +4002,79 @@ fn compiled_hotseat_records_and_reopens_both_axis_dumps_at_verified_libyan_hexes
         "C0102"
     );
     assert_eq!(reverse_view["start_eligible"], false);
+    let reverse_dummy2 = invoke_hotseat(
+        &reverse_save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &axis_dummy_requirements[1],
+            "axis-dummy-second-before-first",
+            2,
+            "axis",
+            "C0104",
+        ),
+    );
+    assert_success(
+        &reverse_dummy2,
+        "record the second Axis dummy before the first",
+    );
+    let reverse_dummy1 = invoke_hotseat(
+        &reverse_save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(
+            &axis_dummy_requirements[0],
+            "axis-dummy-first-after-second",
+            3,
+            "axis",
+            "C0103",
+        ),
+    );
+    assert_success(
+        &reverse_dummy1,
+        "record the first Axis dummy after the second",
+    );
+    let reverse_dummy_bytes = capture_tree(&reverse_save_dir).unwrap();
+    let reverse_dummy_reopen = invoke_hotseat(
+        &reverse_save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(
+        &reverse_dummy_reopen,
+        "reopen the reversed dummy-group order",
+    );
+    assert_eq!(
+        capture_tree(&reverse_save_dir).unwrap(),
+        reverse_dummy_bytes
+    );
+    let reverse_dummy_view = invoke_hotseat(
+        &reverse_save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("axis"),
+    );
+    assert_success(&reverse_dummy_view, "view both reversed Axis dummy choices");
+    let reverse_dummy_view: Value = serde_json::from_slice(&reverse_dummy_view.stdout).unwrap();
+    for (requirement, expected_location) in [
+        (&axis_dummy_requirements[0], "C0103"),
+        (&axis_dummy_requirements[1], "C0104"),
+    ] {
+        assert_eq!(
+            reverse_dummy_view["own"]["opening_dummy_supply_groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|group| group["requirement_id"] == requirement.id)
+                .unwrap()["recorded_value"],
+            expected_location
+        );
+    }
 }
 
 #[test]
@@ -4605,6 +4942,32 @@ fn compiled_hotseat_records_and_reopens_three_nonspendable_dummy_markers_after_r
             "R-128"
         ])
     );
+    let axis_dummies = contract["opening_dummy_supply_groups"]["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|group| group["owner"] == "axis")
+        .collect::<Vec<_>>();
+    assert_eq!(axis_dummies.len(), 2);
+    assert_eq!(
+        axis_dummies[0]["requirement_id"],
+        "setup.axis.supply.replaces.8.dummy-location"
+    );
+    assert_eq!(
+        axis_dummies[0]["source_pointer"],
+        "/abstractions/air_and_logistics/replaces/axis/supply/8"
+    );
+    assert_eq!(axis_dummies[0]["location_options"], json!(["C0103"]));
+    assert_eq!(
+        axis_dummies[1]["requirement_id"],
+        "setup.axis.supply.replaces.9.dummy-location"
+    );
+    assert_eq!(
+        axis_dummies[1]["source_pointer"],
+        "/abstractions/air_and_logistics/replaces/axis/supply/9"
+    );
+    assert_eq!(axis_dummies[1]["location_options"], json!(["C0104"]));
+    assert!(axis_dummies.iter().all(|group| group["count"] == 3));
     let rail_terminal = &contract["opening_rail_terminal"];
     assert_eq!(
         rail_terminal["kind"],
@@ -4693,6 +5056,70 @@ fn compiled_hotseat_records_and_reopens_three_nonspendable_dummy_markers_after_r
     );
     assert!(previous_view["own"].get("opening_rail_terminal").is_none());
     assert!(!previous_view.to_string().contains(dummy_id));
+
+    let mut previous_commonwealth_dummy = contract.clone();
+    previous_commonwealth_dummy["opening_dummy_supply_groups"]["groups"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|group| group["owner"] == "cw");
+    refresh_hotseat_contract_digest(&mut previous_commonwealth_dummy);
+    let previous_commonwealth_dummy_path = temporary
+        .path()
+        .join("previous-commonwealth-dummy-hotseat.json");
+    fs::write(
+        &previous_commonwealth_dummy_path,
+        serde_json::to_vec(&previous_commonwealth_dummy).unwrap(),
+    )
+    .unwrap();
+    let previous_commonwealth_dummy_save =
+        temporary.path().join("previous-commonwealth-dummy-session");
+    let previous_commonwealth_dummy_init = invoke_hotseat(
+        &previous_commonwealth_dummy_save,
+        &previous_commonwealth_dummy_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(
+        &previous_commonwealth_dummy_init,
+        "initialize the prior Commonwealth-only dummy contract",
+    );
+    let previous_commonwealth_dummy_bytes =
+        capture_tree(&previous_commonwealth_dummy_save).unwrap();
+    let previous_commonwealth_dummy_reopen = invoke_hotseat(
+        &previous_commonwealth_dummy_save,
+        &previous_commonwealth_dummy_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(
+        &previous_commonwealth_dummy_reopen,
+        "reopen the prior Commonwealth-only dummy contract",
+    );
+    assert_eq!(
+        capture_tree(&previous_commonwealth_dummy_save).unwrap(),
+        previous_commonwealth_dummy_bytes,
+        "old replay does not add the two Axis dummy choices"
+    );
+    let previous_axis_view = invoke_hotseat(
+        &previous_commonwealth_dummy_save,
+        &previous_commonwealth_dummy_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("axis"),
+    );
+    assert_success(
+        &previous_axis_view,
+        "keep prior Axis owner view without new dummy choices",
+    );
+    let previous_axis_view: Value = serde_json::from_slice(&previous_axis_view.stdout).unwrap();
+    assert_eq!(
+        previous_axis_view["own"]["opening_dummy_supply_groups"],
+        json!([])
+    );
+    assert!(!previous_axis_view.to_string().contains("C0103"));
+    assert!(!previous_axis_view.to_string().contains("C0104"));
 
     let save_dir = temporary.path().join("dummy-supply-opening");
     let initialized = invoke_hotseat(
@@ -5085,7 +5512,15 @@ fn compiled_hotseat_records_and_reopens_three_nonspendable_dummy_markers_after_r
         "keep Commonwealth dummy choice out of Axis view",
     );
     let axis_view: Value = serde_json::from_slice(&axis_view.stdout).unwrap();
-    assert_eq!(axis_view["own"]["opening_dummy_supply_groups"], json!([]));
+    let axis_dummies = axis_view["own"]["opening_dummy_supply_groups"]
+        .as_array()
+        .expect("Axis sees only its own two pending dummy groups");
+    assert_eq!(axis_dummies.len(), 2);
+    assert!(axis_dummies.iter().all(|group| {
+        group["owner"] == "axis"
+            && group["recorded_value"].is_null()
+            && group["location_options"] == json!([])
+    }));
     assert_eq!(axis_view["own"]["opening_rail_terminal"]["hex_id"], "D3714");
     assert!(!axis_view.to_string().contains(dummy_id));
     assert!(!axis_view.to_string().contains("D3613"));

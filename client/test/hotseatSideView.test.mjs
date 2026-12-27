@@ -330,6 +330,66 @@ test("v10 offers only verified own-side together-supply locations and prepares a
     prepareOpeningDummySupplyGroupCommand(parsedRail, "cw", dummyId, "D3613", "v12-dummy").operation,
     "opening-dummy-supply-group-location",
   );
+  const axisDummyIds = [
+    "setup.axis.supply.replaces.8.dummy-location",
+    "setup.axis.supply.replaces.9.dummy-location",
+  ];
+  const axisDummies = structuredClone(v12);
+  axisDummies.viewer_side = "axis";
+  axisDummies.own.required = 2;
+  axisDummies.own.recorded = 0;
+  axisDummies.own.requirements = axisDummyIds.map((id) => ({
+    id,
+    allowed_values: [],
+    recorded_value: null,
+  }));
+  axisDummies.own.first_line_truck_splits = [];
+  axisDummies.own.player_supply_groups = [];
+  axisDummies.own.opening_dummy_supply_groups = axisDummyIds.map((requirementId) => ({
+    requirement_id: requirementId,
+    owner: "axis",
+    count: 3,
+    kind: "dummy-supply-unit",
+    non_spendable: true,
+    location_options: [],
+    recorded_value: null,
+    marker_ids: [],
+  }));
+  axisDummies.own.readiness_reasons = [
+    ...axisDummyIds.map((reference_id) => ({ code: "modeled_opening_choice_pending", reference_id })),
+    { code: "setup_coverage_unverified", reference_id: null },
+  ];
+  const parsedAxisDummies = parseHotseatSideView(axisDummies, "axis");
+  assert.deepEqual(
+    parsedAxisDummies.own.opening_dummy_supply_groups.map((group) => group.requirement_id),
+    axisDummyIds,
+  );
+  assert.throws(
+    () => prepareOpeningDummySupplyGroupCommand(
+      parsedAxisDummies,
+      "axis",
+      axisDummyIds[0],
+      "C0103",
+      "axis-dummy-not-yet-offered",
+    ),
+    /offered by the current compiled snapshot/,
+  );
+  const recordedAxisDummies = structuredClone(axisDummies);
+  recordedAxisDummies.own.recorded = 1;
+  recordedAxisDummies.own.requirements[0].recorded_value = "C0103";
+  recordedAxisDummies.own.opening_dummy_supply_groups[0] = {
+    ...recordedAxisDummies.own.opening_dummy_supply_groups[0],
+    recorded_value: "C0103",
+    marker_ids: [1, 2, 3].map((index) => `${axisDummyIds[0]}:marker:${index}`),
+  };
+  recordedAxisDummies.own.readiness_reasons = recordedAxisDummies.own.readiness_reasons.filter(
+    (reason) => reason.reference_id !== axisDummyIds[0],
+  );
+  assert.deepEqual(
+    parseHotseatSideView(recordedAxisDummies, "axis").own.opening_dummy_supply_groups[0].marker_ids,
+    [1, 2, 3].map((index) => `${axisDummyIds[0]}:marker:${index}`),
+  );
+  assert.throws(() => parseHotseatSideView(axisDummies, "cw"), /does not match/);
   const changedRail = structuredClone(v12);
   changedRail.own.opening_rail_terminal.hex_id = "D3715";
   assert.throws(() => parseHotseatSideView(changedRail, "cw"), /verified source fact/);

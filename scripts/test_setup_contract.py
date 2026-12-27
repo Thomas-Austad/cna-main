@@ -1410,6 +1410,7 @@ def test_hotseat_verifier_resolves_pinned_later_arrival_against_fixed_opening(
 
 def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     selection = setup_contract.HotseatSelection(
         "scenario:grazianis-offensive", "land-only"
@@ -1417,6 +1418,19 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
     contract, bundle = setup_contract._produce_hotseat_from_project(selection)
     groups = contract["player_supply_groups"]["groups"]
     assert len(groups) == 5
+    dummy_groups = contract["opening_dummy_supply_groups"]["groups"]
+    assert [group["source_pointer"] for group in dummy_groups] == [
+        "/abstractions/air_and_logistics/replaces/cw/supply/3",
+        "/abstractions/air_and_logistics/replaces/axis/supply/8",
+        "/abstractions/air_and_logistics/replaces/axis/supply/9",
+    ]
+    assert [group["location_options"] for group in dummy_groups] == [
+        ["D3613"],
+        ["C0103"],
+        ["C0104"],
+    ]
+    assert all(group["count"] == 3 for group in dummy_groups)
+    assert all(group["placement"]["together"] is True for group in dummy_groups)
     group = next(
         item
         for item in groups
@@ -1669,6 +1683,18 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
         )
         > 4
     )
+    for candidate in ("C0103", "C0104"):
+        assert setup_contract.map_geom.country(candidate, regions) == "libya"
+        assert map_cells[candidate]["sheet"] == "C"
+        assert map_cells[candidate]["terrain"] == "desert"
+        assert map_cells[candidate].get("settlement") is None
+        assert (
+            min(
+                setup_contract.map_geom.distance(candidate, cell, sheets)
+                for cell in cw_cells
+            )
+            > 4
+        )
     assert "C0101" != axis_dump2["location_options"][0]
     fixed_source_locations = set()
     for block in ("replaces", "adds"):
@@ -1690,7 +1716,34 @@ def test_hotseat_player_supply_group_options_are_source_complete_and_atomic(
                         )
     assert "C0101" not in fixed_source_locations
     assert "C0102" not in fixed_source_locations
+    assert "C0103" not in fixed_source_locations
+    assert "C0104" not in fixed_source_locations
 
+    prior_commonwealth_dummy = (
+        setup_contract._legacy_hotseat_v10_without_axis_dummy_groups(contract)
+    )
+    assert prior_commonwealth_dummy["opening_dummy_supply_groups"]["groups"] == [
+        dummy_groups[0]
+    ]
+    prior_commonwealth_dummy_path = tmp_path / "prior-commonwealth-dummy-hotseat.json"
+    prior_commonwealth_dummy_path.write_text(
+        json.dumps(prior_commonwealth_dummy), encoding="utf-8"
+    )
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(prior_commonwealth_dummy_path),
+            ]
+        )
+        == 0
+    )
+    assert "Verified schema v10" in capsys.readouterr().out
     prior_dump1 = setup_contract._legacy_hotseat_v10_without_axis_dump2_group(contract)
     assert len(prior_dump1["player_supply_groups"]["groups"]) == 4
     prior_dump1_path = tmp_path / "prior-axis-dump1-hotseat-contract.json"

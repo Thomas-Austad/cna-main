@@ -1900,13 +1900,20 @@ pub fn verify_setup_hotseat_contract(
                 .iter()
                 .find(|cell| cell.id.as_str() == location)
                 .ok_or_else(|| "opening dummy option is absent from the verified map".to_owned())?;
-            if cell.id.as_str() != "D3613"
-                || cell.terrain != "clear"
+            let eligible_cell = match group.owner.as_str() {
+                "cw" => cell.id.as_str() == "D3613" && cell.terrain == "clear",
+                "axis" => matches!(cell.id.as_str(), "C0103" | "C0104") && cell.terrain == "desert",
+                _ => false,
+            };
+            if !eligible_cell
                 || cell.settlement.is_some()
                 || verified
                     .initial_supplies
                     .iter()
                     .any(|supply| supply.location.as_str() == location)
+                || verified.initial_units.iter().any(|unit| {
+                    matches!(unit.state.location(), UnitLocation::At(LocationNode::Hex(hex)) if hex.as_str() == location)
+                })
             {
                 return Err("opening dummy option is not an empty verified supply cell".to_owned());
             }
@@ -3885,20 +3892,47 @@ fn validate_opening_dummy_supply_groups(
         || document.kind != "direct-player-opening-dummy-supply-groups"
         || document.complete
         || document.start_eligible
-        || document.groups.len() != if is_target { 1 } else { 0 }
+        || (is_target && !matches!(document.groups.len(), 1 | 3))
+        || (!is_target && !document.groups.is_empty())
     {
         return Err("opening dummy supply projection is malformed or Start-eligible".to_owned());
     }
     let mut result = Vec::with_capacity(document.groups.len());
     let mut requirements = BTreeSet::new();
+    let mut locations = BTreeSet::new();
+    let legacy_commonwealth_only = document.groups.len() == 1;
     for group in document.groups {
-        if group.requirement_id != "setup.cw.supply.replaces.3.dummy-location"
-            || group.owner != "cw"
-            || group.source_pointer != "/abstractions/air_and_logistics/replaces/cw/supply/3"
+        if legacy_commonwealth_only && group.owner != "cw" {
+            return Err(
+                "legacy opening dummy projection is not the prior Commonwealth row".to_owned(),
+            );
+        }
+        let expected = match group.source_pointer.as_str() {
+            "/abstractions/air_and_logistics/replaces/cw/supply/3" => (
+                "setup.cw.supply.replaces.3.dummy-location",
+                "cw",
+                serde_json::json!({"sheets": ["D"], "west_of": "D3714", "together": true}),
+                vec!["D3613".to_owned()],
+            ),
+            "/abstractions/air_and_logistics/replaces/axis/supply/8" => (
+                "setup.axis.supply.replaces.8.dummy-location",
+                "axis",
+                serde_json::json!({"sheets": ["C"], "not_within": {"of": "enemy-unit", "hexes": 4}, "region": "libya", "together": true}),
+                vec!["C0103".to_owned()],
+            ),
+            "/abstractions/air_and_logistics/replaces/axis/supply/9" => (
+                "setup.axis.supply.replaces.9.dummy-location",
+                "axis",
+                serde_json::json!({"sheets": ["C"], "not_within": {"of": "enemy-unit", "hexes": 4}, "region": "libya", "together": true}),
+                vec!["C0104".to_owned()],
+            ),
+            _ => return Err("opening dummy supply source pointer is unsupported".to_owned()),
+        };
+        if group.requirement_id != expected.0
+            || group.owner != expected.1
             || group.count != 3
-            || group.placement
-                != serde_json::json!({"sheets": ["D"], "west_of": "D3714", "together": true})
-            || group.location_options != ["D3613".to_owned()]
+            || group.placement != expected.2
+            || group.location_options != expected.3
             || group.source.scenario_path != scenario_source.path
             || group.source.scenario_sha256 != scenario_source.sha256
             || group.source.map_path != "data/map/hexes.json"
@@ -3914,6 +3948,7 @@ fn validate_opening_dummy_supply_groups(
                 .map(str::to_owned)
                 .to_vec()
             || !requirements.insert(group.requirement_id.clone())
+            || !locations.insert(group.location_options[0].clone())
         {
             return Err("opening dummy supply differs from its verified source row".to_owned());
         }

@@ -1925,12 +1925,12 @@ def _derive_opening_dummy_supply_groups(
     *,
     root: Path,
 ) -> dict[str, Any]:
-    """Project one directly authored Land-only dummy group to a safe subset.
+    """Project directly authored Land-only dummy groups to safe subsets.
 
-    The sole initial choice is D3613. It is an authored clear Map D cell west
-    of D3714, contains no fixed supply row, and is checked again against live
-    regular-supply occupancy before the command is recorded. Other legal cells
-    are deliberately not enumerated here.
+    The Commonwealth row keeps its established D3613 choice. Each Axis row
+    gets one independently verified, empty Libyan Map C cell. These
+    conservative choices are checked against live supply occupancy again when
+    recorded; other legal cells are deliberately not enumerated here.
     """
     result: dict[str, Any] = {
         "schema_version": HOTSEAT_OPENING_DUMMY_SUPPLY_GROUP_SCHEMA_VERSION,
@@ -2009,12 +2009,27 @@ def _derive_opening_dummy_supply_groups(
         "::: spi 32.11 32.12 32.13 32.14 32.15 32.16 32.17 32.18" not in rules_text
         or "At most **five** may stand in a major city hex, **three** in any"
         not in rules_text
+        or "one per three real units received or started with" not in rules_text
         or "::: ruling R-128" not in rules_text
         or "status: accepted" not in ruling_text
         or "A real supply unit counts toward dummies when it is received"
         not in ruling_text
     ):
         raise SetupContractError("opening dummy supply rules or R-128 are not verified")
+
+    scenario_rule_path = "rules/scenarios/10-the-italians.md"
+    scenario_rule_bytes, _scenario_rule_record = _verified_bundle_bytes(
+        bundle_manifest, root, scenario_rule_path, "opening dummy setup rule"
+    )
+    scenario_rule_text = " ".join(scenario_rule_bytes.decode("utf-8").split())
+    if (
+        "the Italian Dump 1 and Dump 2 groups placed whole in one hex each"
+        not in scenario_rule_text
+        or "with groups of three dummies placed the same way." not in scenario_rule_text
+    ):
+        raise SetupContractError(
+            "opening dummy group placement differs from the pinned §60.92 wording"
+        )
 
     map_bytes, map_record = _verified_bundle_bytes(
         bundle_manifest, root, MAP_HEXES_PATH, "opening dummy supply map"
@@ -2026,17 +2041,37 @@ def _derive_opening_dummy_supply_groups(
     places_bytes, _places_record = _verified_bundle_bytes(
         bundle_manifest, root, MAP_PLACES_PATH, "opening dummy supply places"
     )
+    regions_bytes, _regions_record = _verified_bundle_bytes(
+        bundle_manifest, root, MAP_REGIONS_PATH, "opening dummy supply regions"
+    )
+    sheets_bytes, _sheets_record = _verified_bundle_bytes(
+        bundle_manifest, root, MAP_SHEETS_PATH, "opening dummy supply sheet geometry"
+    )
     places_document = _strict_json_bytes(places_bytes, "opening dummy supply places")
+    regions_document = _strict_json_bytes(regions_bytes, "opening dummy supply regions")
+    sheets_document = _strict_json_bytes(
+        sheets_bytes, "opening dummy supply sheet geometry"
+    )
     place_rows = (
         places_document.get("places") if isinstance(places_document, dict) else None
     )
-    if not isinstance(place_rows, list):
+    sheet_rows = (
+        sheets_document.get("sheets") if isinstance(sheets_document, dict) else None
+    )
+    if (
+        not isinstance(place_rows, list)
+        or not isinstance(regions_document, dict)
+        or not isinstance(sheet_rows, dict)
+    ):
         raise SetupContractError("opening dummy supply place rows are malformed")
     places_by_id = {
         place.get("id"): place for place in place_rows if isinstance(place, dict)
     }
     if len(places_by_id) != len(place_rows):
         raise SetupContractError("opening dummy supply places contain duplicate IDs")
+    hexes = {cell.get("id"): cell for cell in hex_rows if isinstance(cell, dict)}
+    if len(hexes) != len(hex_rows):
+        raise SetupContractError("opening dummy supply map contains duplicate cells")
     candidate_id = "D3613"
     matching_cells = [
         cell
@@ -2079,6 +2114,78 @@ def _derive_opening_dummy_supply_groups(
                         source_row,
                     )
                 )
+
+    axis_side = replacements.get("axis") if isinstance(replacements, dict) else None
+    axis_rows = axis_side.get("supply") if isinstance(axis_side, dict) else None
+    axis_dummy_specs = (
+        (
+            8,
+            "setup.axis.supply.replaces.8.dummy-location",
+            "C0103",
+            "First group of three dummies.",
+        ),
+        (
+            9,
+            "setup.axis.supply.replaces.9.dummy-location",
+            "C0104",
+            "Second group of three dummies.",
+        ),
+    )
+    axis_dummy_placement = {
+        "sheets": ["C"],
+        "not_within": {"of": "enemy-unit", "hexes": 4},
+        "region": "libya",
+        "together": True,
+    }
+    if not isinstance(axis_rows, list) or len(axis_rows) != 10:
+        raise SetupContractError("Graziani Land-only Axis dummy rows are absent")
+    if any(
+        not isinstance(row, dict) or row.get("kind") != "supply-unit"
+        for row in axis_rows[:8]
+    ):
+        raise SetupContractError(
+            "Axis starting real supply rows are not source-complete"
+        )
+    for index, _requirement_id, _candidate_id, note in axis_dummy_specs:
+        if axis_rows[index] != {
+            "placement": axis_dummy_placement,
+            "kind": "dummy-supply-unit",
+            "count": 3,
+            "notes": [note],
+        }:
+            raise SetupContractError(
+                f"Axis opening dummy row {index} differs from its pinned source"
+            )
+
+    def side_supply_totals(side: str) -> tuple[int, int]:
+        real_count = 0
+        dummy_count = 0
+        for block_name, sides in (("replaces", replacements), ("adds", additions)):
+            side_data = sides.get(side) if isinstance(sides, dict) else None
+            side_rows = (
+                side_data.get("supply", []) if isinstance(side_data, dict) else []
+            )
+            if not isinstance(side_rows, list):
+                raise SetupContractError("opening supply rows are malformed")
+            for source_row in side_rows:
+                if not isinstance(source_row, dict):
+                    raise SetupContractError("opening supply row is malformed")
+                count = source_row.get("count")
+                if type(count) is not int or count < 0:
+                    raise SetupContractError("opening supply count is malformed")
+                if source_row.get("kind") == "supply-unit":
+                    real_count += count
+                elif source_row.get("kind") == "dummy-supply-unit":
+                    dummy_count += count
+        return real_count, dummy_count
+
+    for side in ("axis", "cw"):
+        real_count, dummy_count = side_supply_totals(side)
+        if dummy_count > real_count // 3:
+            raise SetupContractError(
+                f"{side} opening dummy groups exceed the verified R-128 allowance"
+            )
+
     target_pointer = "/abstractions/air_and_logistics/replaces/cw/supply/3"
     if sum(pointer == target_pointer for pointer, _source_row in supply_rows) != 1:
         raise SetupContractError("opening dummy supply pointer is not unique")
@@ -2119,17 +2226,147 @@ def _derive_opening_dummy_supply_groups(
                 "opening supply occupancy uses an unsupported locator"
             )
 
-    return {
-        "schema_version": HOTSEAT_OPENING_DUMMY_SUPPLY_GROUP_SCHEMA_VERSION,
-        "kind": HOTSEAT_OPENING_DUMMY_SUPPLY_GROUP_KIND,
-        "groups": [
+    def source_placement_cells(placement: Any, *, source_name: str) -> list[str]:
+        if not isinstance(placement, dict):
+            raise SetupContractError(f"{source_name} placement is malformed")
+        if set(placement) == {"hexes"}:
+            cells = placement["hexes"]
+            if not isinstance(cells, list) or not cells:
+                raise SetupContractError(f"{source_name} hex list is malformed")
+        elif set(placement) == {"place"}:
+            place_ids = placement["place"]
+            place_ids = place_ids if isinstance(place_ids, list) else [place_ids]
+            if not place_ids or any(
+                not isinstance(place_id, str) for place_id in place_ids
+            ):
+                raise SetupContractError(f"{source_name} place list is malformed")
+            cells = []
+            for place_id in place_ids:
+                place = places_by_id.get(place_id)
+                if not isinstance(place, dict):
+                    raise SetupContractError(f"{source_name} place is not in the map")
+                place_cells = place.get("hexes", [place.get("hex")])
+                if not isinstance(place_cells, list) or not place_cells:
+                    raise SetupContractError(f"{source_name} place has no map cells")
+                cells.extend(place_cells)
+        elif isinstance(placement.get("sheets"), list):
+            sheet_ids = placement["sheets"]
+            if not sheet_ids or any(
+                not isinstance(sheet, str) or sheet not in sheet_rows
+                for sheet in sheet_ids
+            ):
+                raise SetupContractError(f"{source_name} sheet list is malformed")
+            # Ignore other predicates when deriving the possible-cell bound;
+            # they only narrow the source-permitted cells.
+            cells = [
+                item.get("id")
+                for item in hex_rows
+                if isinstance(item, dict) and item.get("sheet") in sheet_ids
+            ]
+        elif set(placement) == {"box"}:
+            return []
+        else:
+            raise SetupContractError(f"{source_name} placement form is unsupported")
+        if any(not isinstance(cell, str) or cell not in hexes for cell in cells):
+            raise SetupContractError(f"{source_name} placement names an absent cell")
+        return sorted(set(cells))
+
+    cw_side = source_document.get("sides", {}).get("cw")
+    deployments = cw_side.get("deployments") if isinstance(cw_side, dict) else None
+    if not isinstance(deployments, list):
+        raise SetupContractError("Commonwealth opening deployments are absent")
+    possible_commonwealth_cells: set[str] = set()
+    for deployment in deployments:
+        if not isinstance(deployment, dict):
+            raise SetupContractError("Commonwealth opening deployment is malformed")
+        members = deployment.get("units", [])
+        if not isinstance(members, list):
+            raise SetupContractError("Commonwealth opening unit list is malformed")
+        if members:
+            possible_commonwealth_cells.update(
+                source_placement_cells(
+                    deployment.get("placement"),
+                    source_name="Commonwealth opening deployment",
+                )
+            )
+
+    known_choice_cells = {
+        "/abstractions/air_and_logistics/replaces/axis/supply/5": {"C0101"},
+        "/abstractions/air_and_logistics/replaces/axis/supply/6": {"C0102"},
+        "/abstractions/air_and_logistics/replaces/axis/supply/8": {"C0103"},
+        "/abstractions/air_and_logistics/replaces/axis/supply/9": {"C0104"},
+        target_pointer: {"D3613"},
+    }
+    fixed_stock_cells: set[str] = set()
+    for pointer, source_row in supply_rows:
+        if source_row.get("kind") not in {"supply-unit", "dummy-supply-unit"}:
+            continue
+        source_placement = source_row.get("placement")
+        if not isinstance(source_placement, dict):
+            raise SetupContractError("opening supply occupancy has malformed placement")
+        if set(source_placement) in ({"place"}, {"hexes"}):
+            fixed_stock_cells.update(
+                source_placement_cells(source_placement, source_name="opening supply")
+            )
+        elif set(source_placement) in ({"box"}, {"air_facility"}):
+            continue
+        elif isinstance(source_placement.get("sheets"), list):
+            if "C" in source_placement["sheets"] and pointer not in known_choice_cells:
+                raise SetupContractError(
+                    "unresolved source supply row may occupy an Axis dummy site"
+                )
+        else:
+            raise SetupContractError(
+                "opening supply occupancy uses an unsupported locator"
+            )
+
+    excluded_axis_cells = {"C0101", "C0102", "C0716"} | fixed_stock_cells
+    axis_dummy_groups: list[dict[str, Any]] = []
+    axis_candidate_ids: set[str] = set()
+    for index, requirement_id, axis_candidate_id, _note in axis_dummy_specs:
+        matching_cells = [
+            cell
+            for cell in hex_rows
+            if isinstance(cell, dict) and cell.get("id") == axis_candidate_id
+        ]
+        if len(matching_cells) != 1:
+            raise SetupContractError("Axis dummy candidate is absent or duplicated")
+        cell = matching_cells[0]
+        if (
+            cell.get("sheet") != "C"
+            or cell.get("terrain") != "desert"
+            or cell.get("settlement") is not None
+            or map_geom.country(axis_candidate_id, regions_document) != "libya"
+            or axis_candidate_id in excluded_axis_cells
+            or axis_candidate_id in axis_candidate_ids
+            or any(
+                map_geom.distance(axis_candidate_id, location, sheet_rows) <= 4
+                for location in possible_commonwealth_cells
+            )
+        ):
+            raise SetupContractError(
+                f"Axis dummy candidate {axis_candidate_id} is not an eligible empty Libyan cell"
+            )
+        source_pointer = f"/abstractions/air_and_logistics/replaces/axis/supply/{index}"
+        if sum(pointer == source_pointer for pointer, _source_row in supply_rows) != 1:
+            raise SetupContractError("Axis dummy source pointer is not unique")
+        if any(
+            axis_candidate_id in values
+            for pointer, values in known_choice_cells.items()
+            if pointer != source_pointer
+        ):
+            raise SetupContractError(
+                "Axis dummy candidates overlap another source choice"
+            )
+        axis_candidate_ids.add(axis_candidate_id)
+        axis_dummy_groups.append(
             {
-                "requirement_id": "setup.cw.supply.replaces.3.dummy-location",
-                "owner": "cw",
-                "source_pointer": target_pointer,
+                "requirement_id": requirement_id,
+                "owner": "axis",
+                "source_pointer": source_pointer,
                 "count": 3,
-                "placement": expected_placement,
-                "location_options": [candidate_id],
+                "placement": axis_dummy_placement,
+                "location_options": [axis_candidate_id],
                 "source": {
                     "scenario_path": scenario_path,
                     "scenario_sha256": scenario_record["sha256"],
@@ -2144,7 +2381,36 @@ def _derive_opening_dummy_supply_groups(
                     ],
                 },
             }
-        ],
+        )
+
+    groups = [
+        {
+            "requirement_id": "setup.cw.supply.replaces.3.dummy-location",
+            "owner": "cw",
+            "source_pointer": target_pointer,
+            "count": 3,
+            "placement": expected_placement,
+            "location_options": [candidate_id],
+            "source": {
+                "scenario_path": scenario_path,
+                "scenario_sha256": scenario_record["sha256"],
+                "map_path": MAP_HEXES_PATH,
+                "map_sha256": map_record["sha256"],
+                "rule_references": [
+                    "CNA1979:60.92",
+                    "CNA1979:32.11",
+                    "CNA1979:32.14",
+                    "CNA1979:32.18",
+                    "R-128",
+                ],
+            },
+        }
+    ]
+    groups.extend(axis_dummy_groups)
+    return {
+        "schema_version": HOTSEAT_OPENING_DUMMY_SUPPLY_GROUP_SCHEMA_VERSION,
+        "kind": HOTSEAT_OPENING_DUMMY_SUPPLY_GROUP_KIND,
+        "groups": groups,
         "complete": False,
         "start_eligible": False,
     }
@@ -2770,6 +3036,9 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    legacy_before_axis_dummy = _legacy_hotseat_v10_without_axis_dummy_groups(expected)
+    if contract == legacy_before_axis_dummy:
+        return legacy_before_axis_dummy["contract_sha256"]
     legacy_before_axis_dump2 = _legacy_hotseat_v10_without_axis_dump2_group(expected)
     if contract == legacy_before_axis_dump2:
         return legacy_before_axis_dump2["contract_sha256"]
@@ -2854,6 +3123,58 @@ def verify_hotseat_contract(
     raise SetupContractError(
         "contract differs from the recomputed source-backed hotseat result"
     )
+
+
+def _legacy_hotseat_v10_without_axis_dummy_groups(
+    current: dict[str, Any],
+) -> dict[str, Any]:
+    """Preserve the earlier contract with only the Commonwealth dummy group."""
+    if (
+        current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
+        or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
+    ):
+        raise SetupContractError("current hotseat contract is not schema v10")
+    legacy = copy.deepcopy(
+        {key: value for key, value in current.items() if key != "contract_sha256"}
+    )
+    projection = legacy.get("opening_dummy_supply_groups")
+    if not isinstance(projection, dict) or projection.get("schema_version") != 1:
+        raise SetupContractError("current opening dummy projection is malformed")
+    groups = projection.get("groups")
+    if not isinstance(groups, list):
+        raise SetupContractError("current opening dummy group list is malformed")
+    selection = legacy.get("selection", {})
+    is_target = (
+        isinstance(selection, dict)
+        and selection.get("scenario_id") == "scenario:grazianis-offensive"
+        and selection.get("mode") == "land-only"
+    )
+    if is_target:
+        prior_groups = [
+            group
+            for group in groups
+            if isinstance(group, dict)
+            and group.get("source_pointer")
+            == "/abstractions/air_and_logistics/replaces/cw/supply/3"
+        ]
+        if (
+            len(groups) != 3
+            or len(prior_groups) != 1
+            or prior_groups[0].get("requirement_id")
+            != "setup.cw.supply.replaces.3.dummy-location"
+        ):
+            raise SetupContractError("prior Commonwealth dummy contract shape differs")
+    else:
+        if groups:
+            raise SetupContractError(
+                "non-target contract unexpectedly has dummy groups"
+            )
+        return current
+    projection["groups"] = prior_groups
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
 
 
 def _legacy_hotseat_v10_without_axis_dump2_group(
@@ -3324,6 +3645,11 @@ def _hotseat_fixed_hex_ids(contract: dict[str, Any]) -> list[str]:
         options = group.get("location_options") if isinstance(group, dict) else None
         if not isinstance(options, list):
             raise SetupContractError("player supply choice has no map options")
+        locations.update(options)
+    for group in contract.get("opening_dummy_supply_groups", {}).get("groups", []):
+        options = group.get("location_options") if isinstance(group, dict) else None
+        if not isinstance(options, list):
+            raise SetupContractError("opening dummy choice has no map options")
         locations.update(options)
     terminal = contract.get("opening_rail_terminal")
     if isinstance(terminal, dict):
@@ -6363,6 +6689,9 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
             if submitted != computed:
+                legacy_before_axis_dummy = (
+                    _legacy_hotseat_v10_without_axis_dummy_groups(computed)
+                )
                 legacy_before_axis_dump2 = _legacy_hotseat_v10_without_axis_dump2_group(
                     computed
                 )
@@ -6424,7 +6753,9 @@ def main(argv: list[str] | None = None) -> int:
                 legacy_v7_reserve = _legacy_hotseat_v7_reserve_candidate_contract(
                     legacy_v7
                 )
-                if submitted == legacy_before_axis_dump2:
+                if submitted == legacy_before_axis_dummy:
+                    verified = legacy_before_axis_dummy
+                elif submitted == legacy_before_axis_dump2:
                     verified = legacy_before_axis_dump2
                 elif submitted == legacy_before_axis_dump1:
                     verified = legacy_before_axis_dump1

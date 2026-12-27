@@ -16,6 +16,11 @@ const SIDES = new Set(["axis", "cw"]);
 const MAX_ITEMS = 10000;
 const MAX_GROUPS = 1000;
 const MAX_TEXT_LENGTH = 256;
+const OPENING_DUMMY_GROUPS = new Map([
+  ["setup.cw.supply.replaces.3.dummy-location", { owner: "cw", location: "D3613" }],
+  ["setup.axis.supply.replaces.8.dummy-location", { owner: "axis", location: "C0103" }],
+  ["setup.axis.supply.replaces.9.dummy-location", { owner: "axis", location: "C0104" }],
+]);
 
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -97,7 +102,7 @@ function validateOwnState(own, viewerSide, schema) {
     if (requirement.recorded_value !== null) {
       recordedValue = boundedId(requirement.recorded_value, "recorded value");
     }
-    const dummyRequirement = id === "setup.cw.supply.replaces.3.dummy-location";
+    const dummyRequirement = OPENING_DUMMY_GROUPS.has(id);
     const pendingDummy = dummyRequirement;
     if (!Array.isArray(requirement.allowed_values) || requirement.allowed_values.length > 2048 ||
         (requirement.allowed_values.length === 0 && !pendingDummy)) {
@@ -517,14 +522,15 @@ function validateOpeningDummySupplyGroups(value, viewerSide, requirements) {
     const requirementId = boundedId(group.requirement_id, "dummy requirement ID");
     const owner = boundedText(group.owner, "dummy owner", 16);
     const requirement = requirementsById.get(requirementId);
-    if (owner !== viewerSide || requirementId !== "setup.cw.supply.replaces.3.dummy-location" ||
+    const expected = OPENING_DUMMY_GROUPS.get(requirementId);
+    if (owner !== viewerSide || !expected || owner !== expected.owner ||
         !requirement || group.count !== 3 || group.kind !== "dummy-supply-unit" || group.non_spendable !== true ||
         !Array.isArray(group.location_options) || group.location_options.length > 1) {
       throw new Error("An opening dummy group does not match its verified owner and source row.");
     }
     const locationOptions = group.location_options.map((location) => boundedId(location, "dummy location"));
     if (new Set(locationOptions).size !== locationOptions.length ||
-        locationOptions.some((location) => location !== "D3613") ||
+        locationOptions.some((location) => location !== expected.location) ||
         requirement.allowed_values.length !== locationOptions.length ||
         requirement.allowed_values.some((location, index) => location !== locationOptions[index])) {
       throw new Error("An opening dummy group is not bound to the current offered location.");
@@ -535,7 +541,7 @@ function validateOpeningDummySupplyGroups(value, viewerSide, requirements) {
     }
     if (group.recorded_value !== null) {
       recordedValue = boundedId(group.recorded_value, "recorded dummy location");
-      if (recordedValue !== "D3613" || locationOptions.length !== 0 || requirement.recorded_value !== recordedValue) {
+      if (recordedValue !== expected.location || locationOptions.length !== 0 || requirement.recorded_value !== recordedValue) {
         throw new Error("A recorded opening dummy group has inconsistent location state.");
       }
     } else if (requirement.recorded_value !== null || group.marker_ids.length !== 0) {
@@ -560,8 +566,18 @@ function validateOpeningDummySupplyGroups(value, viewerSide, requirements) {
       marker_ids: markerIds,
     };
   });
-  if (viewerSide === "cw" && groups.length !== 1 || viewerSide === "axis" && groups.length !== 0) {
+  if (new Set(groups.map((group) => group.requirement_id)).size !== groups.length ||
+      viewerSide === "cw" && groups.length !== 1 ||
+      viewerSide === "axis" && groups.length !== 0 && groups.length !== 2) {
     throw new Error("The selected side's opening dummy projection is incomplete or exposes another side.");
+  }
+  const sourceDummyRequirements = requirements
+    .filter((requirement) => OPENING_DUMMY_GROUPS.has(requirement.id));
+  if (sourceDummyRequirements.some((requirement) => OPENING_DUMMY_GROUPS.get(requirement.id).owner !== viewerSide) ||
+      sourceDummyRequirements.length !== groups.length ||
+      sourceDummyRequirements.some((requirement) =>
+        !groups.some((group) => group.requirement_id === requirement.id))) {
+    throw new Error("The selected side's opening dummy requirements do not match its groups.");
   }
   return groups;
 }

@@ -1,5 +1,33 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-27 (P07-01/#86 paired Axis dummy-supply choices)
+
+- Baseline public `main`: `9cc2ec1d987bfa13049d4d42acf04f7f42f6d291`, matched
+  `origin/main` before edits. The pinned Graziani's Offensive Land-only source
+  rows `/abstractions/air_and_logistics/replaces/axis/supply/8` and `/9` each
+  specify a separate together-placed group of three dummy supply units on
+  Libyan Map C, more than four hexes from Commonwealth units. The setup
+  contract derives only the conservative, source-checked options C0103 and
+  C0104; it does not claim those options are exhaustive.
+- The compiled, owner-scoped setup path now exposes both Axis groups only after
+  both source-derived Axis regular-supply groups have been recorded and
+  promoted. It records each three-marker dummy group durably and separately;
+  the markers remain non-spendable and cannot share a site with fixed or
+  previously recorded stock. Either Axis group can be recorded first. The
+  Axis source count is 15 fixed regular units plus 6 promoted units, so the
+  six dummy markers remain within the pinned §32.18 / R-128 one-per-three
+  allowance. Existing Commonwealth dummy behavior is retained.
+- Final compiled runtime acceptance passed **17/17** source-bound integration
+  tests. The focused two-group test passed; Python setup-contract tests passed
+  **32**, client view tests **17**, table manifest tests **4**, and trace,
+  SPI-audit and rights tests **22**; Rust formatting and Clippy passed. The
+  source, backlog, scenario, bundle and quarantine checks also passed. The
+  contract remains partial and Start-ineligible. No public browser selection
+  flow, complete opening setup, full legality, or turn progression is claimed.
+  The exact next Start gate is the runtime's `setup_coverage_unverified`
+  reason; #86 and #88 remain open.
+- Evidence: `docs/evidence/P07-01-axis-opening-dummy-groups-2026-12-27.md`.
+
 ## Current checkpoint — 2026-12-21 (P07-01/#86 opening rail terminal fact)
 
 - Baseline public `main`: `4e0bb15d105836591587b7847faf6dc1168e2484`, matched `origin/main` before edits. For Graziani's Offensive Land-only, the directly authored `construction.railroad_ends` field pins D3714; §60.7 identifies Mersa Matruh (D3714) as the railway's end. The bundle-bound map and place catalogs resolve D3714 uniquely to Mersa Matruh (Map D, clear terrain, village).
