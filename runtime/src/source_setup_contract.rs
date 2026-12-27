@@ -922,6 +922,8 @@ pub struct VerifiedSetupAtomicGroup {
     location_id: String,
     ignored_fields: Vec<String>,
     attachments: Vec<VerifiedSetupAttachment>,
+    opening_relationships: Vec<VerifiedSetupOpeningRelationship>,
+    starting_attachment_rule: Option<VerifiedStartingAttachmentRule>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -929,6 +931,30 @@ pub(crate) struct VerifiedSetupAttachment {
     pub(crate) unit_id: String,
     pub(crate) attached_to: String,
     pub(crate) assigned_parent: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VerifiedSetupOpeningRelationship {
+    pub(crate) unit_id: String,
+    pub(crate) active_parent: String,
+    pub(crate) scenario_relation: String,
+    pub(crate) scenario_source_pointer: String,
+    pub(crate) oa_assigned_parent: Option<String>,
+    pub(crate) oa_source: VerifiedSetupSourcePointer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VerifiedSetupSourcePointer {
+    pub(crate) path: String,
+    pub(crate) sha256: String,
+    pub(crate) pointer: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VerifiedStartingAttachmentRule {
+    pub(crate) reference: String,
+    pub(crate) path: String,
+    pub(crate) sha256: String,
 }
 
 impl VerifiedSetupAtomicGroup {
@@ -954,6 +980,14 @@ impl VerifiedSetupAtomicGroup {
 
     pub(crate) fn attachments(&self) -> &[VerifiedSetupAttachment] {
         &self.attachments
+    }
+
+    pub(crate) fn opening_relationships(&self) -> &[VerifiedSetupOpeningRelationship] {
+        &self.opening_relationships
+    }
+
+    pub(crate) fn starting_attachment_rule(&self) -> Option<&VerifiedStartingAttachmentRule> {
+        self.starting_attachment_rule.as_ref()
     }
 }
 
@@ -1602,6 +1636,8 @@ struct HotseatMapCellDocument {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HotseatFixedGroups {
+    #[serde(default)]
+    schema_version: Option<u64>,
     kind: String,
     by_side: BTreeMap<String, Vec<HotseatFixedGroup>>,
     complete: bool,
@@ -1619,6 +1655,29 @@ struct HotseatFixedGroup {
     ignored_fields: Vec<String>,
     #[serde(default)]
     attachments: Option<Vec<HotseatFixedGroupAttachment>>,
+    #[serde(default)]
+    opening_relationships: Option<Vec<HotseatFixedGroupOpeningRelationship>>,
+    #[serde(default)]
+    starting_attachment_rule: Option<HotseatStartingAttachmentRule>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatFixedGroupOpeningRelationship {
+    unit_id: String,
+    active_parent: String,
+    scenario_relation: String,
+    scenario_source_pointer: String,
+    oa_assigned_parent: Option<String>,
+    oa_source: HotseatFixedGroupAttachmentSource,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HotseatStartingAttachmentRule {
+    reference: String,
+    path: String,
+    sha256: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3303,6 +3362,15 @@ fn validate_hotseat_contract_document(
     }
 
     let groups = if let Some(fixed_groups) = parsed.fixed_groups {
+        let fixed_groups_schema_v2 = fixed_groups.schema_version == Some(2);
+        if fixed_groups
+            .schema_version
+            .is_some_and(|version| version != 2)
+            || fixed_groups_schema_v2
+                && (scenario_id != "scenario:grazianis-offensive" || mode != "land-only")
+        {
+            return Err("hotseat fixed-group schema is unsupported for this selection".to_owned());
+        }
         if fixed_groups.kind != "direct-fixed-multi-unit-row-groups"
             || fixed_groups.complete
             || fixed_groups.start_eligible
@@ -3313,6 +3381,7 @@ fn validate_hotseat_contract_document(
             return Err("hotseat fixed-group coverage is malformed or Start-eligible".to_owned());
         }
         let mut verified = Vec::new();
+        let mut matruh_garrison_count = 0;
         for (side_name, side) in [("axis", SetupSide::Axis), ("cw", SetupSide::Commonwealth)] {
             let side_groups = fixed_groups
                 .by_side
@@ -3408,6 +3477,115 @@ fn validate_hotseat_contract_document(
                         );
                     }
                 };
+                let is_matruh_garrison = group.source_pointer == "/sides/cw/deployments/7";
+                let verified_opening_relationships = if is_matruh_garrison {
+                    matruh_garrison_count += 1;
+                    if !fixed_groups_schema_v2 {
+                        return Err("Matruh garrison relationship schema is unsupported".to_owned());
+                    }
+                    let expected_units = [
+                        "unit:cw:1-essex",
+                        "unit:cw:1-dur-lt",
+                        "unit:cw:1-sostff",
+                        "unit:cw:1-buffs",
+                        "unit:cw:1-hamp",
+                    ];
+                    let expected_oa_pointers = [
+                        "/formations/3/units/12",
+                        "/formations/3/units/13",
+                        "/formations/7/units/4",
+                        "/formations/7/units/0",
+                        "/formations/7/units/2",
+                    ];
+                    let expected_scenario_relations =
+                        ["attached", "attached", "attached", "assigned", "assigned"];
+                    let expected_scenario_pointers = [
+                        "/sides/cw/deployments/7/units/0/attached/0",
+                        "/sides/cw/deployments/7/units/0/attached/1",
+                        "/sides/cw/deployments/7/units/0/attached/2",
+                        "/sides/cw/deployments/7/units/0/assigned/0",
+                        "/sides/cw/deployments/7/units/0/assigned/1",
+                    ];
+                    let garrison_id = "unit:cw:selby-force-the-matruh-garrison";
+                    let relationships = group.opening_relationships.as_ref().ok_or_else(|| {
+                        "Matruh garrison opening relationships are absent".to_owned()
+                    })?;
+                    let rule = group.starting_attachment_rule.as_ref().ok_or_else(|| {
+                        "Matruh garrison starting attachment rule is absent".to_owned()
+                    })?;
+                    if group.unit_ids
+                        != [
+                            garrison_id.to_owned(),
+                            expected_units[0].to_owned(),
+                            expected_units[1].to_owned(),
+                            expected_units[2].to_owned(),
+                            expected_units[3].to_owned(),
+                            expected_units[4].to_owned(),
+                        ]
+                        || group.location.id != "D3714"
+                        || group.ignored_fields != ["trucks".to_owned()]
+                        || relationships.len() != expected_units.len()
+                        || rule.reference != "CNA1979:4.25"
+                        || rule.path != "rules/70-organisation.md"
+                        || !is_lower_hex(&rule.sha256, 64)
+                    {
+                        return Err(
+                            "Matruh garrison opening relationship projection is invalid".to_owned()
+                        );
+                    }
+                    let mut result = Vec::with_capacity(relationships.len());
+                    for (index, relationship) in relationships.iter().enumerate() {
+                        let expected_parent = if index < 2 {
+                            Some("unit:cw:23rd-infantry-bde-hq")
+                        } else {
+                            None
+                        };
+                        if relationship.unit_id != expected_units[index]
+                            || relationship.active_parent != garrison_id
+                            || relationship.scenario_relation != expected_scenario_relations[index]
+                            || relationship.scenario_source_pointer
+                                != expected_scenario_pointers[index]
+                            || relationship.oa_assigned_parent.as_deref() != expected_parent
+                            || relationship.oa_source.path != "data/oa/cw.json"
+                            || !is_lower_hex(&relationship.oa_source.sha256, 64)
+                            || relationship.oa_source.pointer != expected_oa_pointers[index]
+                        {
+                            return Err(
+                                "Matruh garrison opening relationship is invalid or ambiguous"
+                                    .to_owned(),
+                            );
+                        }
+                        result.push(VerifiedSetupOpeningRelationship {
+                            unit_id: relationship.unit_id.clone(),
+                            active_parent: relationship.active_parent.clone(),
+                            scenario_relation: relationship.scenario_relation.clone(),
+                            scenario_source_pointer: relationship.scenario_source_pointer.clone(),
+                            oa_assigned_parent: relationship.oa_assigned_parent.clone(),
+                            oa_source: VerifiedSetupSourcePointer {
+                                path: relationship.oa_source.path.clone(),
+                                sha256: relationship.oa_source.sha256.clone(),
+                                pointer: relationship.oa_source.pointer.clone(),
+                            },
+                        });
+                    }
+                    Some((
+                        result,
+                        VerifiedStartingAttachmentRule {
+                            reference: rule.reference.clone(),
+                            path: rule.path.clone(),
+                            sha256: rule.sha256.clone(),
+                        },
+                    ))
+                } else {
+                    if group.opening_relationships.is_some()
+                        || group.starting_attachment_rule.is_some()
+                    {
+                        return Err(
+                            "non-garrison group has an unsupported opening relationship".to_owned()
+                        );
+                    }
+                    None
+                };
                 previous_index = Some(index);
                 for unit_id in &group.unit_ids {
                     if !is_valid_unit_id(unit_id) || !unit_ids.insert(unit_id.clone()) {
@@ -3423,8 +3601,16 @@ fn validate_hotseat_contract_document(
                     location_id: group.location.id.clone(),
                     ignored_fields: group.ignored_fields.clone(),
                     attachments: verified_attachments,
+                    opening_relationships: verified_opening_relationships
+                        .as_ref()
+                        .map(|(relationships, _)| relationships.clone())
+                        .unwrap_or_default(),
+                    starting_attachment_rule: verified_opening_relationships.map(|(_, rule)| rule),
                 });
             }
+        }
+        if fixed_groups_schema_v2 && matruh_garrison_count != 1 {
+            return Err("Matruh garrison fixed-group schema is incomplete".to_owned());
         }
         verified
     } else {

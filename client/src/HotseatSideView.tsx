@@ -220,14 +220,14 @@ export function HotseatSideView() {
   const pendingTruckSplits = snapshot
     ? snapshot.own.first_line_truck_splits?.filter((split) => split.recorded_value === null) ?? []
     : [];
-  const playerSupplyGroups = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12"
+  const playerSupplyGroups = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13"
     ? snapshot.own.player_supply_groups
     : [];
-  const hasV10View = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12";
-  const openingDummyGroups = snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12"
+  const hasV10View = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13";
+  const openingDummyGroups = snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13"
     ? snapshot.own.opening_dummy_supply_groups
     : [];
-  const openingRailTerminal = snapshot?.schema === "cna-local-hotseat-view/v12"
+  const openingRailTerminal = snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13"
     ? snapshot.own.opening_rail_terminal
     : null;
   const fixedGroups = snapshot
@@ -378,6 +378,14 @@ export function HotseatSideView() {
                             Active attachment: {attachment.unit_id} to {attachment.attached_to}; assigned parent: {attachment.assigned_parent}
                           </span>
                         ))}
+                        {group.opening_relationships?.map((relationship) => (
+                          <span key={`${group.id}:opening:${relationship.unit_id}`}>
+                            {relationship.scenario_relation === "assigned" ? "Scenario-assigned" : "Scenario-attached"}: {relationship.unit_id}; active opening parent: {relationship.active_parent}; OA parent: {relationship.oa_assigned_parent ?? "not listed"}
+                          </span>
+                        ))}
+                        {group.starting_attachment_rule && (
+                          <span>Starting attachment rule: {group.starting_attachment_rule.reference}</span>
+                        )}
                       </li>
                     ))}
                   </ul>

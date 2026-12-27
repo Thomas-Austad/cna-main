@@ -22,6 +22,15 @@ type HotseatSideViewBase = {
       location: string;
       unit_ids: string[];
       attachments?: Array<{ unit_id: string; attached_to: string; assigned_parent: string }>;
+      opening_relationships?: Array<{
+        unit_id: string;
+        active_parent: string;
+        scenario_relation: "attached" | "assigned";
+        scenario_source_pointer: string;
+        oa_assigned_parent: string | null;
+        oa_source: { path: string; sha256: string; pointer: string };
+      }>;
+      starting_attachment_rule?: { reference: string; path: string; sha256: string } | null;
     }>;
     initial_units: Array<{
       unit_id: string;
@@ -381,6 +390,30 @@ export type HotseatSideView =
             places_sha256: string;
           };
         };
+      };
+    })
+  | (HotseatSideViewBase & {
+      schema: "cna-local-hotseat-view/v13";
+      session_binding: HotseatSessionBinding;
+      own: HotseatSideViewBase["own"] & {
+        fixed_groups: Array<{
+          id: string;
+          location: string;
+          unit_ids: string[];
+          attachments: Array<{ unit_id: string; attached_to: string; assigned_parent: string }>;
+          opening_relationships: NonNullable<HotseatSideViewBase["own"]["fixed_groups"][number]["opening_relationships"]>;
+          starting_attachment_rule: NonNullable<HotseatSideViewBase["own"]["fixed_groups"][number]["starting_attachment_rule"]> | null;
+        }>;
+        initial_supplies: NonNullable<HotseatSideViewBase["own"]["initial_supplies"]>;
+        conditional_opening_reserve_candidates: NonNullable<HotseatSideViewBase["own"]["conditional_opening_reserve_candidates"]>;
+        first_line_truck_splits: NonNullable<HotseatSideViewBase["own"]["first_line_truck_splits"]>;
+        setup_coverage: NonNullable<HotseatSideViewBase["own"]["setup_coverage"]>;
+        readiness_reasons: NonNullable<HotseatSideViewBase["own"]["readiness_reasons"]>;
+        opening_headquarters: NonNullable<HotseatSideViewBase["own"]["opening_headquarters"]>;
+        scheduled_opening_arrivals: NonNullable<HotseatSideViewBase["own"]["scheduled_opening_arrivals"]>;
+        player_supply_groups: NonNullable<HotseatSideViewBase["own"]["player_supply_groups"]>;
+        opening_dummy_supply_groups: NonNullable<HotseatSideViewBase["own"]["opening_dummy_supply_groups"]>;
+        opening_rail_terminal: NonNullable<HotseatSideViewBase["own"]["opening_rail_terminal"]>;
       };
     });
 

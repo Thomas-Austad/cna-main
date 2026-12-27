@@ -330,6 +330,49 @@ test("v10 offers only verified own-side together-supply locations and prepares a
     prepareOpeningDummySupplyGroupCommand(parsedRail, "cw", dummyId, "D3613", "v12-dummy").operation,
     "opening-dummy-supply-group-location",
   );
+  const v13 = structuredClone(v12);
+  v13.schema = "cna-local-hotseat-view/v13";
+  const garrisonId = "setup.cw.deployment.7.group.location";
+  const garrisonMembers = [
+    "unit:cw:selby-force-the-matruh-garrison", "unit:cw:1-essex", "unit:cw:1-dur-lt",
+    "unit:cw:1-sostff", "unit:cw:1-buffs", "unit:cw:1-hamp",
+  ];
+  const relationshipFacts = [
+    ["unit:cw:1-essex", "attached", "/sides/cw/deployments/7/units/0/attached/0", "/formations/3/units/12", "unit:cw:23rd-infantry-bde-hq"],
+    ["unit:cw:1-dur-lt", "attached", "/sides/cw/deployments/7/units/0/attached/1", "/formations/3/units/13", "unit:cw:23rd-infantry-bde-hq"],
+    ["unit:cw:1-sostff", "attached", "/sides/cw/deployments/7/units/0/attached/2", "/formations/7/units/4", null],
+    ["unit:cw:1-buffs", "assigned", "/sides/cw/deployments/7/units/0/assigned/0", "/formations/7/units/0", null],
+    ["unit:cw:1-hamp", "assigned", "/sides/cw/deployments/7/units/0/assigned/1", "/formations/7/units/2", null],
+  ];
+  v13.own.fixed_groups.push({
+    id: garrisonId,
+    location: "D3714",
+    unit_ids: garrisonMembers,
+    attachments: [],
+    opening_relationships: relationshipFacts.map(([unitId, relation, scenarioPointer, oaPointer, oaParent]) => ({
+      unit_id: unitId,
+      active_parent: garrisonMembers[0],
+      scenario_relation: relation,
+      scenario_source_pointer: scenarioPointer,
+      oa_assigned_parent: oaParent,
+      oa_source: { path: "data/oa/cw.json", sha256: "e".repeat(64), pointer: oaPointer },
+    })),
+    starting_attachment_rule: {
+      reference: "CNA1979:4.25",
+      path: "rules/70-organisation.md",
+      sha256: "f".repeat(64),
+    },
+  });
+  const parsedGarrison = parseHotseatSideView(v13, "cw");
+  assert.equal(parsedGarrison.own.fixed_groups.at(-1).opening_relationships.length, 5);
+  assert.equal(parsedGarrison.own.fixed_groups.at(-1).opening_relationships[3].scenario_relation, "assigned");
+  const wrongRelation = structuredClone(v13);
+  wrongRelation.own.fixed_groups.at(-1).opening_relationships[3].scenario_relation = "attached";
+  assert.throws(() => parseHotseatSideView(wrongRelation, "cw"), /incomplete or inconsistent/);
+  const unknownRelationshipField = structuredClone(v13);
+  unknownRelationshipField.own.fixed_groups.at(-1).opening_relationships[0].current_toe = 1;
+  assert.throws(() => parseHotseatSideView(unknownRelationshipField, "cw"), /unsupported shape/);
+  assert.throws(() => parseHotseatSideView(v13, "axis"), /does not match/);
   const axisDummyIds = [
     "setup.axis.supply.replaces.8.dummy-location",
     "setup.axis.supply.replaces.9.dummy-location",

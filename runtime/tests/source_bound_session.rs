@@ -5169,7 +5169,10 @@ fn compiled_hotseat_records_and_reopens_three_nonspendable_dummy_markers_after_r
     assert_success(&initial_view, "show pending dummy group to its owner");
     let initial_view =
         validate_client_hotseat_view(root, &String::from_utf8_lossy(&initial_view.stdout), "cw");
-    assert_eq!(initial_view["schema"], "cna-local-hotseat-view/v12");
+    assert_eq!(
+        initial_view["schema"],
+        expected_hotseat_view_schema(&contract)
+    );
     assert_eq!(
         initial_view["own"]["opening_rail_terminal"]["hex_id"],
         "D3714"
@@ -5476,7 +5479,10 @@ fn compiled_hotseat_records_and_reopens_three_nonspendable_dummy_markers_after_r
     let owner_view =
         validate_client_hotseat_view(root, &String::from_utf8_lossy(&owner_view.stdout), "cw");
     let recorded_dummy = &owner_view["own"]["opening_dummy_supply_groups"][0];
-    assert_eq!(owner_view["schema"], "cna-local-hotseat-view/v12");
+    assert_eq!(
+        owner_view["schema"],
+        expected_hotseat_view_schema(&contract)
+    );
     assert_eq!(
         owner_view["own"]["opening_rail_terminal"]["hex_id"],
         "D3714"
@@ -7109,6 +7115,279 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
 }
 
 #[test]
+fn compiled_hotseat_records_and_reopens_matruh_garrison_relationship_group() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("runtime has project root");
+    let temporary = TestDirectory::new();
+    let contract_path = temporary.path().join("verified-hotseat.json");
+    let selection =
+        produce_public_hotseat(root, &contract_path, Some("scenario:grazianis-offensive"));
+    assert_eq!(selection.mode, "land-only");
+    let original_contract_bytes = fs::read(&contract_path).expect("read produced contract");
+    let contract: Value =
+        serde_json::from_slice(&original_contract_bytes).expect("parse produced contract");
+    assert_eq!(contract["fixed_groups"]["schema_version"], 2);
+    assert_eq!(contract["fixed_groups"]["complete"], false);
+    assert_eq!(contract["fixed_groups"]["start_eligible"], false);
+    let group = contract["fixed_groups"]["by_side"]["cw"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["source_pointer"] == "/sides/cw/deployments/7")
+        .expect("source-pinned Matruh garrison group");
+    let expected_members = [
+        "unit:cw:selby-force-the-matruh-garrison",
+        "unit:cw:1-essex",
+        "unit:cw:1-dur-lt",
+        "unit:cw:1-sostff",
+        "unit:cw:1-buffs",
+        "unit:cw:1-hamp",
+    ];
+    assert_eq!(group["unit_ids"], json!(expected_members));
+    assert_eq!(group["location"], json!({"kind":"fixed-hex", "id":"D3714"}));
+    assert_eq!(group["attachments"], json!([]));
+    let relations = group["opening_relationships"]
+        .as_array()
+        .expect("all five scenario relationships are represented");
+    assert_eq!(relations.len(), 5);
+    assert_eq!(relations[0]["scenario_relation"], "attached");
+    assert_eq!(relations[3]["scenario_relation"], "assigned");
+    assert_eq!(relations[0]["active_parent"], expected_members[0]);
+    assert_eq!(
+        relations[0]["oa_assigned_parent"],
+        "unit:cw:23rd-infantry-bde-hq"
+    );
+    assert_eq!(relations[2]["oa_assigned_parent"], Value::Null);
+    assert_eq!(
+        group["starting_attachment_rule"]["reference"],
+        "CNA1979:4.25"
+    );
+
+    let save_dir = temporary.path().join("matruh-garrison-session");
+    let initialized = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(&initialized, "initialize source-bound garrison group");
+    let initial_bytes = capture_tree(&save_dir).expect("capture initialized save");
+    let requirement = HotseatRequirement {
+        id: group["id"].as_str().unwrap().to_owned(),
+        side: "cw".to_owned(),
+        value: "D3714".to_owned(),
+    };
+    let wrong_owner = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(&requirement, "matruh-wrong-owner", 0, "axis", "D3714"),
+    );
+    assert_failure_contains(&wrong_owner, "does not own setup requirement");
+    assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
+    let wrong_location = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(&requirement, "matruh-wrong-location", 0, "cw", "D3715"),
+    );
+    assert_failure_contains(&wrong_location, "is not allowed for setup requirement");
+    assert_eq!(capture_tree(&save_dir).unwrap(), initial_bytes);
+    let accepted = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(&requirement, "matruh-group-confirmed", 0, "cw", "D3714"),
+    );
+    assert_success(&accepted, "confirm the entire source-bound garrison group");
+    let accepted_bytes = capture_tree(&save_dir).expect("capture group confirmation");
+
+    let reopened = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(&reopened, "reopen garrison group in a separate process");
+    assert_eq!(
+        state_hash(&String::from_utf8_lossy(&accepted.stdout)),
+        state_hash(&String::from_utf8_lossy(&reopened.stdout))
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+
+    let owner_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(
+        &owner_view,
+        "show Commonwealth's source-bound garrison group",
+    );
+    let owner_view: Value = serde_json::from_slice(&owner_view.stdout).unwrap();
+    assert_eq!(owner_view["schema"], "cna-local-hotseat-view/v13");
+    let visible_group = owner_view["own"]["fixed_groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|candidate| candidate["id"] == requirement.id)
+        .expect("owning side sees the whole confirmed group");
+    assert_eq!(visible_group["unit_ids"], json!(expected_members));
+    assert_eq!(
+        visible_group["opening_relationships"],
+        group["opening_relationships"]
+    );
+    assert_eq!(
+        visible_group["starting_attachment_rule"]["reference"],
+        "CNA1979:4.25"
+    );
+    assert!(
+        owner_view["own"]["initial_units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|unit| unit["unit_id"] != expected_members[0])
+    );
+    let client_view = validate_client_hotseat_view(root, &owner_view.to_string(), "cw");
+    assert_eq!(client_view["schema"], "cna-local-hotseat-view/v13");
+
+    let opponent_view = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("axis"),
+    );
+    assert_success(&opponent_view, "show redacted Axis view");
+    let opponent_text = String::from_utf8_lossy(&opponent_view.stdout);
+    for private_value in expected_members {
+        assert!(!opponent_text.contains(private_value));
+    }
+
+    let duplicate = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-record",
+        &hotseat_record_arguments(&requirement, "matruh-group-duplicate", 1, "cw", "D3714"),
+    );
+    assert_failure_contains(&duplicate, "already has a record");
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+    let premature_start = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-start",
+        &start_arguments("matruh-premature-start", 1),
+    );
+    assert_failure_contains(
+        &premature_start,
+        "partial source-bound setup contract is not Start-eligible",
+    );
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+
+    let mut tampered: Value = serde_json::from_slice(&original_contract_bytes).unwrap();
+    tampered["fixed_groups"]["by_side"]["cw"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|candidate| candidate["source_pointer"] == "/sides/cw/deployments/7")
+        .unwrap()["opening_relationships"][3]["scenario_relation"] =
+        Value::String("attached".to_owned());
+    refresh_hotseat_contract_digest(&mut tampered);
+    fs::write(
+        &contract_path,
+        serde_json::to_vec_pretty(&tampered).unwrap(),
+    )
+    .unwrap();
+    let rejected_tamper = invoke_hotseat(
+        &save_dir,
+        &contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_failure_contains(&rejected_tamper, "source-bound hotseat verification failed");
+    assert_eq!(capture_tree(&save_dir).unwrap(), accepted_bytes);
+    fs::write(&contract_path, &original_contract_bytes).unwrap();
+
+    let mut legacy_v10: Value = serde_json::from_slice(&original_contract_bytes).unwrap();
+    legacy_v10["fixed_groups"]["by_side"]["cw"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|candidate| candidate["source_pointer"] != "/sides/cw/deployments/7");
+    legacy_v10["fixed_groups"]["by_side"]["axis"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|candidate| {
+            ![
+                "/sides/axis/deployments/3",
+                "/sides/axis/deployments/5",
+                "/sides/axis/deployments/6",
+            ]
+            .contains(&candidate["source_pointer"].as_str().unwrap_or_default())
+        });
+    legacy_v10["fixed_groups"]
+        .as_object_mut()
+        .unwrap()
+        .remove("schema_version");
+    refresh_hotseat_contract_digest(&mut legacy_v10);
+    let legacy_contract_path = temporary.path().join("legacy-v10-contract.json");
+    fs::write(
+        &legacy_contract_path,
+        serde_json::to_vec(&legacy_v10).unwrap(),
+    )
+    .unwrap();
+    let legacy_save = temporary.path().join("legacy-v10-session");
+    let legacy_init = invoke_hotseat(
+        &legacy_save,
+        &legacy_contract_path,
+        &selection,
+        "source-hotseat-init",
+        &[],
+    );
+    assert_success(&legacy_init, "initialize an exact prior v10 contract");
+    let legacy_bytes = capture_tree(&legacy_save).unwrap();
+    let legacy_open = invoke_hotseat(
+        &legacy_save,
+        &legacy_contract_path,
+        &selection,
+        "source-hotseat-open",
+        &[],
+    );
+    assert_success(&legacy_open, "reopen exact prior v10 contract read-only");
+    assert_eq!(capture_tree(&legacy_save).unwrap(), legacy_bytes);
+    let legacy_view = invoke_hotseat(
+        &legacy_save,
+        &legacy_contract_path,
+        &selection,
+        "source-hotseat-view",
+        &viewer_side_arguments("cw"),
+    );
+    assert_success(
+        &legacy_view,
+        "view prior v10 contract without new garrison group",
+    );
+    let legacy_view: Value = serde_json::from_slice(&legacy_view.stdout).unwrap();
+    assert_eq!(legacy_view["schema"], "cna-local-hotseat-view/v12");
+    assert!(
+        legacy_view["own"]["fixed_groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|candidate| candidate["id"] != requirement.id)
+    );
+}
+
+#[test]
 fn compiled_hotseat_reopens_detached_counter_with_roles_and_redaction() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -7769,6 +8048,14 @@ fn compiled_hotseat_records_all_source_verified_axis_attachment_groups() {
         .retain(|group| {
             !new_source_pointers.contains(group["source_pointer"].as_str().unwrap_or_default())
         });
+    previous_v10["fixed_groups"]["by_side"]["cw"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|group| group["source_pointer"] != "/sides/cw/deployments/7");
+    previous_v10["fixed_groups"]
+        .as_object_mut()
+        .unwrap()
+        .remove("schema_version");
     refresh_hotseat_contract_digest(&mut previous_v10);
     let previous_contract_path = temporary.path().join("previous-v10.json");
     fs::write(
@@ -8062,12 +8349,35 @@ fn assert_hotseat_side_view(
             })
             .collect::<Vec<_>>();
         assert_eq!(visible["attachments"], json!(expected_attachments));
+        let expected_opening_relationships = group
+            .get("opening_relationships")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        let expected_starting_attachment_rule = group
+            .get("starting_attachment_rule")
+            .cloned()
+            .unwrap_or(Value::Null);
+        assert_eq!(
+            visible["opening_relationships"],
+            expected_opening_relationships
+        );
+        assert_eq!(
+            visible["starting_attachment_rule"],
+            expected_starting_attachment_rule
+        );
         assert_eq!(
             object_keys(visible),
-            ["id", "location", "unit_ids", "attachments"]
-                .into_iter()
-                .map(str::to_owned)
-                .collect()
+            [
+                "id",
+                "location",
+                "unit_ids",
+                "attachments",
+                "opening_relationships",
+                "starting_attachment_rule",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
         );
     }
     let visible_splits = view["own"]["first_line_truck_splits"]
@@ -8157,6 +8467,12 @@ fn assert_hotseat_side_view(
         .iter()
         .filter_map(|group| group["location"].as_str())
         .collect::<Vec<_>>();
+    let public_map_feature_locations = contract
+        .get("opening_rail_terminal")
+        .and_then(|terminal| terminal.get("hex_id"))
+        .and_then(Value::as_str)
+        .into_iter()
+        .collect::<Vec<_>>();
     let own_allowed_values = own_requirements
         .iter()
         .filter_map(|requirement| requirement["allowed_values"].as_array())
@@ -8175,7 +8491,10 @@ fn assert_hotseat_side_view(
         let location = requirement["location"]["id"]
             .as_str()
             .expect("opponent requirement location");
-        if !own_allowed_values.contains(&location) && !own_group_locations.contains(&location) {
+        if !own_allowed_values.contains(&location)
+            && !own_group_locations.contains(&location)
+            && !public_map_feature_locations.contains(&location)
+        {
             assert!(
                 !serialized.contains(location),
                 "side-scoped view must not reveal an opponent-only requirement location"
@@ -8190,7 +8509,10 @@ fn assert_hotseat_side_view(
         let location = group["location"]["id"]
             .as_str()
             .expect("opponent group location");
-        if !own_group_locations.contains(&location) && !own_allowed_values.contains(&location) {
+        if !own_group_locations.contains(&location)
+            && !own_allowed_values.contains(&location)
+            && !public_map_feature_locations.contains(&location)
+        {
             assert!(
                 !serialized.contains(location),
                 "side-scoped view must not reveal an opponent-only location"
@@ -9258,6 +9580,9 @@ fn refresh_hotseat_contract_digest(contract: &mut Value) {
 }
 
 fn expected_hotseat_view_schema(contract: &Value) -> &'static str {
+    if contract["fixed_groups"]["schema_version"].as_u64() == Some(2) {
+        return "cna-local-hotseat-view/v13";
+    }
     if contract.get("opening_rail_terminal").is_some() {
         return "cna-local-hotseat-view/v12";
     }
@@ -9310,24 +9635,38 @@ fn remove_axis_dump_supply_group_extensions(contract: &mut Value) {
 }
 
 fn remove_new_axis_attachment_group_extensions(contract: &mut Value) {
-    let Some(groups) = contract
+    let Some(fixed_groups) = contract
         .get_mut("fixed_groups")
-        .and_then(|projection| projection.get_mut("by_side"))
-        .and_then(|by_side| by_side.get_mut("axis"))
-        .and_then(Value::as_array_mut)
+        .and_then(Value::as_object_mut)
     else {
         return;
     };
-    groups.retain(|group| {
-        !matches!(
-            group["source_pointer"].as_str(),
-            Some(
-                "/sides/axis/deployments/3"
-                    | "/sides/axis/deployments/5"
-                    | "/sides/axis/deployments/6"
+    if let Some(groups) = fixed_groups
+        .get_mut("by_side")
+        .and_then(Value::as_object_mut)
+        .and_then(|by_side| by_side.get_mut("axis"))
+        .and_then(Value::as_array_mut)
+    {
+        groups.retain(|group| {
+            !matches!(
+                group["source_pointer"].as_str(),
+                Some(
+                    "/sides/axis/deployments/3"
+                        | "/sides/axis/deployments/5"
+                        | "/sides/axis/deployments/6"
+                )
             )
-        )
-    });
+        });
+    }
+    if let Some(groups) = fixed_groups
+        .get_mut("by_side")
+        .and_then(Value::as_object_mut)
+        .and_then(|by_side| by_side.get_mut("cw"))
+        .and_then(Value::as_array_mut)
+    {
+        groups.retain(|group| group["source_pointer"] != "/sides/cw/deployments/7");
+    }
+    fixed_groups.remove("schema_version");
 }
 
 fn downgrade_player_supply_group_projection(contract: &mut Value) {

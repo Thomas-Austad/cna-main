@@ -49,6 +49,7 @@ SELECTION_CONTRACT_SCHEMA_VERSION = 2
 SELECTION_CONTRACT_KIND = "cna.setup.direct-fixed-single-unit-selection.v2"
 HOTSEAT_CONTRACT_SCHEMA_VERSION = 10
 HOTSEAT_CONTRACT_KIND = "cna.setup.two-side-fixed-selection-groups-initial-units-supply-reserves-truck-splits-opening-hq-and-attachments.v10"
+HOTSEAT_FIXED_GROUP_SCHEMA_VERSION = 2
 HOTSEAT_INITIAL_UNIT_STATE_SCHEMA_VERSION = 1
 HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 5
 LEGACY_HOTSEAT_INITIAL_SUPPLY_STATE_SCHEMA_VERSION = 1
@@ -75,6 +76,19 @@ NEW_DIRECT_OPENING_ATTACHMENT_POINTERS = {
 }
 MARMARICA_OPENING_ATTACHMENT_NOTE = (
     "spelled 'Marmarcia' in the scan; tank bn LXII(L) attached from Ar/LTC"
+)
+MATRUH_GARRISON_OPENING_POINTER = "/sides/cw/deployments/7"
+MATRUH_GARRISON_ID = "unit:cw:selby-force-the-matruh-garrison"
+MATRUH_GARRISON_MEMBERS = (
+    "unit:cw:1-essex",
+    "unit:cw:1-dur-lt",
+    "unit:cw:1-sostff",
+    "unit:cw:1-buffs",
+    "unit:cw:1-hamp",
+)
+MATRUH_GARRISON_ERRATA_NOTE = (
+    "The 1st Buffs and 1st Hampshires start assigned to the Matruh Garrison "
+    "(SPI errata 4.44b item 2); their OA sheet lists them as unassigned."
 )
 LEGACY_HOTSEAT_CONDITIONAL_RESERVE_SCHEMA_VERSION = 1
 LEGACY_HOTSEAT_V6_SCHEMA_VERSION = 6
@@ -848,6 +862,149 @@ def _project_direct_opening_attachment(
     return [parent_id, child_id], location_id, ignored_fields, [attachment]
 
 
+def _project_direct_matruh_garrison_group(
+    row: Any,
+    side: str,
+    index: int,
+    oa_records: dict[str, dict[str, Any]],
+    source_document: dict[str, Any],
+    bundle_manifest: dict[str, Any],
+    *,
+    root: Path,
+) -> tuple[list[str], str, list[str], list[dict[str, Any]], dict[str, str]] | None:
+    """Project the exact six-counter Matruh garrison without deriving TOE."""
+    if side != "cw" or index != 7:
+        return None
+    expected_attached = list(MATRUH_GARRISON_MEMBERS[:3])
+    expected_assigned = list(MATRUH_GARRISON_MEMBERS[3:])
+    if (
+        not isinstance(row, dict)
+        or set(row) != {"placement", "units", "trucks"}
+        or row.get("placement") != {"hexes": ["D3714"]}
+        or not isinstance(row.get("trucks"), dict)
+        or not isinstance(row.get("units"), list)
+        or len(row["units"]) != 1
+    ):
+        return None
+    source_unit = row["units"][0]
+    if (
+        not isinstance(source_unit, dict)
+        or set(source_unit) != {"unit", "attached", "assigned", "notes"}
+        or source_unit.get("unit") != MATRUH_GARRISON_ID
+        or source_unit.get("attached") != expected_attached
+        or source_unit.get("assigned") != expected_assigned
+        or source_unit.get("notes") != [MATRUH_GARRISON_ERRATA_NOTE]
+    ):
+        return None
+
+    scenario_pointer = f"/sides/cw/deployments/{index}"
+    group_unit_ids = [MATRUH_GARRISON_ID, *MATRUH_GARRISON_MEMBERS]
+    if len(set(group_unit_ids)) != len(group_unit_ids):
+        return None
+
+    oa_path = "data/oa/cw.json"
+    oa_bytes, oa_ledger = _verified_bundle_bytes(
+        bundle_manifest, root, oa_path, "Matruh garrison organization source"
+    )
+    oa_document = _strict_json_bytes(oa_bytes, "Matruh garrison organization source")
+    formations = (
+        oa_document.get("formations") if isinstance(oa_document, dict) else None
+    )
+    if not isinstance(formations, list):
+        return None
+    oa_rows: dict[str, tuple[int, int, dict[str, Any]]] = {}
+    for formation_index, formation in enumerate(formations):
+        units = formation.get("units") if isinstance(formation, dict) else None
+        if not isinstance(units, list):
+            continue
+        for unit_index, unit in enumerate(units):
+            unit_id = unit.get("id") if isinstance(unit, dict) else None
+            if isinstance(unit_id, str) and unit_id in group_unit_ids:
+                if unit_id in oa_rows:
+                    return None
+                oa_rows[unit_id] = (formation_index, unit_index, unit)
+    if set(oa_rows) != set(group_unit_ids):
+        return None
+
+    garrison = oa_rows[MATRUH_GARRISON_ID][2]
+    garrison_record = oa_records.get(MATRUH_GARRISON_ID)
+    if (
+        not isinstance(garrison_record, dict)
+        or garrison_record.get("nation") != "cw"
+        or garrison_record.get("parent") is not None
+        or garrison.get("parent") is not None
+        or garrison.get("arrives") is not None
+        or not isinstance(garrison.get("notes"), list)
+        or not any(
+            isinstance(note, str) and note.startswith("no unit table; sheet text:")
+            for note in garrison.get("notes", [])
+        )
+    ):
+        return None
+
+    relation_sources: list[dict[str, Any]] = []
+    relation_rows = [
+        ("attached", expected_attached),
+        ("assigned", expected_assigned),
+    ]
+    rule_path = "rules/70-organisation.md"
+    rule_bytes, rule_ledger = _verified_bundle_bytes(
+        bundle_manifest, root, rule_path, "starting attachment rule"
+    )
+    try:
+        rule_text = rule_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if re.search(r"(?m)^::: spi 4\.25\s*$", rule_text) is None:
+        return None
+
+    for relation_kind, unit_ids in relation_rows:
+        for relation_index, unit_id in enumerate(unit_ids):
+            record = oa_records.get(unit_id)
+            oa_row = oa_rows[unit_id][2]
+            oa_parent = record.get("parent") if isinstance(record, dict) else None
+            if (
+                not isinstance(record, dict)
+                or record.get("nation") != "cw"
+                or record.get("source_file") != oa_path
+                or record.get("arrives") != "deployed"
+                or oa_row.get("id") != unit_id
+                or oa_row.get("parent") != oa_parent
+                or (oa_parent is not None and not isinstance(oa_parent, str))
+            ):
+                return None
+            relation_sources.append(
+                {
+                    "unit_id": unit_id,
+                    "active_parent": MATRUH_GARRISON_ID,
+                    "scenario_relation": relation_kind,
+                    "scenario_source_pointer": (
+                        f"{scenario_pointer}/units/0/{relation_kind}/{relation_index}"
+                    ),
+                    "oa_assigned_parent": oa_parent,
+                    "oa_source": {
+                        "path": oa_path,
+                        "sha256": oa_ledger["sha256"],
+                        "pointer": (
+                            f"/formations/{oa_rows[unit_id][0]}/units/"
+                            f"{oa_rows[unit_id][1]}"
+                        ),
+                    },
+                }
+            )
+    return (
+        group_unit_ids,
+        "D3714",
+        ["trucks"],
+        relation_sources,
+        {
+            "reference": "CNA1979:4.25",
+            "path": rule_path,
+            "sha256": rule_ledger["sha256"],
+        },
+    )
+
+
 def _derive_atomic_fixed_groups(
     source_document: dict[str, Any],
     side: str,
@@ -856,6 +1013,9 @@ def _derive_atomic_fixed_groups(
     duplicate_source_units: set[str],
     already_supported_units: set[str],
     attached_source_pointers: set[str] | None = None,
+    include_matruh_garrison: bool = False,
+    bundle_manifest: dict[str, Any] | None = None,
+    root: Path = ROOT,
 ) -> list[dict[str, Any]]:
     """Project exact direct rows without expanding listed members' OA children."""
     side_document = source_document.get("sides", {}).get(side)
@@ -873,16 +1033,45 @@ def _derive_atomic_fixed_groups(
     for index, row in enumerate(rows):
         values = _fixed_multi_unit_values(row)
         attachments: list[dict[str, Any]] = []
+        opening_relationships: list[dict[str, Any]] = []
+        starting_attachment_rule: dict[str, str] | None = None
         if values is None:
             pointer = f"/sides/{side}/deployments/{index}"
-            if pointer not in (attached_source_pointers or set()):
+            if pointer in (attached_source_pointers or set()):
+                attachment_projection = _project_direct_opening_attachment(
+                    row, side, index, oa_records, source_document
+                )
+                if attachment_projection is None:
+                    continue
+                unit_ids, location_id, ignored_fields, attachments = (
+                    attachment_projection
+                )
+            elif (
+                include_matruh_garrison
+                and bundle_manifest is not None
+                and side == "cw"
+                and index == 7
+            ):
+                projection = _project_direct_matruh_garrison_group(
+                    row,
+                    side,
+                    index,
+                    oa_records,
+                    source_document,
+                    bundle_manifest,
+                    root=root,
+                )
+                if projection is None:
+                    continue
+                (
+                    unit_ids,
+                    location_id,
+                    ignored_fields,
+                    opening_relationships,
+                    starting_attachment_rule,
+                ) = projection
+            else:
                 continue
-            projection = _project_direct_opening_attachment(
-                row, side, index, oa_records, source_document
-            )
-            if projection is None:
-                continue
-            unit_ids, location_id, ignored_fields, attachments = projection
         else:
             unit_ids, location_id, ignored_fields = values
         if any(
@@ -902,17 +1091,19 @@ def _derive_atomic_fixed_groups(
             continue
 
         pointer = f"/sides/{side}/deployments/{index}"
-        groups.append(
-            {
-                "id": f"setup.{side}.deployment.{index}.group.location",
-                "side": side,
-                "unit_ids": unit_ids,
-                "location": {"kind": "fixed-hex", "id": location_id},
-                "source_pointer": pointer,
-                "ignored_fields": ignored_fields,
-                "attachments": attachments,
-            }
-        )
+        group_document = {
+            "id": f"setup.{side}.deployment.{index}.group.location",
+            "side": side,
+            "unit_ids": unit_ids,
+            "location": {"kind": "fixed-hex", "id": location_id},
+            "source_pointer": pointer,
+            "ignored_fields": ignored_fields,
+            "attachments": attachments,
+        }
+        if opening_relationships:
+            group_document["opening_relationships"] = opening_relationships
+            group_document["starting_attachment_rule"] = starting_attachment_rule
+        groups.append(group_document)
     return groups
 
 
@@ -2961,6 +3152,12 @@ def _derive_hotseat_contract(
             duplicate_source_units=duplicate_source_units,
             already_supported_units=already_supported_units,
             attached_source_pointers=attached_source_pointers,
+            include_matruh_garrison=(
+                selection.scenario_id == "scenario:grazianis-offensive"
+                and selection.mode == "land-only"
+            ),
+            bundle_manifest=bundle_manifest,
+            root=root,
         )
         for side in sorted(SIDES)
     }
@@ -3023,6 +3220,14 @@ def _derive_hotseat_contract(
         "source": first["source"],
         "side_inputs": side_inputs,
         "fixed_groups": {
+            **(
+                {"schema_version": HOTSEAT_FIXED_GROUP_SCHEMA_VERSION}
+                if any(
+                    group.get("source_pointer") == MATRUH_GARRISON_OPENING_POINTER
+                    for group in groups_by_side.get("cw", [])
+                )
+                else {}
+            ),
             "kind": "direct-fixed-multi-unit-row-groups",
             "by_side": groups_by_side,
             "complete": False,
@@ -3154,7 +3359,7 @@ def verify_hotseat_contract(
 def _legacy_hotseat_v10_without_new_direct_opening_attachments(
     current: dict[str, Any],
 ) -> dict[str, Any]:
-    """Reconstruct the v10 fixed-group rows before the three later attachments."""
+    """Reconstruct v10 before the later Axis attachments and CW garrison group."""
     if (
         current.get("schema_version") != HOTSEAT_CONTRACT_SCHEMA_VERSION
         or current.get("contract_kind") != HOTSEAT_CONTRACT_KIND
@@ -3171,7 +3376,23 @@ def _legacy_hotseat_v10_without_new_direct_opening_attachments(
 
     fixed_groups = current.get("fixed_groups")
     by_side = fixed_groups.get("by_side") if isinstance(fixed_groups, dict) else None
-    if not isinstance(by_side, dict):
+    if not isinstance(fixed_groups, dict) or not isinstance(by_side, dict):
+        raise SetupContractError("current fixed-group projection is malformed")
+    already_legacy = fixed_groups.get("schema_version") is None
+    if fixed_groups.get("schema_version") not in {
+        None,
+        HOTSEAT_FIXED_GROUP_SCHEMA_VERSION,
+    }:
+        raise SetupContractError("current fixed-group projection is malformed")
+    if already_legacy and any(
+        not isinstance(group, dict)
+        or group.get("source_pointer") == MATRUH_GARRISON_OPENING_POINTER
+        or "opening_relationships" in group
+        or "starting_attachment_rule" in group
+        for groups in by_side.values()
+        if isinstance(groups, list)
+        for group in groups
+    ):
         raise SetupContractError("current fixed-group projection is malformed")
     attachment_pointers: set[str] = set()
     for side, groups in by_side.items():
@@ -3190,21 +3411,42 @@ def _legacy_hotseat_v10_without_new_direct_opening_attachments(
         LEGACY_DIRECT_OPENING_ATTACHMENT_POINTERS
         | NEW_DIRECT_OPENING_ATTACHMENT_POINTERS
     )
-    if attachment_pointers == LEGACY_DIRECT_OPENING_ATTACHMENT_POINTERS:
-        return current
-    if attachment_pointers != expected_pointers:
+    if attachment_pointers not in {
+        frozenset(LEGACY_DIRECT_OPENING_ATTACHMENT_POINTERS),
+        frozenset(expected_pointers),
+    }:
         raise SetupContractError("current direct-attachment projection differs")
+    selection = current.get("selection", {})
+    is_target = (
+        isinstance(selection, dict)
+        and selection.get("scenario_id") == "scenario:grazianis-offensive"
+        and selection.get("mode") == "land-only"
+    )
+    garrison_groups = [
+        group
+        for group in by_side.get("cw", [])
+        if isinstance(group, dict)
+        and group.get("source_pointer") == MATRUH_GARRISON_OPENING_POINTER
+    ]
+    if len(garrison_groups) != (0 if already_legacy else int(is_target)):
+        raise SetupContractError("prior v10 garrison-group projection differs")
 
     legacy = copy.deepcopy(
         {key: value for key, value in current.items() if key != "contract_sha256"}
     )
     legacy_by_side = legacy["fixed_groups"]["by_side"]
+    legacy_by_side["cw"] = [
+        group
+        for group in legacy_by_side["cw"]
+        if group.get("source_pointer") != MATRUH_GARRISON_OPENING_POINTER
+    ]
     for side, groups in legacy_by_side.items():
         legacy_by_side[side] = [
             group
             for group in groups
             if group.get("source_pointer") not in NEW_DIRECT_OPENING_ATTACHMENT_POINTERS
         ]
+    legacy["fixed_groups"].pop("schema_version", None)
     kept_pointers = {
         group["source_pointer"]
         for groups in legacy_by_side.values()

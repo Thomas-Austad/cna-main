@@ -1221,6 +1221,8 @@ pub struct LocalHotseatFixedGroup {
     pub location: String,
     pub unit_ids: Vec<String>,
     pub attachments: Vec<LocalHotseatFixedGroupAttachment>,
+    pub opening_relationships: Vec<LocalHotseatFixedGroupOpeningRelationship>,
+    pub starting_attachment_rule: Option<LocalHotseatStartingAttachmentRule>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1228,6 +1230,30 @@ pub struct LocalHotseatFixedGroupAttachment {
     pub unit_id: String,
     pub attached_to: String,
     pub assigned_parent: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatFixedGroupOpeningRelationship {
+    pub unit_id: String,
+    pub active_parent: String,
+    pub scenario_relation: String,
+    pub scenario_source_pointer: String,
+    pub oa_assigned_parent: Option<String>,
+    pub oa_source: LocalHotseatFixedGroupSourcePointer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatFixedGroupSourcePointer {
+    pub path: String,
+    pub sha256: String,
+    pub pointer: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatStartingAttachmentRule {
+    pub reference: String,
+    pub path: String,
+    pub sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1847,6 +1873,29 @@ impl SessionState {
                             assigned_parent: attachment.assigned_parent.clone(),
                         })
                         .collect(),
+                    opening_relationships: group
+                        .opening_relationships()
+                        .iter()
+                        .map(|relationship| LocalHotseatFixedGroupOpeningRelationship {
+                            unit_id: relationship.unit_id.clone(),
+                            active_parent: relationship.active_parent.clone(),
+                            scenario_relation: relationship.scenario_relation.clone(),
+                            scenario_source_pointer: relationship.scenario_source_pointer.clone(),
+                            oa_assigned_parent: relationship.oa_assigned_parent.clone(),
+                            oa_source: LocalHotseatFixedGroupSourcePointer {
+                                path: relationship.oa_source.path.clone(),
+                                sha256: relationship.oa_source.sha256.clone(),
+                                pointer: relationship.oa_source.pointer.clone(),
+                            },
+                        })
+                        .collect(),
+                    starting_attachment_rule: group.starting_attachment_rule().map(|rule| {
+                        LocalHotseatStartingAttachmentRule {
+                            reference: rule.reference.clone(),
+                            path: rule.path.clone(),
+                            sha256: rule.sha256.clone(),
+                        }
+                    }),
                 })
                 .collect(),
             initial_units,
@@ -2031,7 +2080,13 @@ impl SessionState {
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
-            schema: if contract.opening_rail_terminal().is_some() {
+            schema: if contract
+                .groups()
+                .iter()
+                .any(|group| !group.opening_relationships().is_empty())
+            {
+                "cna-local-hotseat-view/v13"
+            } else if contract.opening_rail_terminal().is_some() {
                 "cna-local-hotseat-view/v12"
             } else if contract.opening_dummy_supply_groups().is_empty() {
                 "cna-local-hotseat-view/v10"
@@ -4358,7 +4413,13 @@ fn validate_hotseat_setup_contract(
             .get("by_side")
             .and_then(Value::as_object)
             .ok_or_else(|| "hotseat fixed-group side map is malformed".to_owned())?;
-        if groups.len() != 4
+        let has_matruh_relationships =
+            groups.get("schema_version").and_then(Value::as_u64) == Some(2);
+        if groups.len() != if has_matruh_relationships { 5 } else { 4 }
+            || has_matruh_relationships
+                && (selection.get("scenario_id").and_then(Value::as_str)
+                    != Some("scenario:grazianis-offensive")
+                    || selection.get("mode").and_then(Value::as_str) != Some("land-only"))
             || groups.get("kind").and_then(Value::as_str)
                 != Some("direct-fixed-multi-unit-row-groups")
             || groups.get("complete").and_then(Value::as_bool) != Some(false)
@@ -4416,6 +4477,8 @@ fn validate_hotseat_setup_contract(
                     .map_err(|_| "hotseat fixed-group source pointer is malformed".to_owned())?;
                 let expected_pointer = format!("{prefix}{index}");
                 let expected_id = format!("setup.{side}.deployment.{index}.group.location");
+                let is_matruh_group =
+                    has_matruh_relationships && pointer == "/sides/cw/deployments/7";
                 let group_unit_ids = item
                     .get("unit_ids")
                     .and_then(Value::as_array)
@@ -4448,7 +4511,14 @@ fn validate_hotseat_setup_contract(
                     }
                     None
                 };
-                if item.len() != if is_current || is_v10_legacy { 7 } else { 6 }
+                if item.len()
+                    != if is_matruh_group {
+                        9
+                    } else if is_current || is_v10_legacy {
+                        7
+                    } else {
+                        6
+                    }
                     || id != expected_id
                     || owner != side
                     || pointer != expected_pointer
@@ -4467,6 +4537,145 @@ fn validate_hotseat_setup_contract(
                         .any(|field| field.as_str() != Some("trucks"))
                 {
                     return Err("hotseat contains an invalid fixed-group requirement".to_owned());
+                }
+                if is_matruh_group {
+                    let expected_units = [
+                        "unit:cw:selby-force-the-matruh-garrison",
+                        "unit:cw:1-essex",
+                        "unit:cw:1-dur-lt",
+                        "unit:cw:1-sostff",
+                        "unit:cw:1-buffs",
+                        "unit:cw:1-hamp",
+                    ];
+                    let expected_relations = [
+                        (
+                            "unit:cw:1-essex",
+                            "attached",
+                            "/sides/cw/deployments/7/units/0/attached/0",
+                            "/formations/3/units/12",
+                            Some("unit:cw:23rd-infantry-bde-hq"),
+                        ),
+                        (
+                            "unit:cw:1-dur-lt",
+                            "attached",
+                            "/sides/cw/deployments/7/units/0/attached/1",
+                            "/formations/3/units/13",
+                            Some("unit:cw:23rd-infantry-bde-hq"),
+                        ),
+                        (
+                            "unit:cw:1-sostff",
+                            "attached",
+                            "/sides/cw/deployments/7/units/0/attached/2",
+                            "/formations/7/units/4",
+                            None,
+                        ),
+                        (
+                            "unit:cw:1-buffs",
+                            "assigned",
+                            "/sides/cw/deployments/7/units/0/assigned/0",
+                            "/formations/7/units/0",
+                            None,
+                        ),
+                        (
+                            "unit:cw:1-hamp",
+                            "assigned",
+                            "/sides/cw/deployments/7/units/0/assigned/1",
+                            "/formations/7/units/2",
+                            None,
+                        ),
+                    ];
+                    let relationships = item
+                        .get("opening_relationships")
+                        .and_then(Value::as_array)
+                        .ok_or_else(|| "Matruh opening relationships are malformed".to_owned())?;
+                    let rule = item
+                        .get("starting_attachment_rule")
+                        .and_then(Value::as_object)
+                        .ok_or_else(|| "Matruh attachment rule is malformed".to_owned())?;
+                    if group_unit_ids
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        != expected_units
+                        || location_id != "D3714"
+                        || ignored_fields != &[Value::String("trucks".to_owned())]
+                        || relationships.len() != expected_relations.len()
+                        || rule.len() != 3
+                        || rule.get("reference").and_then(Value::as_str) != Some("CNA1979:4.25")
+                        || rule.get("path").and_then(Value::as_str)
+                            != Some("rules/70-organisation.md")
+                        || !rule
+                            .get("sha256")
+                            .and_then(Value::as_str)
+                            .is_some_and(|hash| {
+                                hash.len() == 64
+                                    && hash.bytes().all(|byte| {
+                                        byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()
+                                    })
+                            })
+                    {
+                        return Err(
+                            "Matruh fixed-group relationship projection is invalid".to_owned()
+                        );
+                    }
+                    for (
+                        relationship,
+                        (unit_id, relation_kind, scenario_pointer, oa_pointer, nominal_parent),
+                    ) in relationships.iter().zip(expected_relations)
+                    {
+                        let relationship = relationship
+                            .as_object()
+                            .ok_or_else(|| "Matruh opening relationship is malformed".to_owned())?;
+                        let oa_source = relationship
+                            .get("oa_source")
+                            .and_then(Value::as_object)
+                            .ok_or_else(|| "Matruh OA source is malformed".to_owned())?;
+                        let oa_parent_matches = match nominal_parent {
+                            Some(parent) => {
+                                relationship
+                                    .get("oa_assigned_parent")
+                                    .and_then(Value::as_str)
+                                    == Some(parent)
+                            }
+                            None => relationship.get("oa_assigned_parent") == Some(&Value::Null),
+                        };
+                        let oa_hash_valid = oa_source
+                            .get("sha256")
+                            .and_then(Value::as_str)
+                            .is_some_and(|hash| {
+                                hash.len() == 64
+                                    && hash.bytes().all(|byte| {
+                                        byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()
+                                    })
+                            });
+                        if relationship.len() != 6
+                            || relationship.get("unit_id").and_then(Value::as_str) != Some(unit_id)
+                            || relationship.get("active_parent").and_then(Value::as_str)
+                                != Some("unit:cw:selby-force-the-matruh-garrison")
+                            || relationship
+                                .get("scenario_relation")
+                                .and_then(Value::as_str)
+                                != Some(relation_kind)
+                            || relationship
+                                .get("scenario_source_pointer")
+                                .and_then(Value::as_str)
+                                != Some(scenario_pointer)
+                            || !oa_parent_matches
+                            || oa_source.len() != 3
+                            || oa_source.get("path").and_then(Value::as_str)
+                                != Some("data/oa/cw.json")
+                            || !oa_hash_valid
+                            || oa_source.get("pointer").and_then(Value::as_str) != Some(oa_pointer)
+                        {
+                            return Err("Matruh opening relationship source is invalid".to_owned());
+                        }
+                    }
+                } else if item.contains_key("opening_relationships")
+                    || item.contains_key("starting_attachment_rule")
+                {
+                    return Err(
+                        "non-Matruh fixed group has unsupported opening relationships".to_owned(),
+                    );
                 }
                 previous_index = Some(index);
                 let mut member_ids = BTreeSet::new();

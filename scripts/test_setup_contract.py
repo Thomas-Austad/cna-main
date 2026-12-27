@@ -1181,6 +1181,7 @@ def test_hotseat_derives_all_source_pinned_graziani_tank_attachments() -> None:
     assert set(attachments) == expected_pointers
     assert contract["fixed_groups"]["complete"] is False
     assert contract["fixed_groups"]["start_eligible"] is False
+    assert contract["fixed_groups"]["schema_version"] == 2
     assert [
         group["source_pointer"]
         for group in contract["first_line_truck_splits"]["allocations"]
@@ -1229,6 +1230,92 @@ def test_hotseat_derives_all_source_pinned_graziani_tank_attachments() -> None:
         setup_contract.MARMARICA_OPENING_ATTACHMENT_NOTE
     ]
     assert marmarica["attachments"][0]["assigned_parent"] == aresca_parent
+
+    garrison = next(
+        group
+        for group in contract["fixed_groups"]["by_side"]["cw"]
+        if group["source_pointer"] == setup_contract.MATRUH_GARRISON_OPENING_POINTER
+    )
+    assert garrison["unit_ids"] == [
+        setup_contract.MATRUH_GARRISON_ID,
+        *setup_contract.MATRUH_GARRISON_MEMBERS,
+    ]
+    assert garrison["location"] == {"kind": "fixed-hex", "id": "D3714"}
+    assert garrison["attachments"] == []
+    assert [
+        (
+            relation["unit_id"],
+            relation["scenario_relation"],
+            relation["active_parent"],
+            relation["oa_assigned_parent"],
+        )
+        for relation in garrison["opening_relationships"]
+    ] == [
+        (
+            "unit:cw:1-essex",
+            "attached",
+            setup_contract.MATRUH_GARRISON_ID,
+            "unit:cw:23rd-infantry-bde-hq",
+        ),
+        (
+            "unit:cw:1-dur-lt",
+            "attached",
+            setup_contract.MATRUH_GARRISON_ID,
+            "unit:cw:23rd-infantry-bde-hq",
+        ),
+        (
+            "unit:cw:1-sostff",
+            "attached",
+            setup_contract.MATRUH_GARRISON_ID,
+            None,
+        ),
+        (
+            "unit:cw:1-buffs",
+            "assigned",
+            setup_contract.MATRUH_GARRISON_ID,
+            None,
+        ),
+        (
+            "unit:cw:1-hamp",
+            "assigned",
+            setup_contract.MATRUH_GARRISON_ID,
+            None,
+        ),
+    ]
+    assert [
+        relation["scenario_source_pointer"]
+        for relation in garrison["opening_relationships"]
+    ] == [
+        "/sides/cw/deployments/7/units/0/attached/0",
+        "/sides/cw/deployments/7/units/0/attached/1",
+        "/sides/cw/deployments/7/units/0/attached/2",
+        "/sides/cw/deployments/7/units/0/assigned/0",
+        "/sides/cw/deployments/7/units/0/assigned/1",
+    ]
+    assert [
+        relation["oa_source"]["pointer"]
+        for relation in garrison["opening_relationships"]
+    ] == [
+        "/formations/3/units/12",
+        "/formations/3/units/13",
+        "/formations/7/units/4",
+        "/formations/7/units/0",
+        "/formations/7/units/2",
+    ]
+    assert garrison["starting_attachment_rule"]["reference"] == "CNA1979:4.25"
+    assert garrison["starting_attachment_rule"]["path"] == "rules/70-organisation.md"
+    assert all(
+        relation["oa_source"]["sha256"]
+        == "456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2"
+        for relation in garrison["opening_relationships"]
+    )
+    assert setup_contract.MATRUH_GARRISON_ID not in {
+        unit_id
+        for side_groups in contract["fixed_groups"]["by_side"].values()
+        for group in side_groups
+        for unit_id in group["unit_ids"]
+        if group["source_pointer"] != setup_contract.MATRUH_GARRISON_OPENING_POINTER
+    }
 
 
 def test_hotseat_legacy_v10_keeps_its_original_attachment_projection(

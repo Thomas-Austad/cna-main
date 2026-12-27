@@ -11,6 +11,7 @@ const HOTSEAT_VIEW_SCHEMAS = new Set([
   "cna-local-hotseat-view/v10",
   "cna-local-hotseat-view/v11",
   "cna-local-hotseat-view/v12",
+  "cna-local-hotseat-view/v13",
 ]);
 const SIDES = new Set(["axis", "cw"]);
 const MAX_ITEMS = 10000;
@@ -61,9 +62,10 @@ function uniqueStrings(values, field, maximum) {
 }
 
 function validateOwnState(own, viewerSide, schema) {
-  const v10OrLater = schema === "cna-local-hotseat-view/v10" || schema === "cna-local-hotseat-view/v11" || schema === "cna-local-hotseat-view/v12";
-  const v11 = schema === "cna-local-hotseat-view/v11" || schema === "cna-local-hotseat-view/v12";
-  const v12 = schema === "cna-local-hotseat-view/v12";
+  const v13 = schema === "cna-local-hotseat-view/v13";
+  const v10OrLater = schema === "cna-local-hotseat-view/v10" || schema === "cna-local-hotseat-view/v11" || schema === "cna-local-hotseat-view/v12" || v13;
+  const v11 = schema === "cna-local-hotseat-view/v11" || schema === "cna-local-hotseat-view/v12" || v13;
+  const v12 = schema === "cna-local-hotseat-view/v12" || v13;
   const v9OrLater = schema === "cna-local-hotseat-view/v9" || v10OrLater;
   const v8 = schema === "cna-local-hotseat-view/v8" || v9OrLater;
   const v7OrLater = schema === "cna-local-hotseat-view/v7" || v8;
@@ -120,7 +122,9 @@ function validateOwnState(own, viewerSide, schema) {
   }
 
   const fixedGroups = own.fixed_groups.map((group) => {
-    const groupKeys = v8
+    const groupKeys = v13
+      ? ["id", "location", "unit_ids", "attachments", "opening_relationships", "starting_attachment_rule"]
+      : v8
       ? ["id", "location", "unit_ids", "attachments"]
       : ["id", "location", "unit_ids"];
     if (!hasExactKeys(group, groupKeys)) {
@@ -151,6 +155,92 @@ function validateOwnState(own, viewerSide, schema) {
         }
         return { unit_id: unitId, attached_to: attachedTo, assigned_parent: assignedParent };
       });
+    }
+    if (v13) {
+      if (!Array.isArray(group.opening_relationships) || group.opening_relationships.length > 5) {
+        throw new Error("A fixed group's source relationships are invalid.");
+      }
+      const openingRelationships = group.opening_relationships.map((relationship) => {
+        if (!hasExactKeys(relationship, [
+          "unit_id", "active_parent", "scenario_relation", "scenario_source_pointer",
+          "oa_assigned_parent", "oa_source",
+        ]) || !hasExactKeys(relationship.oa_source, ["path", "sha256", "pointer"])) {
+          throw new Error("A fixed-group source relationship has an unsupported shape.");
+        }
+        const unitId = boundedId(relationship.unit_id, "relationship unit ID");
+        const activeParent = boundedId(relationship.active_parent, "active group parent");
+        const scenarioRelation = boundedId(relationship.scenario_relation, "scenario relation");
+        const scenarioPointer = boundedText(relationship.scenario_source_pointer, "scenario relationship pointer");
+        const oaAssignedParent = relationship.oa_assigned_parent === null
+          ? null
+          : boundedId(relationship.oa_assigned_parent, "nominal OA parent");
+        const oaSource = {
+          path: boundedText(relationship.oa_source.path, "OA source path"),
+          sha256: boundedText(relationship.oa_source.sha256, "OA source digest"),
+          pointer: boundedText(relationship.oa_source.pointer, "OA source pointer"),
+        };
+        if (!/^[0-9a-f]{64}$/.test(oaSource.sha256) ||
+            !["attached", "assigned"].includes(scenarioRelation) ||
+            activeParent !== unitIds[0] || !unitIds.includes(unitId)) {
+          throw new Error("A fixed-group source relationship is inconsistent.");
+        }
+        return {
+          unit_id: unitId,
+          active_parent: activeParent,
+          scenario_relation: scenarioRelation,
+          scenario_source_pointer: scenarioPointer,
+          oa_assigned_parent: oaAssignedParent,
+          oa_source: oaSource,
+        };
+      });
+      let startingAttachmentRule = null;
+      if (group.starting_attachment_rule !== null) {
+        if (!hasExactKeys(group.starting_attachment_rule, ["reference", "path", "sha256"])) {
+          throw new Error("A fixed-group attachment rule has an unsupported shape.");
+        }
+        startingAttachmentRule = {
+          reference: boundedText(group.starting_attachment_rule.reference, "attachment rule reference"),
+          path: boundedText(group.starting_attachment_rule.path, "attachment rule path"),
+          sha256: boundedText(group.starting_attachment_rule.sha256, "attachment rule digest"),
+        };
+        if (!/^[0-9a-f]{64}$/.test(startingAttachmentRule.sha256)) {
+          throw new Error("A fixed-group attachment rule digest is invalid.");
+        }
+      }
+      const garrisonGroupId = "setup.cw.deployment.7.group.location";
+      if (id === garrisonGroupId) {
+        const expectedMembers = [
+          "unit:cw:selby-force-the-matruh-garrison", "unit:cw:1-essex", "unit:cw:1-dur-lt",
+          "unit:cw:1-sostff", "unit:cw:1-buffs", "unit:cw:1-hamp",
+        ];
+        const expectedRelations = [
+          ["unit:cw:1-essex", "attached", "/sides/cw/deployments/7/units/0/attached/0", "/formations/3/units/12", "unit:cw:23rd-infantry-bde-hq"],
+          ["unit:cw:1-dur-lt", "attached", "/sides/cw/deployments/7/units/0/attached/1", "/formations/3/units/13", "unit:cw:23rd-infantry-bde-hq"],
+          ["unit:cw:1-sostff", "attached", "/sides/cw/deployments/7/units/0/attached/2", "/formations/7/units/4", null],
+          ["unit:cw:1-buffs", "assigned", "/sides/cw/deployments/7/units/0/assigned/0", "/formations/7/units/0", null],
+          ["unit:cw:1-hamp", "assigned", "/sides/cw/deployments/7/units/0/assigned/1", "/formations/7/units/2", null],
+        ];
+        if (location !== "D3714" || unitIds.join("\n") !== expectedMembers.join("\n") ||
+            openingRelationships.length !== 5 ||
+            startingAttachmentRule?.reference !== "CNA1979:4.25" ||
+            startingAttachmentRule.path !== "rules/70-organisation.md" ||
+            openingRelationships.some((relationship, index) => {
+              const [unitId, scenarioRelation, scenarioPointer, oaPointer, oaParent] = expectedRelations[index];
+              return relationship.unit_id !== unitId ||
+                relationship.active_parent !== expectedMembers[0] ||
+                relationship.scenario_relation !== scenarioRelation ||
+                relationship.scenario_source_pointer !== scenarioPointer ||
+                relationship.oa_assigned_parent !== oaParent ||
+                relationship.oa_source.path !== "data/oa/cw.json" ||
+                relationship.oa_source.pointer !== oaPointer;
+            })) {
+          throw new Error("The Matruh garrison group is incomplete or inconsistent.");
+        }
+      } else if (openingRelationships.length !== 0 || startingAttachmentRule !== null) {
+        throw new Error("An unsupported fixed-group relationship was supplied.");
+      }
+      result.opening_relationships = openingRelationships;
+      result.starting_attachment_rule = startingAttachmentRule;
     }
     return result;
   });
@@ -997,9 +1087,9 @@ function validateFirstLineTruckSplits(value, viewerSide, requirements, fixedGrou
 /** Validate and copy a deliberately small local hotseat handoff snapshot. */
 export function parseHotseatSideView(value, requestedSide) {
   if (!SIDES.has(requestedSide)) throw new Error("Choose a side before loading a local snapshot.");
-  const v10OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v10" || value.schema === "cna-local-hotseat-view/v11" || value.schema === "cna-local-hotseat-view/v12");
-  const v11 = isRecord(value) && (value.schema === "cna-local-hotseat-view/v11" || value.schema === "cna-local-hotseat-view/v12");
-  const v12 = isRecord(value) && value.schema === "cna-local-hotseat-view/v12";
+  const v10OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v10" || value.schema === "cna-local-hotseat-view/v11" || value.schema === "cna-local-hotseat-view/v12" || value.schema === "cna-local-hotseat-view/v13");
+  const v11 = isRecord(value) && (value.schema === "cna-local-hotseat-view/v11" || value.schema === "cna-local-hotseat-view/v12" || value.schema === "cna-local-hotseat-view/v13");
+  const v12 = isRecord(value) && (value.schema === "cna-local-hotseat-view/v12" || value.schema === "cna-local-hotseat-view/v13");
   const v9OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v9" || v10OrLater);
   const v8 = isRecord(value) && (value.schema === "cna-local-hotseat-view/v8" || v9OrLater);
   const v7OrLater = isRecord(value) && (value.schema === "cna-local-hotseat-view/v7" || v8);
@@ -1068,7 +1158,7 @@ export function parseHotseatSideView(value, requestedSide) {
       store_version: binding.store_version,
     };
   }
-  if (value.schema === "cna-local-hotseat-view/v12" &&
+  if (v12 &&
       (!sessionBinding || sessionBinding.scenario_id !== "scenario:grazianis-offensive" || sessionBinding.mode !== "land-only")) {
     throw new Error("The opening rail terminal does not match the selected scenario and mode.");
   }
@@ -1136,8 +1226,8 @@ export function recordedFixedGroupExcerpts(snapshot) {
 export function prepareFirstLineTruckCommand(snapshot, selectedSide, requirementId, value, requestId) {
   if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
   const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
-  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6" && verifiedShape.schema !== "cna-local-hotseat-view/v7" && verifiedShape.schema !== "cna-local-hotseat-view/v8" && verifiedShape.schema !== "cna-local-hotseat-view/v9" && verifiedShape.schema !== "cna-local-hotseat-view/v10" && verifiedShape.schema !== "cna-local-hotseat-view/v11" && verifiedShape.schema !== "cna-local-hotseat-view/v12") || !verifiedShape.session_binding) {
-    throw new Error("Load a current compiled v5 through v12 snapshot for the selected side first.");
+  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6" && verifiedShape.schema !== "cna-local-hotseat-view/v7" && verifiedShape.schema !== "cna-local-hotseat-view/v8" && verifiedShape.schema !== "cna-local-hotseat-view/v9" && verifiedShape.schema !== "cna-local-hotseat-view/v10" && verifiedShape.schema !== "cna-local-hotseat-view/v11" && verifiedShape.schema !== "cna-local-hotseat-view/v12" && verifiedShape.schema !== "cna-local-hotseat-view/v13") || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v5 through v13 snapshot for the selected side first.");
   }
   const split = verifiedShape.own.first_line_truck_splits.find((candidate) => candidate.requirement_id === requirementId);
   if (!split || split.recorded_value !== null || !split.choices.some((choice) => choice.value === value)) {
@@ -1159,8 +1249,8 @@ export function prepareFirstLineTruckCommand(snapshot, selectedSide, requirement
 export function preparePlayerSupplyGroupCommand(snapshot, selectedSide, requirementId, location, requestId) {
   if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
   const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
-  if ((verifiedShape.schema !== "cna-local-hotseat-view/v10" && verifiedShape.schema !== "cna-local-hotseat-view/v11" && verifiedShape.schema !== "cna-local-hotseat-view/v12") || !verifiedShape.session_binding) {
-    throw new Error("Load a current compiled v10 through v12 snapshot for the selected side first.");
+  if ((verifiedShape.schema !== "cna-local-hotseat-view/v10" && verifiedShape.schema !== "cna-local-hotseat-view/v11" && verifiedShape.schema !== "cna-local-hotseat-view/v12" && verifiedShape.schema !== "cna-local-hotseat-view/v13") || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v10 through v13 snapshot for the selected side first.");
   }
   const group = verifiedShape.own.player_supply_groups.find((candidate) => candidate.requirement_id === requirementId);
   if (!group || group.recorded_value !== null ||
@@ -1185,8 +1275,8 @@ export function preparePlayerSupplyGroupCommand(snapshot, selectedSide, requirem
 export function prepareOpeningDummySupplyGroupCommand(snapshot, selectedSide, requirementId, location, requestId) {
   if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
   const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
-  if ((verifiedShape.schema !== "cna-local-hotseat-view/v11" && verifiedShape.schema !== "cna-local-hotseat-view/v12") || !verifiedShape.session_binding) {
-    throw new Error("Load a current compiled v11 or v12 snapshot for the selected side first.");
+  if ((verifiedShape.schema !== "cna-local-hotseat-view/v11" && verifiedShape.schema !== "cna-local-hotseat-view/v12" && verifiedShape.schema !== "cna-local-hotseat-view/v13") || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v11 through v13 snapshot for the selected side first.");
   }
   const group = verifiedShape.own.opening_dummy_supply_groups.find((candidate) => candidate.requirement_id === requirementId);
   if (!group || group.owner !== selectedSide || group.recorded_value !== null || group.count !== 3 ||
@@ -1208,8 +1298,8 @@ export function prepareOpeningDummySupplyGroupCommand(snapshot, selectedSide, re
 export function prepareConditionalOpeningReserveCommand(snapshot, selectedSide, candidateId, requestId) {
   if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
   const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
-  if ((verifiedShape.schema !== "cna-local-hotseat-view/v10" && verifiedShape.schema !== "cna-local-hotseat-view/v11" && verifiedShape.schema !== "cna-local-hotseat-view/v12") || !verifiedShape.session_binding) {
-    throw new Error("Load a current compiled v10 through v12 snapshot for the selected side first.");
+  if ((verifiedShape.schema !== "cna-local-hotseat-view/v10" && verifiedShape.schema !== "cna-local-hotseat-view/v11" && verifiedShape.schema !== "cna-local-hotseat-view/v12" && verifiedShape.schema !== "cna-local-hotseat-view/v13") || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v10 through v13 snapshot for the selected side first.");
   }
   const candidate = verifiedShape.own.conditional_opening_reserve_candidates.find((item) => item.candidate_id === candidateId);
   if (!candidate || candidate.allocation_status !== "unresolved" || candidate.selected_alternative !== null ||
@@ -1231,8 +1321,8 @@ export function prepareConditionalOpeningReserveCommand(snapshot, selectedSide, 
 export function prepareFirstLineTruckBatchCommand(snapshot, selectedSide, selectedValues, requestId) {
   if (!SIDES.has(selectedSide)) throw new Error("Choose a side before preparing a command.");
   const verifiedShape = parseHotseatSideView(snapshot, selectedSide);
-  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6" && verifiedShape.schema !== "cna-local-hotseat-view/v7" && verifiedShape.schema !== "cna-local-hotseat-view/v8" && verifiedShape.schema !== "cna-local-hotseat-view/v9" && verifiedShape.schema !== "cna-local-hotseat-view/v10" && verifiedShape.schema !== "cna-local-hotseat-view/v11" && verifiedShape.schema !== "cna-local-hotseat-view/v12") || !verifiedShape.session_binding) {
-    throw new Error("Load a current compiled v5 through v12 snapshot for the selected side first.");
+  if ((verifiedShape.schema !== "cna-local-hotseat-view/v5" && verifiedShape.schema !== "cna-local-hotseat-view/v6" && verifiedShape.schema !== "cna-local-hotseat-view/v7" && verifiedShape.schema !== "cna-local-hotseat-view/v8" && verifiedShape.schema !== "cna-local-hotseat-view/v9" && verifiedShape.schema !== "cna-local-hotseat-view/v10" && verifiedShape.schema !== "cna-local-hotseat-view/v11" && verifiedShape.schema !== "cna-local-hotseat-view/v12" && verifiedShape.schema !== "cna-local-hotseat-view/v13") || !verifiedShape.session_binding) {
+    throw new Error("Load a current compiled v5 through v13 snapshot for the selected side first.");
   }
   if (!isRecord(selectedValues)) throw new Error("Choose one offered split for every pending group.");
   const pending = verifiedShape.own.first_line_truck_splits
