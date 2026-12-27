@@ -268,3 +268,6 @@ jobs:
       - name: Build local game UI
         working-directory: client
         run: npm run build
+
+      - name: Check local hotseat bridge syntax
+        run: node --check scripts/local_hotseat_bridge.mjs

@@ -1,5 +1,41 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-27 (P07-03/#88 local compiled hotseat bridge)
+
+- Baseline public `main`: `7fddcadba223f22fae85a55730709a48d5e74b2a`,
+  verified against `origin/main` before the change. The local loopback launcher
+  serves the built client and connects only to the existing compiled
+  `source-hotseat-view` / `source-hotseat-apply-command` boundary for one
+  preselected save, contract, scenario and mode. It binds ephemeral IPv4
+  loopback, checks Host/Origin/fetch-site/session nonce, limits requests, and
+  never accepts a client-supplied executable, path or shell command.
+- In a real Chromium/Playwright run, the hotseat screen loaded a live owner
+  view, selected and directly applied one source-offered opening-supply
+  location command, then showed the refreshed compiled view. A separate
+  compiled process reopened the save with the same recorded state. Stale,
+  wrong-actor, malformed, cross-origin, wrong-Host, wrong-nonce, oversized and
+  traversal requests were rejected; the saved tree hash was unchanged across
+  all rejected attempts. Side handoff cleared prior detail and retained coarse
+  opponent readiness only. This browser round trip covered that one command
+  type; other existing command builders share the apply handler but were not
+  independently exercised in-browser.
+- Local verification: the full locked runtime test command passed
+  **20/20** in **2594.33s** with three test threads. Repository Python checks
+  passed **98/98**, source-bound setup-contract tests **35/35**, table tests
+  **4/4**, and errata tests **7/7**. Pinned Ruff lint and format passed for the
+  checked Python tools. Data, table, errata, bundle compatibility/check,
+  source quarantine, traceability, SPI trace, rights inventory, backlog and
+  source verification passed. Rust formatting and all-target Clippy passed;
+  client view tests passed **17/17**, the client production build passed, and
+  `node --check scripts/local_hotseat_bridge.mjs` passed. Local Node was
+  24.22.3 while the repository pins Node 26.14.0, so exact-SHA hosted CI is
+  still required for the pinned client environment.
+- The scope guard permits exactly the two relative same-origin bridge routes
+  and still rejects remote fetch, `XMLHttpRequest` and `WebSocket` usage in the
+  client. Start remains unavailable; this does not establish a complete
+  opening, authenticate a hotseat side, or advance the game. #86 and #88
+  remain open. Evidence: `docs/evidence/P07-03-local-hotseat-loopback-bridge-2026-12-27.md`.
+
 ## Current checkpoint — 2026-12-27 (P07-01/#86 pre-Matruh v10 save compatibility)
 
 - Baseline public `main`: `4ff049ad5759b90397ed5e4093bba8d72aedefee`, matched

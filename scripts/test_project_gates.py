@@ -166,7 +166,14 @@ def test_p00_07_proposal_pins_private_stack_and_defers_hardware_acceptance():
     assert lock["lockfileVersion"] == 3
     assert ".node-version" in vite_config or "127.0.0.1" in vite_config
     assert "https://" not in client_sources
-    assert "fetch(" not in client_sources
+    # The private local hotseat bridge may use only its two same-origin loopback
+    # endpoints. Keep arbitrary fetch targets out of the browser client.
+    assert client_sources.count('fetch("/api/view"') == 1
+    assert client_sources.count('fetch("/api/apply"') == 1
+    without_local_bridge_fetches = client_sources.replace(
+        'fetch("/api/view"', ""
+    ).replace('fetch("/api/apply"', "")
+    assert "fetch(" not in without_local_bridge_fetches
     assert "XMLHttpRequest" not in client_sources
     assert "WebSocket" not in client_sources
     assert "Start 30-second run" in entry

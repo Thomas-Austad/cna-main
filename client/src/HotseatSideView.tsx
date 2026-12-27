@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent } from "react";
+import { useRef, useState, type ChangeEvent, type Dispatch, type SetStateAction } from "react";
 import {
   MAX_HOTSEAT_VIEW_BYTES,
   createHotseatReadGate,
@@ -12,6 +12,19 @@ import {
   type HotseatSide,
   type HotseatSideView as HotseatSideViewSnapshot,
 } from "./hotseat-side-view-parser.js";
+
+type PreparedHotseatCommand =
+  | ReturnType<typeof prepareFirstLineTruckCommand>
+  | ReturnType<typeof prepareFirstLineTruckBatchCommand>
+  | ReturnType<typeof preparePlayerSupplyGroupCommand>
+  | ReturnType<typeof prepareOpeningDummySupplyGroupCommand>
+  | ReturnType<typeof prepareConditionalOpeningReserveCommand>;
+
+declare global {
+  interface Window {
+    __CNA_LOCAL_HOTSEAT__?: { nonce: string };
+  }
+}
 
 function printedCell(cell: { kind: "numeric" | "printed" | "blank"; value?: number | string }) {
   return cell.kind === "blank" ? "—" : String(cell.value);
@@ -28,7 +41,9 @@ export function HotseatSideView() {
   const [preparedReserveCommand, setPreparedReserveCommand] = useState<string | null>(null);
   const [selectedDummyLocations, setSelectedDummyLocations] = useState<Record<string, string>>({});
   const [preparedDummyCommand, setPreparedDummyCommand] = useState<string | null>(null);
+  const [bridgeBusy, setBridgeBusy] = useState(false);
   const readGate = useRef(createHotseatReadGate());
+  const bridgeNonce = window.__CNA_LOCAL_HOTSEAT__?.nonce ?? null;
 
   function selectSide(event: ChangeEvent<HTMLSelectElement>) {
     const nextSide = event.currentTarget.value as HotseatSide | "";
@@ -42,7 +57,88 @@ export function HotseatSideView() {
     setPreparedReserveCommand(null);
     setSelectedDummyLocations({});
     setPreparedDummyCommand(null);
+    setBridgeBusy(false);
     setRequestedSide(nextSide);
+  }
+
+  async function loadLiveView(side: HotseatSide | "") {
+    if (!bridgeNonce || !side) return;
+    const ticket = readGate.current.beginRead(side);
+    setSnapshot(null);
+    setError(null);
+    setSelectedSplits({});
+    setSelectedSupplyLocations({});
+    setSelectedDummyLocations({});
+    setPreparedCommand(null);
+    setPreparedSupplyCommand(null);
+    setPreparedReserveCommand(null);
+    setPreparedDummyCommand(null);
+    try {
+      const response = await fetch("/api/view", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CNA-Session": bridgeNonce },
+        body: JSON.stringify({ side }),
+      });
+      const result = await response.json() as { view?: unknown; error?: string };
+      if (!response.ok || !result.view) throw new Error(result.error ?? "The compiled local session did not return a view.");
+      const parsed = parseHotseatSideView(result.view, side);
+      if (readGate.current.isCurrent(ticket)) setSnapshot(parsed);
+    } catch (cause) {
+      if (readGate.current.isCurrent(ticket)) setError(cause instanceof Error ? cause.message : "The compiled local view could not be loaded.");
+    }
+  }
+
+  async function deliverCommand(
+    command: PreparedHotseatCommand,
+    setPrepared: Dispatch<SetStateAction<string | null>>,
+    marker: string,
+  ) {
+    if (!bridgeNonce) {
+      const blob = new Blob([`${JSON.stringify(command, null, 2)}\n`], { type: "application/json" });
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = "cna-hotseat-command.json";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      setPrepared(marker);
+      setError(null);
+      return;
+    }
+    const side = requestedSide;
+    if (!side) {
+      setError("Choose a side before recording a local command.");
+      return;
+    }
+    const ticket = readGate.current.beginRead(side);
+    setSnapshot(null);
+    setError(null);
+    setBridgeBusy(true);
+    setPrepared("applying");
+    try {
+      const response = await fetch("/api/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CNA-Session": bridgeNonce },
+        body: JSON.stringify({ side, command }),
+      });
+      const result = await response.json() as { applied?: boolean; view?: unknown; error?: string };
+      if (!response.ok || result.applied !== true || !result.view) {
+        throw new Error(result.error ?? "The compiled runtime did not confirm the command.");
+      }
+      const parsed = parseHotseatSideView(result.view, side);
+      if (readGate.current.isCurrent(ticket)) {
+        setSnapshot(parsed);
+        setPrepared(marker);
+      }
+    } catch (cause) {
+      if (readGate.current.isCurrent(ticket)) {
+        setSnapshot(null);
+        setPrepared(null);
+        setError(cause instanceof Error ? cause.message : "The compiled runtime rejected the local command.");
+      }
+    } finally {
+      if (readGate.current.isCurrent(ticket)) setBridgeBusy(false);
+    }
   }
 
   async function loadFile(event: ChangeEvent<HTMLInputElement>) {
@@ -101,15 +197,7 @@ export function HotseatSideView() {
         location,
         crypto.randomUUID(),
       );
-      const blob = new Blob([`${JSON.stringify(command, null, 2)}\n`], { type: "application/json" });
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = objectUrl;
-      link.download = "cna-hotseat-command.json";
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-      setPreparedSupplyCommand(requirementId);
-      setError(null);
+      void deliverCommand(command, setPreparedSupplyCommand, requirementId);
     } catch (cause) {
       setPreparedSupplyCommand(null);
       setError(cause instanceof Error ? cause.message : "The local supply command could not be prepared.");
@@ -125,15 +213,7 @@ export function HotseatSideView() {
         candidateId,
         crypto.randomUUID(),
       );
-      const blob = new Blob([`${JSON.stringify(command, null, 2)}\n`], { type: "application/json" });
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = objectUrl;
-      link.download = "cna-hotseat-command.json";
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-      setPreparedReserveCommand(candidateId);
-      setError(null);
+      void deliverCommand(command, setPreparedReserveCommand, candidateId);
     } catch (cause) {
       setPreparedReserveCommand(null);
       setError(cause instanceof Error ? cause.message : "The Tobruk reserve command could not be prepared.");
@@ -150,15 +230,7 @@ export function HotseatSideView() {
         location,
         crypto.randomUUID(),
       );
-      const blob = new Blob([`${JSON.stringify(command, null, 2)}\n`], { type: "application/json" });
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = objectUrl;
-      link.download = "cna-hotseat-command.json";
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-      setPreparedDummyCommand(requirementId);
-      setError(null);
+      void deliverCommand(command, setPreparedDummyCommand, requirementId);
     } catch (cause) {
       setPreparedDummyCommand(null);
       setError(cause instanceof Error ? cause.message : "The local dummy-supply command could not be prepared.");
@@ -175,15 +247,7 @@ export function HotseatSideView() {
         value,
         crypto.randomUUID(),
       );
-      const blob = new Blob([`${JSON.stringify(command, null, 2)}\n`], { type: "application/json" });
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = objectUrl;
-      link.download = "cna-hotseat-command.json";
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-      setPreparedCommand(requirementId);
-      setError(null);
+      void deliverCommand(command, setPreparedCommand, requirementId);
     } catch (cause) {
       setPreparedCommand(null);
       setError(cause instanceof Error ? cause.message : "The local command could not be prepared.");
@@ -199,15 +263,7 @@ export function HotseatSideView() {
         selectedSplits,
         crypto.randomUUID(),
       );
-      const blob = new Blob([`${JSON.stringify(command, null, 2)}\n`], { type: "application/json" });
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = objectUrl;
-      link.download = "cna-hotseat-command.json";
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-      setPreparedCommand("batch");
-      setError(null);
+      void deliverCommand(command, setPreparedCommand, "batch");
     } catch (cause) {
       setPreparedCommand(null);
       setError(cause instanceof Error ? cause.message : "The local command could not be prepared.");
@@ -238,18 +294,19 @@ export function HotseatSideView() {
     <section className="hotseat-view" aria-labelledby="hotseat-view-title" aria-live="polite">
       <div className="hotseat-view-heading">
         <div>
-          <p className="eyebrow">Local file · read only</p>
+          <p className="eyebrow">{bridgeNonce ? "Private loopback · compiled session" : "Local file · read only"}</p>
           <h2 id="hotseat-view-title">Hotseat setup handoff</h2>
         </div>
         <span className="hotseat-view-status">Start unavailable</span>
       </div>
       <p className="hotseat-view-help">
-        Load a versioned snapshot emitted by the compiled, source-verified session after it is reopened.
-        No save is changed here.
+        {bridgeNonce
+          ? "Choose a side, load its current compiled view, and submit an offered choice to the compiled local runtime."
+          : "Load a versioned snapshot emitted by the compiled, source-verified session after it is reopened. No save is changed here."}
       </p>
       <div className="hotseat-view-controls">
         <label className="hotseat-view-label" htmlFor="hotseat-view-side">Side taking the handoff</label>
-        <select id="hotseat-view-side" className="hotseat-view-select" value={requestedSide} onChange={selectSide}>
+        <select id="hotseat-view-side" className="hotseat-view-select" value={requestedSide} onChange={selectSide} disabled={bridgeBusy}>
           <option value="">Choose a side explicitly</option>
           <option value="axis">Axis</option>
           <option value="cw">Commonwealth</option>
@@ -262,11 +319,17 @@ export function HotseatSideView() {
           className="hotseat-view-file"
           type="file"
           accept="application/json,.json"
-          disabled={!requestedSide}
+          disabled={!requestedSide || bridgeBusy}
           onChange={loadFile}
         />
+        {bridgeNonce && (
+          <button type="button" disabled={!requestedSide || bridgeBusy} onClick={() => void loadLiveView(requestedSide)}>
+            Load live compiled session view
+          </button>
+        )}
       </div>
       {error && <p className="progress-error" role="alert">{error} No setup details are shown.</p>}
+      {bridgeBusy && <p role="status">Submitting the selected choice to the compiled local runtime…</p>}
       {snapshot && (
         <div className="hotseat-view-result">
           <p className="hotseat-view-loaded">Loaded {sideLabel} view · setup is pending.</p>
@@ -396,10 +459,10 @@ export function HotseatSideView() {
                         disabled={!pendingTruckSplits.every((split) => selectedSplits[split.requirement_id])}
                         onClick={prepareBatchCommand}
                       >
-                        Prepare batch command · one transaction · not applied
+                        {bridgeNonce ? "Record selected batch in local session" : "Prepare batch command · one transaction · not applied"}
                       </button>
                       {preparedCommand === "batch" && (
-                        <p role="status">Batch command file prepared in source order. It has not been applied or saved.</p>
+                        <p role="status">{bridgeNonce ? "Batch recorded by the compiled runtime; the view was reopened." : "Batch command file prepared in source order. It has not been applied or saved."}</p>
                       )}
                     </>
                   )}
@@ -534,10 +597,10 @@ export function HotseatSideView() {
                               disabled={!selectedSupplyLocations[group.requirement_id]}
                               onClick={() => prepareSupplyCommand(group.requirement_id, selectedSupplyLocations[group.requirement_id])}
                             >
-                              Prepare local command file · not applied
+                              {bridgeNonce ? "Record supply choice in local session" : "Prepare local command file · not applied"}
                             </button>
                             {preparedSupplyCommand === group.requirement_id && (
-                              <p role="status">Command file prepared for local review. It has not been applied or saved; refresh from the compiled runtime after applying it.</p>
+                              <p role="status">{bridgeNonce ? "Recorded by the compiled runtime; the view was reopened." : "Command file prepared for local review. It has not been applied or saved; refresh from the compiled runtime after applying it."}</p>
                             )}
                           </>
                         ) : (
@@ -582,10 +645,10 @@ export function HotseatSideView() {
                               disabled={!selectedDummyLocations[group.requirement_id]}
                               onClick={() => prepareDummyCommand(group.requirement_id, selectedDummyLocations[group.requirement_id])}
                             >
-                              Prepare local command file · not applied
+                              {bridgeNonce ? "Record dummy-group choice in local session" : "Prepare local command file · not applied"}
                             </button>
                             {preparedDummyCommand === group.requirement_id && (
-                              <p role="status">Command file prepared for local review only. It has not been applied or saved; refresh from the compiled runtime after applying it.</p>
+                              <p role="status">{bridgeNonce ? "Recorded by the compiled runtime; the view was reopened." : "Command file prepared for local review only. It has not been applied or saved; refresh from the compiled runtime after applying it."}</p>
                             )}
                           </>
                         )}
@@ -617,11 +680,11 @@ export function HotseatSideView() {
                                 type="button"
                                 onClick={() => prepareReserveCommand(candidate.candidate_id)}
                               >
-                                Choose Tobruk reserve · prepare local command file
+                                {bridgeNonce ? "Choose Tobruk reserve in local session" : "Choose Tobruk reserve · prepare local command file"}
                               </button>
                             )}
                             {preparedReserveCommand === candidate.candidate_id && (
-                              <p role="status">Command file prepared only. It has not been applied or saved; apply it through the compiled local session command, then reopen and refresh this view.</p>
+                              <p role="status">{bridgeNonce ? "Choice recorded by the compiled runtime; the view was reopened." : "Command file prepared only. It has not been applied or saved; apply it through the compiled local session command, then reopen and refresh this view."}</p>
                             )}
                           </>
                         )}
@@ -695,11 +758,11 @@ export function HotseatSideView() {
                             disabled={!selectedSplits[split.requirement_id]}
                             onClick={() => prepareCommand(split.requirement_id, selectedSplits[split.requirement_id])}
                           >
-                            Prepare command file · not applied
+                            {bridgeNonce ? "Record choice in local session" : "Prepare command file · not applied"}
                           </button>
                         )}
                         {preparedCommand === split.requirement_id && (
-                          <p role="status">Command file prepared for local review. It has not been applied or saved.</p>
+                          <p role="status">{bridgeNonce ? "Choice recorded by the compiled runtime; the view was reopened." : "Command file prepared for local review. It has not been applied or saved."}</p>
                         )}
                       </li>
                     ))}
@@ -722,8 +785,9 @@ export function HotseatSideView() {
         </div>
       )}
       <p className="hotseat-view-note">
-        This is a read-only local snapshot. It does not enable Start or represent an active game turn.
-        Changing sides or loading another file clears the previous view and any unprepared choice. A prepared command must be passed to the compiled local runtime, which revalidates it against the current save; this screen never applies it.
+        {bridgeNonce
+          ? "The loopback bridge is local hotseat plumbing, not player authentication. The compiled runtime validates every command against the current save. Start remains unavailable."
+          : "This is a read-only local snapshot. It does not enable Start or represent an active game turn. Changing sides or loading another file clears the previous view and any unprepared choice. A prepared command must be passed to the compiled local runtime, which revalidates it against the current save; this screen never applies it."}
       </p>
     </section>
   );
