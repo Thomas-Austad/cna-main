@@ -1,5 +1,22 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-27 (P07-03/#88 fixed Axis garrison batch)
+
+- Baseline `6418638a71778ef7682323544282eb9c2e05e95e`; exact hosted CI passed.
+  Four source-forced named-place rows now provide fixed confirmations:
+  Benghazi, Derna, Giarabub and Fort Maddalena, 15 unique members in all.
+  Existing typed fixed group/unit commands are reused; no occupancy or
+  unverified strength, supply, or movement is inferred.
+- Actual browser confirmed all four (HTTP 200 each), advanced one compiled
+  save by four generations and independently reopened it. Stale/wrong-side
+  attempts left saved bytes unchanged, and handoff redacted opposing details.
+  Previous exact producer contract independently reopened unchanged.
+  All 21 compiled source-bound cases, 38 Python, 20 client and 9 bridge
+  tests passed on the same patch.
+  [Evidence](../evidence/P07-03-fixed-axis-garrisons-2026-12-27.md).
+- Start and the first complete legal turn remain blocked. #86/#88 remain open;
+  exact hosted Windows/Ubuntu CI required.
+
 ## Current checkpoint — 2026-12-27 (P07-03/#88 Tripoli region-box group)
 
 - Baseline `9bed4c628a3eed4a248b41fad79d462c9b01da0a`; exact hosted CI passed.

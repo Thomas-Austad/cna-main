@@ -7779,6 +7779,53 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
     duplicate_group["request_id"] = json!("compiled-tripoli-duplicate");
     assert!(!apply(&duplicate_group).status.success());
     assert_eq!(capture_tree(&save_dir).unwrap(), final_bytes);
+    // All four forced single-cell garrisons use the existing confirmation protocol.
+    let mut accepted = Vec::new();
+    for (row, cell, count) in [(11, "A4827", 4), (13, "B5925", 4), (15, "C1014", 6)] {
+        let axis = view("axis");
+        let id = format!("setup.axis.deployment.{row}.group.location");
+        let group = axis["own"]["fixed_groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == id)
+            .unwrap();
+        assert_eq!(group["location"], cell);
+        assert_eq!(group["unit_ids"].as_array().unwrap().len(), count);
+        let command = json!({
+            "schema": "cna-local-hotseat-command/v4",
+            "operation": "fixed-opening-group-confirmation",
+            "session": axis["session_binding"].clone(),
+            "actor": "axis", "requirement_id": id,
+            "request_id": format!("garrison-{row}"),
+            "location": cell, "unit_ids": group["unit_ids"],
+        });
+        if row == 13 {
+            let before = capture_tree(&save_dir).unwrap();
+            let mut forged = command.clone();
+            forged["unit_ids"].as_array_mut().unwrap().pop();
+            assert!(!apply(&forged).status.success());
+            assert_eq!(capture_tree(&save_dir).unwrap(), before);
+            let mut wrong = command.clone();
+            wrong["location"] = json!("A0001");
+            assert!(!apply(&wrong).status.success());
+            assert_eq!(capture_tree(&save_dir).unwrap(), before);
+        }
+        assert_success(&apply(&command), "confirm full fixed garrison");
+        accepted.push((id, cell));
+    }
+    let axis = view("axis");
+    let fort_id = "setup.axis.deployment.17.unit.0.location";
+    let fort = json!({
+        "schema": "cna-local-hotseat-command/v5", "operation": "fixed-opening-unit-confirmation",
+        "session": axis["session_binding"].clone(), "actor": "axis",
+        "requirement_id": fort_id, "request_id": "confirm-fort-maddalena",
+        "location": "C3019", "location_kind": "fixed-hex",
+        "unit_ids": ["unit:it:fort-maddalenna-garrison-bn"]
+    });
+    assert_success(&apply(&fort), "confirm the fixed Fort Maddalena counter");
+    accepted.push((fort_id.to_owned(), "C3019"));
+    let final_bytes = capture_tree(&save_dir).unwrap();
     let reopened = invoke_hotseat(
         &save_dir,
         &contract_path,
@@ -7796,7 +7843,18 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
         validate_client_hotseat_view(root, &final_axis.to_string(), "axis"),
         final_axis
     );
-    assert_eq!(final_axis["session_binding"]["store_version"], 5);
+    assert_eq!(final_axis["session_binding"]["store_version"], 9);
+    let opposing = view("cw").to_string();
+    for (id, cell) in accepted {
+        assert!(
+            final_axis["own"]["requirements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["id"] == id && r["recorded_value"] == cell)
+        );
+        assert!(!opposing.contains(&id));
+    }
     assert!(
         final_axis["own"]["requirements"]
             .as_array()
@@ -10463,6 +10521,40 @@ fn remove_axis_dump_supply_group_extensions(contract: &mut Value) {
 }
 
 fn remove_tripolitania_box_extension(contract: &mut Value) {
+    if let Some(groups) = contract["fixed_groups"]["by_side"]["axis"].as_array_mut() {
+        groups.retain(|group| {
+            !matches!(
+                group["source_pointer"].as_str(),
+                Some(
+                    "/sides/axis/deployments/11"
+                        | "/sides/axis/deployments/13"
+                        | "/sides/axis/deployments/15"
+                )
+            )
+        });
+    }
+    let axis = &mut contract["side_inputs"]["axis"];
+    let requirements = axis["requirements"]
+        .as_array_mut()
+        .expect("axis requirements");
+    let count = requirements.len();
+    requirements.retain(|r| r["source_pointer"] != "/sides/axis/deployments/17");
+    if requirements.len() < count {
+        let coverage = &mut axis["coverage"];
+        let supported = coverage["supported_requirement_count"].as_u64().unwrap();
+        coverage["supported_requirement_count"] = json!(supported - 1);
+        let rows = coverage["uninterpreted_row_indexes"]
+            .as_array_mut()
+            .unwrap();
+        rows.push(json!(17));
+        rows.sort_by_key(|row| row.as_u64().unwrap());
+        let omitted = rows.len();
+        refresh_hotseat_contract_digest(axis);
+        let summary = &mut contract["coverage"]["by_side"]["axis"];
+        summary["supported_rows"] = json!(supported - 1);
+        summary["uninterpreted_rows"] = json!(omitted);
+    }
+
     if let Some(groups) = contract["fixed_groups"]["by_side"]["axis"].as_array_mut() {
         groups.retain(|group| group["location"]["kind"] != "holding-box");
     }

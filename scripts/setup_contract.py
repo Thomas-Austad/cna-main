@@ -507,6 +507,102 @@ def _fixed_single_named_place_values(
     return units[0]["unit"], hex_id
 
 
+# Exact canonical-place rows, not player-selected hex distributions.
+_GARRISON_ROWS = {
+    11: (
+        "benghazi",
+        "A4827",
+        {"formation": "it:benghazi-garrison-hex-a4827"},
+        "Printed as Benghazi (B4827); places.json has benghazi at A4827.",
+        4,
+    ),
+    13: (
+        "derna",
+        "B5925",
+        {"formation": "it:derna-garrison-hex-b5925"},
+        "Printed as Derna (B5925).",
+        4,
+    ),
+    15: (
+        "giarabub",
+        "C1014",
+        {
+            "notes": ["spelled 'Giaribub' in the scan)"],
+            "formation": "it:giariabub-oasis-complex-garrison-hex-c-1014",
+        },
+        "Printed as Giaribub (C1014).",
+        6,
+    ),
+    17: (
+        "fort-maddalena",
+        "C3019",
+        {
+            "unit": "unit:it:fort-maddalenna-garrison-bn",
+            "notes": ["spelled 'Maddelena' in the scan)"],
+        },
+        "Printed as Fort Maddelena (C3019).",
+        1,
+    ),
+}
+
+
+def _garrison_row_members(source, index, places, records):
+    """Resolve only the pinned, forced single-cell roster; never derive SP."""
+    if not places or not records or index not in _GARRISON_ROWS:
+        return None
+    place, cell, entry, note, count = _GARRISON_ROWS[index]
+    rows = source.get("sides", {}).get("axis", {}).get("deployments", [])
+    if (
+        len(rows) <= index
+        or rows[index]
+        != {"placement": {"place": place}, "units": [entry], "notes": [note]}
+        or places.get(place, (None, None))[1] != cell
+    ):
+        return None
+    members = (
+        [entry["unit"]]
+        if "unit" in entry
+        else [
+            uid
+            for uid, record in records.items()
+            if record.get("nation") == "it"
+            and record.get("formation_id") == entry["formation"].split(":", 1)[1]
+        ]
+    )
+    selected = set(members)
+    if (
+        len(selected) != count
+        or len(members) != count
+        or any(
+            uid not in records
+            or records[uid].get("nation") != "it"
+            or records[uid].get("parent") is not None
+            or records[uid].get("arrives") != "deployed"
+            or any(r.get("parent") == uid for r in records.values())
+            for uid in members
+        )
+    ):
+        return None
+
+    def strings(value):
+        if isinstance(value, dict):
+            return {ref for item in value.values() for ref in strings(item)}
+        if isinstance(value, list):
+            return {ref for item in value for ref in strings(item)}
+        return {value} if isinstance(value, str) else set()
+
+    for side, doc in source["sides"].items():
+        for other_index, other in enumerate(doc.get("deployments", [])):
+            if side == "axis" and other_index == index:
+                continue
+            refs = strings(other)
+            if selected & refs or any(
+                "it:" + records[uid]["formation_id"] in refs for uid in members
+            ):
+                return None
+    return members, cell
+
+
 def _derive_selection_contract(
     scope: SelectionScope,
     *,
@@ -591,6 +687,19 @@ def _derive_selection_contract(
                 or has_children
             ):
                 continue
+        if (
+            values is None
+            and inherited_block is None
+            and mode == "land-only"
+            and scope.scenario_id == "scenario:grazianis-offensive"
+            and scope.side == "axis"
+            and index == 17
+        ):
+            garrison = _garrison_row_members(
+                source, index, named_place_locations, oa_records
+            )
+            if garrison is not None:
+                values = garrison[0][0], garrison[1]
         if values is None and named_place_locations is not None:
             values = _fixed_single_named_place_values(row, named_place_locations)
         if values is None:
@@ -3330,6 +3439,48 @@ def _derive_hotseat_contract(
         )
         if tripoli is not None:
             groups_by_side["axis"].append(tripoli)
+        occupied = already_supported_units | {
+            uid
+            for groups in groups_by_side.values()
+            for group in groups
+            for uid in group["unit_ids"]
+        }
+        for index in (11, 13, 15):
+            garrison = _garrison_row_members(
+                source_document, index, named_place_locations, oa_records
+            )
+            if garrison is None:
+                continue
+            members, cell = garrison
+            if occupied.intersection(members):
+                continue
+            for path in ("rules/scenarios/00-reading-scenarios.md", "rulings/R-189.md"):
+                _verified_bundle_bytes(
+                    bundle_manifest, root, path, "forced garrison location"
+                )
+            if index == 11:
+                _verified_bundle_bytes(
+                    bundle_manifest,
+                    root,
+                    "rulings/R-136.md",
+                    "canonical Benghazi location",
+                )
+            groups_by_side["axis"].append(
+                {
+                    "id": f"setup.axis.deployment.{index}.group.location",
+                    "side": "axis",
+                    "unit_ids": members,
+                    "location": {"kind": "fixed-hex", "id": cell},
+                    "source_pointer": f"/sides/axis/deployments/{index}",
+                    "ignored_fields": [],
+                    "attachments": [],
+                }
+            )
+            occupied.update(members)
+        groups_by_side["axis"].sort(
+            key=lambda group: int(group["source_pointer"].rsplit("/", 1)[1])
+        )
+
     first_line_truck_splits = _derive_first_line_truck_splits(
         selection,
         source_document,
@@ -3431,7 +3582,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    prior = _legacy_hotseat_before_tripoli_group(expected)
+    before_garrisons = _legacy_hotseat_before_fixed_garrisons(expected)
+    if contract == before_garrisons:
+        return before_garrisons["contract_sha256"]
+    prior = _legacy_hotseat_before_tripoli_group(before_garrisons)
     if contract == prior:
         return prior["contract_sha256"]
     legacy_before_tripolitania = _legacy_hotseat_v10_before_tripolitania_box(prior)
@@ -3544,7 +3698,55 @@ def verify_hotseat_contract(
     )
 
 
+def _legacy_hotseat_before_fixed_garrisons(current: dict[str, Any]) -> dict[str, Any]:
+    if current.get("selection") != {
+        "scenario_id": "scenario:grazianis-offensive",
+        "mode": "land-only",
+    }:
+        return current
+    legacy = copy.deepcopy(current)
+    axis = legacy["side_inputs"]["axis"]
+    groups = legacy["fixed_groups"]["by_side"]["axis"]
+    requirements = axis["requirements"]
+    old_groups = [
+        g
+        for g in groups
+        if g["source_pointer"]
+        not in {
+            "/sides/axis/deployments/11",
+            "/sides/axis/deployments/13",
+            "/sides/axis/deployments/15",
+        }
+    ]
+    old_requirements = [
+        r for r in requirements if r["source_pointer"] != "/sides/axis/deployments/17"
+    ]
+    if old_groups == groups and old_requirements == requirements:
+        return current
+    legacy["fixed_groups"]["by_side"]["axis"] = old_groups
+    if len(old_requirements) != len(requirements):
+        axis["requirements"] = old_requirements
+        coverage = axis["coverage"]
+        coverage["supported_requirement_count"] -= 1
+        coverage["uninterpreted_row_indexes"] = sorted(
+            [*coverage["uninterpreted_row_indexes"], 17]
+        )
+        axis.pop("contract_sha256")
+        axis["contract_sha256"] = content_bundle._sha256(
+            content_bundle._canonical_json(axis)
+        )
+        summary = legacy["coverage"]["by_side"]["axis"]
+        summary["supported_rows"] -= 1
+        summary["uninterpreted_rows"] += 1
+    legacy.pop("contract_sha256")
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
 def _legacy_hotseat_before_tripoli_group(current: dict[str, Any]) -> dict[str, Any]:
+    current = _legacy_hotseat_before_fixed_garrisons(current)
     groups = current.get("fixed_groups", {}).get("by_side", {}).get("axis", [])
     if not any(
         g.get("source_pointer") == "/sides/axis/deployments/24"
@@ -7445,8 +7647,13 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
-            legacy_before_tripoli = _legacy_hotseat_before_tripoli_group(computed)
-            if submitted == legacy_before_tripoli:
+            before_garrisons = _legacy_hotseat_before_fixed_garrisons(computed)
+            legacy_before_tripoli = _legacy_hotseat_before_tripoli_group(
+                before_garrisons
+            )
+            if submitted == before_garrisons:
+                verified = before_garrisons
+            elif submitted == legacy_before_tripoli:
                 verified = legacy_before_tripoli
             elif submitted != computed:
                 legacy_before_tripolitania = (

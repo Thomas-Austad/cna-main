@@ -2468,7 +2468,7 @@ def test_hotseat_initial_supply_v5_resolves_fixed_axis_cities_tripoli_box_and_c0
                 assert supply["source_group_count"] == row["count"]
                 assert supply["source_group_index"] == group_index
 
-    legacy_v4 = copy.deepcopy(contract)
+    legacy_v4 = setup_contract._legacy_hotseat_before_fixed_garrisons(contract)
     legacy_v4["fixed_groups"]["by_side"]["axis"] = [
         group
         for group in legacy_v4["fixed_groups"]["by_side"]["axis"]
@@ -3376,7 +3376,12 @@ def test_tripoli_group_is_exact_source_bound_roster(tmp_path: Path) -> None:
     assert "tripoli" not in setup_contract._hotseat_fixed_hex_ids(contract)
     prior = setup_contract._legacy_hotseat_before_tripoli_group(contract)
     assert len(prior["fixed_groups"]["by_side"]["axis"]) == 5
-    assert prior["side_inputs"] == contract["side_inputs"]
+    assert (
+        prior["side_inputs"]
+        == setup_contract._legacy_hotseat_before_fixed_garrisons(contract)[
+            "side_inputs"
+        ]
+    )
     assert not contract["coverage"]["start_eligible"]
     path = tmp_path / "prior-tripolitania-contract.json"
     path.write_text(json.dumps(prior), encoding="utf-8")
@@ -3405,3 +3410,35 @@ def test_tripoli_group_is_exact_source_bound_roster(tmp_path: Path) -> None:
     )
     path.write_text(json.dumps(altered), encoding="utf-8")
     assert setup_contract.main(args) == 1
+
+
+def test_fixed_garrisons_complete_roster():
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    contract, _ = setup_contract._produce_hotseat_from_project(selection)
+    groups = {
+        g["source_pointer"]: g for g in contract["fixed_groups"]["by_side"]["axis"]
+    }
+    for index, cell, count in [(11, "A4827", 4), (13, "B5925", 4), (15, "C1014", 6)]:
+        group = groups[f"/sides/axis/deployments/{index}"]
+        assert group["location"] == {"kind": "fixed-hex", "id": cell}
+        assert len(set(group["unit_ids"])) == count
+    fort = next(
+        r
+        for r in contract["side_inputs"]["axis"]["requirements"]
+        if r["source_pointer"] == "/sides/axis/deployments/17"
+    )
+    assert fort["unit_id"] == "unit:it:fort-maddalenna-garrison-bn"
+    assert fort["location"] == {"kind": "fixed-hex", "id": "C3019"}
+    assert not contract["coverage"]["start_eligible"]
+    prior = setup_contract._legacy_hotseat_before_fixed_garrisons(contract)
+    assert all(
+        g["source_pointer"]
+        not in {
+            "/sides/axis/deployments/11",
+            "/sides/axis/deployments/13",
+            "/sides/axis/deployments/15",
+        }
+        for g in prior["fixed_groups"]["by_side"]["axis"]
+    )
