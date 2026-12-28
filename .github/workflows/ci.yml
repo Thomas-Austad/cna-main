@@ -50,7 +50,7 @@ jobs:
       - name: Fetch exact pre-opening-TOE producer for compatibility
         run: git fetch --no-tags --depth=1 origin e15a3d99f64d0016f693a25e6576952dc1552bfe
       - name: Fetch exact pre-TOE-refinement producer for compatibility
-        run: git fetch --no-tags --depth=1 origin f8530fed0ba5575ec78ff17df61011397c98d982 09db4004314858494ecbbd226037f7eb9690765d 87e59af2bb69481d6335fd71c06e29e874c8e6bd 8b6b0a67dabd9f7298784ee20055679691ee86b8 e07d84845ae3d68991789d408ac0ad0df4b07f3d
+        run: git fetch --no-tags --depth=1 origin f8530fed0ba5575ec78ff17df61011397c98d982 09db4004314858494ecbbd226037f7eb9690765d 87e59af2bb69481d6335fd71c06e29e874c8e6bd 8b6b0a67dabd9f7298784ee20055679691ee86b8 e07d84845ae3d68991789d408ac0ad0df4b07f3d 5f7363786353354687c4f4c649c43a45e054484d
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

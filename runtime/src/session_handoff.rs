@@ -374,6 +374,18 @@ impl SessionPolicy {
                 }
             }
         }
+        if let Some(pool) = contract.document().get("opening_completion") {
+            for side in ["axis", "cw"] {
+                for key in ["cargo", "repair"] {
+                    let r = &pool["by_side"][side][key];
+                    requirements.push(SetupRequirement::new(
+                        SessionToken::new(r["id"].as_str().unwrap())?,
+                        SessionToken::new(side)?,
+                        vec![SessionToken::new(r["value"].as_str().unwrap())?],
+                    ));
+                }
+            }
+        }
         let first_choice_side = contract
             .opening_initiative()
             .map(|initiative| SessionToken::new(initiative.holder_side.clone()))
@@ -1171,6 +1183,8 @@ pub struct LocalHotseatOwnState {
     pub remaining_motorisation_distributions: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unattached_motorisation_pools: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opening_completion: Option<Value>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -1617,6 +1631,23 @@ impl SessionState {
     }
 
     /// Only returns a source-bound attachment after a durable confirmation.
+    pub fn confirmed_no_extra_opening_cargo(&self, side: &str) -> bool {
+        let id = format!("setup.{side}.opening.no-extra-cargo");
+        completion_choice(&self.policy, &id).is_some()
+            && self
+                .records
+                .get(&SessionToken::new(id).expect("source side"))
+                .is_some_and(|r| r.actor.as_str() == side && r.value.as_str() == "no-extra-cargo")
+    }
+
+    pub fn confirmed_opening_repair_facilities(&self, side: &str) -> Option<&Value> {
+        let id = format!("setup.{side}.opening.repair-facilities");
+        let (_, _, row) = completion_choice(&self.policy, &id)?;
+        let record = self.records.get(&SessionToken::new(id).ok()?)?;
+        (record.actor.as_str() == side && record.value.as_str() == "confirm-source-facilities")
+            .then_some(&row["facilities"])
+    }
+
     pub fn confirmed_unattached_motorisation(&self, id: &str) -> Option<Vec<Value>> {
         let (_, row) = unattached_motorisation(&self.policy, id)?;
         unattached_allocation(
@@ -2092,6 +2123,23 @@ impl SessionState {
             .groups()
             .iter()
             .any(|group| group.location_kind() == "holding-box");
+        let authoritative_unit_count = initial_units.len();
+        let regular_supply_count = initial_supplies
+            .iter()
+            .filter(|r| r.kind == "regular-supply-unit")
+            .count();
+        let confirmed_dummy_count: u32 = contract
+            .opening_dummy_supply_groups()
+            .iter()
+            .filter(|r| {
+                r.owner == viewer_side.as_str()
+                    && self
+                        .records
+                        .keys()
+                        .any(|id| id.as_str() == r.requirement_id)
+            })
+            .map(|r| r.count)
+            .sum();
         let own = LocalHotseatOwnState {
             required: own_requirements.len(),
             recorded: recorded_count(&own_requirements),
@@ -2480,6 +2528,28 @@ impl SessionState {
                     })
                     .collect()
             }),
+            opening_completion: contract.document().get("opening_completion").map(|pool|{
+                let mut row=pool["by_side"][viewer_side.as_str()].clone();
+                row["cargo"]["confirmed"]=serde_json::json!(self.confirmed_no_extra_opening_cargo(viewer_side.as_str()));
+                row["repair"]["confirmed"]=serde_json::json!(self.confirmed_opening_repair_facilities(viewer_side.as_str()).is_some());
+                let missing=own_requirements.iter().filter(|r|!self.records.contains_key(&r.id)).map(|r|r.id.as_str()).collect::<Vec<_>>();
+                let reserve_pending=contract.conditional_opening_reserve_candidates().iter().filter(|r|r.owner==viewer_side.as_str() && !self.records.keys().any(|id|id.as_str()==r.candidate_id)).map(|r|r.candidate_id.as_str()).collect::<Vec<_>>();
+                let recorded_rows=row["deployment_rows"].as_array().unwrap().iter().filter(|r|r["requirements"].as_array().unwrap().iter().all(|id|self.records.keys().any(|record|id==record.as_str()))).count();
+                let axis=viewer_side.as_str()=="axis";
+                row["actual_state"]=serde_json::json!({
+                    "authoritative_unit_count":authoritative_unit_count,
+                    "expected_regular_supply_count":if axis {22}else{15},
+                    "recorded_regular_supply_count":regular_supply_count,
+                    "expected_dummy_count":if axis {6}else{3},
+                    "confirmed_dummy_count":confirmed_dummy_count,
+                    "unresolved_supply_rows":if axis {serde_json::json!([{"source_pointer":"/abstractions/air_and_logistics/replaces/axis/supply/3","location":"B5925","count":1,"fuel_points":10,"ammo_points":null,"reason":"printed-dash-unresolved"}])}else{serde_json::json!([])}
+                });
+                row["recorded_deployment_rows"]=serde_json::json!(recorded_rows);
+                row["required_records"]=serde_json::json!(own_requirements.len());
+                row["missing_records"]=serde_json::json!(missing);
+                row["reserve_pending"]=serde_json::json!(reserve_pending);
+                row
+            }),
             unattached_motorisation_pools: contract.document().get("unattached_motorisation_pools").map(|pool|{
                 serde_json::json!({"air_facility_exclusion":pool["air_facility_exclusions"][viewer_side.as_str()],
                     "pools":pool["by_side"][viewer_side.as_str()].as_array().unwrap().iter().map(|row|{
@@ -2589,7 +2659,9 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract
+                if contract.document().get("opening_completion").is_some() {
+                    "cna-local-hotseat-view/v31"
+                } else if contract
                     .document()
                     .get("unattached_motorisation_pools")
                     .is_some()
@@ -2825,6 +2897,16 @@ pub fn apply_setup_record(
     {
         return Err(SessionCommandError::Rejected("unattached motorisation requires owner, legal distinct locations and exact conserved points".to_owned()));
     }
+    if let Some(ready) = completion_choice_ready(
+        store.store().state(),
+        policy,
+        requirement.as_str(),
+        actor.as_str(),
+        value.as_str(),
+    ) && (!ready || store.store().state().records.contains_key(&requirement))
+    {
+        return Err(SessionCommandError::Rejected("opening completion choice requires correct owner, exact value, prior motorisation where applicable, and no duplicate".to_owned()));
+    }
     let mut events = vec![setup_record_event(
         actor.clone(),
         requirement.clone(),
@@ -3007,6 +3089,40 @@ fn transact_session(
             |state| validate_session_state(state, policy, &machine),
         )
         .map_err(SessionCommandError::Durable)
+}
+
+fn completion_choice<'a>(
+    policy: &'a SessionPolicy,
+    id: &str,
+) -> Option<(&'static str, &'static str, &'a Value)> {
+    let pool = policy.setup_contract.as_ref()?.get("opening_completion")?;
+    ["axis", "cw"].into_iter().find_map(|side| {
+        ["cargo", "repair"].into_iter().find_map(|key| {
+            let row = &pool["by_side"][side][key];
+            (row["id"] == id).then_some((side, key, row))
+        })
+    })
+}
+
+fn completion_choice_ready(
+    state: &SessionState,
+    policy: &SessionPolicy,
+    id: &str,
+    actor: &str,
+    value: &str,
+) -> Option<bool> {
+    let (side, key, row) = completion_choice(policy, id)?;
+    Some(
+        actor == side
+            && row["value"] == value
+            && (key == "repair"
+                || row["prerequisites"].as_array().unwrap().iter().all(|p| {
+                    state
+                        .records
+                        .iter()
+                        .any(|(id, r)| p == id.as_str() && r.actor.as_str() == side)
+                })),
+    )
 }
 
 fn unattached_motorisation<'a>(
@@ -3357,6 +3473,16 @@ fn reduce_session_event(
                     "motorisation distribution violates prerequisites or priority".to_owned(),
                 );
             }
+            if completion_choice_ready(
+                state,
+                policy,
+                payload.requirement.as_str(),
+                payload.actor.as_str(),
+                payload.value.as_str(),
+            ) == Some(false)
+            {
+                return Err("opening completion choice is not ready".to_owned());
+            }
             if let Some((group_requirement_id, group_location)) =
                 first_line_truck_split_prerequisite(policy, payload.requirement.as_str())?
             {
@@ -3621,6 +3747,18 @@ fn validate_session_state(
         ) == Some(false)
         {
             return Err("motorisation distribution violates prerequisites or priority".to_owned());
+        }
+    }
+    for (id, r) in &state.records {
+        if completion_choice_ready(
+            state,
+            policy,
+            id.as_str(),
+            r.actor.as_str(),
+            r.value.as_str(),
+        ) == Some(false)
+        {
+            return Err("opening completion choice is not ready".to_owned());
         }
     }
     validate_free_capacity(state, policy)?;
@@ -5222,6 +5360,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("unattached_motorisation_pools") {
         harbor_keys.push("unattached_motorisation_pools");
     }
+    if object.contains_key("opening_completion") {
+        harbor_keys.push("opening_completion");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -5312,6 +5453,7 @@ fn validate_hotseat_setup_contract(
             mode,
         )
         || !crate::source_setup_contract::valid_unattached_motorisation(contract, scenario_id, mode)
+        || !crate::source_setup_contract::valid_opening_completion(contract, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -6626,6 +6768,38 @@ fn validate_hotseat_setup_contract(
                     .is_some()
                 {
                     return Err("duplicate unattached motorisation pool".to_owned());
+                }
+            }
+        }
+    }
+    if let Some(pool) = contract.get("opening_completion") {
+        for side in ["axis", "cw"] {
+            let row = &pool["by_side"][side];
+            for d in row["deployment_rows"].as_array().unwrap() {
+                if !d["requirements"].as_array().unwrap().iter().all(|id| {
+                    expected_policy
+                        .contains_key(&(id.as_str().unwrap().to_owned(), side.to_owned()))
+                }) {
+                    return Err("opening census has unknown placement requirement".to_owned());
+                }
+            }
+            for id in row["cargo"]["prerequisites"].as_array().unwrap() {
+                if !expected_policy
+                    .contains_key(&(id.as_str().unwrap().to_owned(), side.to_owned()))
+                {
+                    return Err("cargo prerequisite not verified".to_owned());
+                }
+            }
+            for key in ["cargo", "repair"] {
+                let r = &row[key];
+                if expected_policy
+                    .insert(
+                        (r["id"].as_str().unwrap().to_owned(), side.to_owned()),
+                        vec![r["value"].as_str().unwrap().to_owned()],
+                    )
+                    .is_some()
+                {
+                    return Err("duplicate completion requirement".to_owned());
                 }
             }
         }

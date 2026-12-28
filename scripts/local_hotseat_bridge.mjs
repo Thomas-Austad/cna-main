@@ -22,6 +22,7 @@ const allowedOperations = new Set([
   "opening-motorisation-confirmation",
   "opening-motorisation-distribution",
   "unattached-motorisation-placement",
+  "opening-completion-confirmation",
   "first-line-truck-split",
   "first-line-truck-splits",
   "player-supply-group-location",

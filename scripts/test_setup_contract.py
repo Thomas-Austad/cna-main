@@ -3964,3 +3964,18 @@ def test_unattached_motorisation_actual_predecessor(tmp_path):
     assert (
         setup_contract._legacy_hotseat_before_unattached_motorisation(current) == prior
     )
+
+
+def test_opening_completion_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    by_side = current["opening_completion"]["by_side"]
+    assert [len(by_side[s]["deployment_rows"]) for s in ("axis", "cw")] == [26, 16]
+    assert [len(by_side[s]["unresolved_toe"]) for s in ("axis", "cw")] == [26, 10]
+    assert [len(by_side[s]["repair"]["facilities"]) for s in ("axis", "cw")] == [3, 8]
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "5f7363786353354687c4f4c649c43a45e054484d"
+    )
+    assert setup_contract._legacy_hotseat_before_opening_completion(current) == prior

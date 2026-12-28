@@ -5539,6 +5539,10 @@ def _derive_hotseat_contract(
         body["unattached_motorisation_pools"] = _derive_unattached_motorisation(
             source_document, bundle_manifest, root, body
         )
+    if "unattached_motorisation_pools" in body:
+        body["opening_completion"] = _derive_opening_completion(
+            source_document, bundle_manifest, root, body
+        )
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
@@ -6192,7 +6196,174 @@ def _derive_unattached_motorisation(source, bundle, root, body):
     }
 
 
+def _derive_opening_completion(source, bundle, root, body):
+    """Source-bounded completion evidence; not authority to Start."""
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/map/places.json",
+        "data/map/hexes.json",
+        "rules/scenarios/00-reading-scenarios.md",
+        "rules/scenarios/10-the-italians.md",
+        "rules/80-engineering.md",
+        "rules/95-abstract-logistics-and-air.md",
+        "rulings/R-098.md",
+        "rulings/R-099.md",
+        "rulings/R-097.md",
+    ]
+    verified = {
+        p: _verified_bundle_bytes(bundle, root, p, "opening completion") for p in paths
+    }
+    pins = [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths]
+    places = {
+        p["id"]: p
+        for p in _strict_json_bytes(verified[paths[1]][0], paths[1])["places"]
+    }
+    cells = {
+        c["id"]: c for c in _strict_json_bytes(verified[paths[2]][0], paths[2])["hexes"]
+    }
+    by_side = {}
+    for side, count in [("axis", 26), ("cw", 16)]:
+        rows = source["sides"][side]["deployments"]
+        if len(rows) != count:
+            raise SetupContractError("opening deployment row census differs")
+        original = body["opening_toe"]["by_side"][side]
+        evidence = {r["unit_id"]: r for r in original}
+        if len(evidence) != len(original):
+            raise SetupContractError("duplicate opening counter")
+        for r in body["opening_toe_refinements"]["by_side"][side]:
+            evidence[r["unit_id"]] = r
+        deployment = []
+        for i in range(count):
+            prefix = f"setup.{side}.deployment.{i}."
+            matches = [
+                r for r in evidence.values() if r["requirement_id"].startswith(prefix)
+            ]
+            reqs = sorted({r["requirement_id"] for r in matches})
+            if side == "cw" and i == 15:
+                marker = body["alexandria_opening_placements"]["marker"]
+                if matches or marker["id"] != prefix + "alexandria-marker-location":
+                    raise SetupContractError("loose marker source census differs")
+                reqs = [marker["id"]]
+            if not reqs:
+                raise SetupContractError("unmodeled deployment row")
+            deployment.append(
+                {"row": i, "requirements": reqs, "counter_count": len(matches)}
+            )
+        unresolved = [
+            {"unit_id": uid, "reason": r["unresolved_reason"]}
+            for uid, r in sorted(evidence.items())
+            if r["current_toe_points"] is None
+        ]
+        if len(evidence) != (217 if side == "axis" else 68) or len(unresolved) != (
+            26 if side == "axis" else 10
+        ):
+            raise SetupContractError("opening counter/TOE census differs")
+        cargo_prereqs = [
+            r["requirement_id"]
+            for r in body["first_line_truck_splits"]["allocations"]
+            if r["side"] == side
+        ]
+        for key in (
+            "opening_motorisation",
+            "opening_motorisation_distributions",
+            "remaining_motorisation_distributions",
+            "unattached_motorisation_pools",
+        ):
+            cargo_prereqs.extend(r["id"] for r in body[key]["by_side"][side])
+        if len(cargo_prereqs) != len(set(cargo_prereqs)):
+            raise SetupContractError("overlapping cargo prerequisites")
+        repair_rows = source["sides"][side]["repair"]
+        if side == "axis":
+            expected = [
+                {"placement": {"box": "tripoli"}, "kind": "major"},
+                {"placement": {"place": "tobruk"}, "kind": "temporary"},
+                {"placement": {"place": "benghazi"}, "kind": "temporary"},
+            ]
+            facilities = [
+                {"location": "tripoli", "location_kind": "box", "kind": "major"},
+                {
+                    "location": places["tobruk"]["hex"],
+                    "location_kind": "hex",
+                    "kind": "temporary",
+                },
+                {
+                    "location": places["benghazi"]["hex"],
+                    "location_kind": "hex",
+                    "kind": "temporary",
+                },
+            ]
+        else:
+            expected = [
+                {"placement": {"hexes": ["E3613", "E3714"]}, "kind": "major"},
+                {"placement": {"place": "mersa-matruh"}, "kind": "temporary"},
+            ]
+            # R-098 explicitly includes every Cairo and Alexandria major city hex.
+            cities = places["cairo"]["hexes"] + ["E3613", "E3714"]
+            if len(cities) != 7 or any(
+                cells[c]["settlement"] != "major-city" for c in cities
+            ):
+                raise SetupContractError("repair city geography differs")
+            facilities = [
+                {"location": c, "location_kind": "hex", "kind": "major"} for c in cities
+            ] + [
+                {
+                    "location": places["mersa-matruh"]["hex"],
+                    "location_kind": "hex",
+                    "kind": "temporary",
+                }
+            ]
+        if repair_rows != expected:
+            raise SetupContractError("repair source rows differ")
+        if any(
+            f["location_kind"] == "hex"
+            and (f["location"] not in cells or cells[f["location"]]["terrain"] == "sea")
+            for f in facilities
+        ):
+            raise SetupContractError("invalid repair facility cells")
+        blockers = [
+            "authoritative-unit-and-active-organisation-state",
+            "first-turn-source-session-transition",
+        ]
+        if unresolved:
+            blockers.append("unverified-opening-toe")
+        if side == "axis":
+            blockers.append("initial-september-convoy-plan-60.37-r097")
+        by_side[side] = {
+            "deployment_rows": deployment,
+            "counter_count": len(evidence),
+            "unresolved_toe": unresolved,
+            "cargo": {
+                "id": f"setup.{side}.opening.no-extra-cargo",
+                "prerequisites": sorted(cargo_prereqs),
+                "value": "no-extra-cargo",
+            },
+            "repair": {
+                "id": f"setup.{side}.opening.repair-facilities",
+                "value": "confirm-source-facilities",
+                "facilities": facilities,
+            },
+            "source_blockers": blockers,
+        }
+    return {
+        "schema_version": 1,
+        "kind": "source-bound-opening-completion-evidence",
+        "by_side": by_side,
+        "sources": pins,
+    }
+
+
+def _legacy_hotseat_before_opening_completion(current):
+    if "opening_completion" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("opening_completion")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_unattached_motorisation(current):
+    current = _legacy_hotseat_before_opening_completion(current)
     if "unattached_motorisation_pools" not in current:
         return current
     old = copy.deepcopy(current)
@@ -6332,6 +6503,9 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    before_completion = _legacy_hotseat_before_opening_completion(expected)
+    if contract == before_completion:
+        return before_completion["contract_sha256"]
     before_unattached = _legacy_hotseat_before_unattached_motorisation(expected)
     if contract == before_unattached:
         return before_unattached["contract_sha256"]
@@ -10539,7 +10713,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             before_remaining = _legacy_hotseat_before_remaining_distributions(computed)
             before_unattached = _legacy_hotseat_before_unattached_motorisation(computed)
-            if submitted == before_unattached:
+            before_completion = _legacy_hotseat_before_opening_completion(computed)
+            if submitted == before_completion:
+                verified = before_completion
+            elif submitted == before_unattached:
                 verified = before_unattached
             elif submitted == before_remaining:
                 verified = before_remaining
