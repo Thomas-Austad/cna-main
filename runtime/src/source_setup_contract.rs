@@ -1351,6 +1351,8 @@ struct HotseatContractDocument {
     alexandria_opening_placements: Option<Value>,
     #[serde(default)]
     supplemental_fixed_rosters: Option<Value>,
+    #[serde(default)]
+    opening_toe: Option<Value>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1486,6 +1488,102 @@ pub(crate) fn valid_supplemental_fixed_rosters(
                     == Some(
                         "sha256:66420ab382ca9558a82d225977bbd328cf31a4b35ddc0262048941759ac79dbc",
                     )
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpeningToeBasis {
+    OaNMarkEqualsMaximum,
+    OaUnderstrengthMark,
+    OaExplicitToeLines,
+    Unresolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpeningToeUnresolvedReason {
+    SpecialUnit,
+    OaArrivalNotDeployed,
+    HeadquartersStrengthSeparate,
+    NonnumericOrNonpositiveMaximum,
+    SourceUncertain,
+    MarkExceedsMaximum,
+    UnsupportedOrConflictingMark,
+    NoCurrentStrengthEvidence,
+    UnverifiedWeaponLines,
+    WeaponTotalExceedsMaximum,
+    DuplicateWeaponLines,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpeningToeWeaponStatus {
+    Verified,
+    NotDerived,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpeningToeWeaponPoints {
+    pub weapon_id: String,
+    pub points: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpeningToeEvidence {
+    pub unit_id: String,
+    pub requirement_id: String,
+    pub oa_pointer: String,
+    pub id_code: Option<String>,
+    pub printed_maximum_toe: Value,
+    pub printed_toe_mark: Option<String>,
+    pub current_toe_points: Option<u64>,
+    pub basis: OpeningToeBasis,
+    pub unresolved_reason: Option<OpeningToeUnresolvedReason>,
+    pub weapon_system_points: Vec<OpeningToeWeaponPoints>,
+    pub weapon_system_points_status: OpeningToeWeaponStatus,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpeningToePool {
+    schema_version: u64,
+    kind: String,
+    by_side: BTreeMap<String, Vec<OpeningToeEvidence>>,
+    sources: Vec<OpeningToeSource>,
+}
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpeningToeSource {
+    path: String,
+    sha256: String,
+}
+
+pub(crate) fn valid_opening_toe(document: &Value, scenario: &str, mode: &str) -> bool {
+    match document.get("opening_toe") {
+        None => true,
+        Some(pool) => {
+            scenario == "scenario:grazianis-offensive"
+                && mode == "land-only"
+                && document.get("supplemental_fixed_rosters").is_some()
+                && canonical_state_hash(pool).ok().as_deref()
+                    == Some(
+                        "sha256:bf97f4fd76c38c7f54145a1ccda1724d16656f2cd21a230add1f3382135c6cbd",
+                    )
+                && serde_json::from_value::<OpeningToePool>(pool.clone()).is_ok_and(|p| {
+                    p.schema_version == 1
+                        && p.kind == "source-verified-opening-toe-by-placement"
+                        && p.by_side.len() == 2
+                        && p.by_side.get("axis").is_some_and(|v| v.len() == 217)
+                        && p.by_side.get("cw").is_some_and(|v| v.len() == 68)
+                        && p.sources.len() == 7
+                        && p.sources
+                            .iter()
+                            .all(|s| !s.path.is_empty() && s.sha256.len() == 64)
+                })
         }
     }
 }
@@ -4018,6 +4116,7 @@ fn validate_hotseat_contract_document(
         || !valid_cairo_opening_placements(&document, scenario_id, mode)
         || !valid_alexandria_opening_placements(&document, scenario_id, mode)
         || !valid_supplemental_fixed_rosters(&document, scenario_id, mode)
+        || !valid_opening_toe(&document, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -4027,6 +4126,7 @@ fn validate_hotseat_contract_document(
     let _cairo = parsed.cairo_opening_placements;
     let _alexandria = parsed.alexandria_opening_placements;
     let _rosters = parsed.supplemental_fixed_rosters;
+    let _toe = parsed.opening_toe;
     if !valid_opening_harbor_extension(&document, scenario_id, mode) {
         return Err(
             "opening harbor and el Grein do not match the source-bound extension".to_owned(),

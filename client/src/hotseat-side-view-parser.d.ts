@@ -12,6 +12,7 @@ type HotseatSideViewBase = {
   start_eligible: false;
   own: {
     axis_free_placements?: {schema_version: number; kind: string; requirements: Array<{id:string;unit_id:string;source_pointer:string}>; cell_limits: Record<string,number>; sources: Array<{path:string;sha256:string}>} | null;
+    opening_toe?: Array<{unit_id:string;requirement_id:string;oa_pointer:string;id_code:string|null;printed_maximum_toe:number|string|null;printed_toe_mark:string|null;current_toe_points:number|null;basis:string;unresolved_reason:string|null;weapon_system_points:Array<{weapon_id:string;points:number}>;weapon_system_points_status:string;recorded_location:string|null;confirmed_current_toe_points:number|null}>;
     supplemental_fixed_rosters?: Array<{id:string;base_requirement_id:string;base_unit_ids:string[];location:string;source_pointer:string;members:Array<{unit_id:string;nominal_parent:string}>}>;
     alexandria_opening_placements?: {schema_version:number;kind:string;cell_limits:Record<string,number>;group:{id:string;source_pointer:string;members:Array<{unit_id:string;nominal_parent:string|null}>;locations:string[];conservative_sp_ceiling:number};marker:{id:string;source_pointer:string;kind:string;contents:Array<{weapon_id:string;toe_points:number}>;locations:string[];conservative_sp_ceiling:number};sources:Array<{path:string;sha256:string}>}|null;
     cairo_opening_placements?: {schema_version:number;kind:string;cell_limits:Record<string,number>;groups:Array<{id:string;source_pointer:string;members:Array<{unit_id:string;nominal_parent:string|null}>;locations:string[];conservative_sp_ceiling:number;source_status:string|null}>;sources:Array<{path:string;sha256:string}>}|null;
@@ -441,7 +442,7 @@ export type HotseatSideView =
       };
     })
   | (HotseatSideViewBase & {
-      schema: "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15" | "cna-local-hotseat-view/v16" | "cna-local-hotseat-view/v17" | "cna-local-hotseat-view/v18" | "cna-local-hotseat-view/v19" | "cna-local-hotseat-view/v20" | "cna-local-hotseat-view/v21" | "cna-local-hotseat-view/v22" | "cna-local-hotseat-view/v23" | "cna-local-hotseat-view/v24";
+      schema: "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15" | "cna-local-hotseat-view/v16" | "cna-local-hotseat-view/v17" | "cna-local-hotseat-view/v18" | "cna-local-hotseat-view/v19" | "cna-local-hotseat-view/v20" | "cna-local-hotseat-view/v21" | "cna-local-hotseat-view/v22" | "cna-local-hotseat-view/v23" | "cna-local-hotseat-view/v24" | "cna-local-hotseat-view/v25";
       session_binding: HotseatSessionBinding;
       own: HotseatSideViewBase["own"] & {
         fixed_groups: Array<{

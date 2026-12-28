@@ -4294,6 +4294,190 @@ def _derive_supplemental_fixed_rosters(selection, source, bundle, root, body):
     }
 
 
+def _derive_opening_toe(selection, bundle, root, body, oa_records):
+    """Pin current TOE evidence to existing placeable unit requirements."""
+    if (
+        selection.scenario_id != "scenario:grazianis-offensive"
+        or selection.mode != "land-only"
+    ):
+        return None
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/oa/it.json",
+        "data/oa/cw.json",
+        "data/tables/unit-characteristics.json",
+        "data/tables/weapon-systems.json",
+        "rules/10-units-and-state.md",
+        "EXTRACTION.md",
+    ]
+    verified = {
+        p: _verified_bundle_bytes(bundle, root, p, "opening TOE evidence")
+        for p in paths
+    }
+    oa_docs = {
+        nation: _strict_json_bytes(verified[path][0], path)
+        for nation, path in [("it", paths[1]), ("cw", paths[2])]
+    }
+    if (
+        not all(
+            any("toe_mark N means the maximum TOE" in note for note in doc["notes"])
+            for doc in oa_docs.values()
+        )
+        or not any(
+            "'U@x' = understrength at x TOE points" in note
+            for note in oa_docs["it"]["notes"]
+        )
+        or "U@n" not in verified["EXTRACTION.md"][0].decode("utf-8")
+    ):
+        raise SetupContractError("OA TOE mark conventions differ")
+    pointers = {
+        u["id"]: f"/formations/{fi}/units/{ui}"
+        for doc in oa_docs.values()
+        for fi, f in enumerate(doc["formations"])
+        for ui, u in enumerate(f["units"])
+    }
+    by_side = {"axis": [], "cw": []}
+    seen = set()
+
+    def add(side, requirement, units):
+        for uid in units:
+            if uid in seen:
+                raise SetupContractError("Opening TOE unit repeats placement")
+            seen.add(uid)
+            record = oa_records[uid]
+            payload = record["payload"]
+            characteristics = record.get("characteristics") or {}
+            maximum = characteristics.get("max_toe")
+            mark = payload.get("toe_mark")
+            lines = payload.get("toe")
+            refs = record.get("weapon_refs")
+            current = None
+            weapons = []
+            basis = "unresolved"
+            reason = None
+            notes = [note.lower() for note in payload.get("notes", [])]
+            if record.get("special_kind") is not None:
+                reason = "special-unit"
+            elif payload.get("arrives") != "deployed":
+                reason = "oa-arrival-not-deployed"
+            elif characteristics.get("equivalent") == "hq":
+                reason = "headquarters-strength-separate"
+            elif (
+                not isinstance(maximum, int) or isinstance(maximum, bool) or maximum < 1
+            ):
+                reason = "nonnumeric-or-nonpositive-maximum"
+            elif any(
+                "uncertain" in note
+                and (
+                    "id code" in note
+                    or "toe" in note
+                    or "strength" in note
+                    or "arrives" in note
+                )
+                for note in notes
+            ):
+                reason = "source-uncertain"
+            elif mark == "N" and lines == []:
+                current = maximum
+                basis = "oa-n-mark-equals-maximum"
+            elif (
+                isinstance(mark, str)
+                and re.fullmatch(r"U@[1-9][0-9]*", mark)
+                and lines == []
+            ):
+                value = int(mark[2:])
+                if value <= maximum:
+                    current = value
+                    basis = "oa-understrength-mark"
+                else:
+                    reason = "mark-exceeds-maximum"
+            elif mark is not None:
+                reason = "unsupported-or-conflicting-mark"
+            elif not lines:
+                reason = "no-current-strength-evidence"
+            elif (
+                not isinstance(lines, list)
+                or not isinstance(refs, list)
+                or len(lines) != len(refs)
+            ) or any(
+                not isinstance(line, dict)
+                or set(line) != {"weapon", "points"}
+                or not isinstance(line["points"], int)
+                or isinstance(line["points"], bool)
+                or line["points"] < 1
+                or not isinstance(ref, dict)
+                or ref.get("source_name") != line["weapon"]
+                or ref.get("points") != line["points"]
+                or ref.get("disposition") != "resolved"
+                or not isinstance(ref.get("weapon_id"), str)
+                for line, ref in zip(lines, refs, strict=True)
+            ):
+                reason = "unverified-weapon-lines"
+            elif sum(line["points"] for line in lines) > maximum:
+                reason = "weapon-total-exceeds-maximum"
+            else:
+                current = sum(line["points"] for line in lines)
+                basis = "oa-explicit-toe-lines"
+                weapons = [
+                    {"weapon_id": ref["weapon_id"], "points": ref["points"]}
+                    for ref in refs
+                ]
+                if len({w["weapon_id"] for w in weapons}) != len(weapons):
+                    current = None
+                    weapons = []
+                    basis = "unresolved"
+                    reason = "duplicate-weapon-lines"
+            by_side[side].append(
+                {
+                    "unit_id": uid,
+                    "requirement_id": requirement,
+                    "oa_pointer": pointers[uid],
+                    "id_code": payload.get("id_code"),
+                    "printed_maximum_toe": maximum,
+                    "printed_toe_mark": mark,
+                    "current_toe_points": current,
+                    "basis": basis,
+                    "unresolved_reason": reason,
+                    "weapon_system_points": weapons,
+                    "weapon_system_points_status": "verified"
+                    if weapons
+                    else "not-derived",
+                }
+            )
+
+    for side in ("axis", "cw"):
+        for r in body["side_inputs"][side]["requirements"]:
+            add(side, r["id"], [r["unit_id"]])
+        for g in body["fixed_groups"]["by_side"][side]:
+            add(side, g["id"], g["unit_ids"])
+        for r in body[f"{side}_free_placements"]["requirements"]:
+            add(side, r["id"], [r["unit_id"]])
+        for g in body["supplemental_fixed_rosters"]["by_side"][side]:
+            add(side, g["id"], [m["unit_id"] for m in g["members"]])
+    for side, groups in [
+        ("axis", [body["saharan_opening_placement"]]),
+        (
+            "cw",
+            [
+                *body["cairo_opening_placements"]["groups"],
+                body["alexandria_opening_placements"]["group"],
+            ],
+        ),
+    ]:
+        for g in groups:
+            add(side, g["id"], [m["unit_id"] for m in g["members"]])
+    if len(seen) != 285:
+        raise SetupContractError("Opening TOE placement roster differs")
+    for records in by_side.values():
+        records.sort(key=lambda r: r["unit_id"])
+    return {
+        "schema_version": 1,
+        "kind": "source-verified-opening-toe-by-placement",
+        "by_side": by_side,
+        "sources": [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths],
+    }
+
+
 def _derive_opening_harbor(selection, source, bundle, root):
     """Initial harbor facts only; no throughput, combat, or removal semantics."""
     if (
@@ -5089,13 +5273,27 @@ def _derive_hotseat_contract(
     )
     if supplemental is not None:
         body["supplemental_fixed_rosters"] = supplemental
+    toe = _derive_opening_toe(selection, bundle_manifest, root, body, oa_records or {})
+    if toe is not None:
+        body["opening_toe"] = toe
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
     return body
 
 
+def _legacy_hotseat_before_opening_toe(current):
+    if "opening_toe" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("opening_toe")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_supplemental_rosters(current):
+    current = _legacy_hotseat_before_opening_toe(current)
     if "supplemental_fixed_rosters" not in current:
         return current
     old = copy.deepcopy(current)
@@ -5169,7 +5367,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    before_rosters = _legacy_hotseat_before_supplemental_rosters(expected)
+    before_toe = _legacy_hotseat_before_opening_toe(expected)
+    if contract == before_toe:
+        return before_toe["contract_sha256"]
+    before_rosters = _legacy_hotseat_before_supplemental_rosters(before_toe)
     if contract == before_rosters:
         return before_rosters["contract_sha256"]
     before_alexandria = _legacy_hotseat_before_alexandria(before_rosters)
@@ -9337,7 +9538,8 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
-            before_rosters = _legacy_hotseat_before_supplemental_rosters(computed)
+            before_toe = _legacy_hotseat_before_opening_toe(computed)
+            before_rosters = _legacy_hotseat_before_supplemental_rosters(before_toe)
             before_alexandria = _legacy_hotseat_before_alexandria(before_rosters)
             before_cairo = _legacy_hotseat_before_cairo(before_alexandria)
             before_saharan = _legacy_hotseat_before_saharan(before_cairo)
@@ -9350,7 +9552,9 @@ def main(argv: list[str] | None = None) -> int:
             legacy_before_tripoli = _legacy_hotseat_before_tripoli_group(
                 before_garrisons
             )
-            if submitted == before_rosters:
+            if submitted == before_toe:
+                verified = before_toe
+            elif submitted == before_rosters:
                 verified = before_rosters
             elif submitted == before_alexandria:
                 verified = before_alexandria

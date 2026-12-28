@@ -3771,3 +3771,53 @@ def test_supplemental_fixed_rosters_and_actual_predecessor(tmp_path):
         )
         == 0
     )
+
+
+def test_opening_toe_and_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    pool = current["opening_toe"]["by_side"]
+    for side, count, verified, total in [("axis", 217, 148, 715), ("cw", 68, 48, 280)]:
+        rows = pool[side]
+        assert len(rows) == count
+        assert sum(r["current_toe_points"] is not None for r in rows) == verified
+        assert sum(r["current_toe_points"] or 0 for r in rows) == total
+        assert all(
+            (r["current_toe_points"] is None) == (r["basis"] == "unresolved")
+            for r in rows
+        )
+    by_id = {r["unit_id"]: r for rows in pool.values() for r in rows}
+    assert by_id["unit:it:129th-infantry-bn"]["current_toe_points"] == 5
+    assert by_id["unit:cw:27-nz"]["current_toe_points"] == 2
+    assert by_id["unit:cw:8-med"]["current_toe_points"] == 4
+    assert (
+        by_id["unit:it:saharan-artillery-battery"]["unresolved_reason"]
+        == "weapon-total-exceeds-maximum"
+    )
+    assert (
+        by_id["unit:cw:1-fr-mtr-marine"]["unresolved_reason"]
+        == "oa-arrival-not-deployed"
+    )
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "e15a3d99f64d0016f693a25e6576952dc1552bfe"
+    )
+    assert setup_contract._legacy_hotseat_before_opening_toe(current) == prior
+    path = tmp_path / "pre-toe.json"
+    path.write_text(json.dumps(prior), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(path),
+                "--resolve-map-cells",
+            ]
+        )
+        == 0
+    )

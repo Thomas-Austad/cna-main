@@ -23,10 +23,10 @@ use crate::phase_command::{
     reduce_phase_transition_event,
 };
 use crate::source_setup_contract::{
-    PrintedCell, VerifiedConditionalOpeningReserveCandidate, VerifiedInitialSupply,
-    VerifiedInitialUnit, VerifiedOpeningHarbor, VerifiedOpeningRailTerminal, VerifiedSetupContract,
-    VerifiedSetupHotseat, VerifiedSetupSelection, alexandria_supply_distribution_options,
-    cairo_supply_distribution_options,
+    OpeningToeEvidence, PrintedCell, VerifiedConditionalOpeningReserveCandidate,
+    VerifiedInitialSupply, VerifiedInitialUnit, VerifiedOpeningHarbor, VerifiedOpeningRailTerminal,
+    VerifiedSetupContract, VerifiedSetupHotseat, VerifiedSetupSelection,
+    alexandria_supply_distribution_options, cairo_supply_distribution_options,
 };
 use crate::{DurableCommandError, DurableEventStore, DurableTransactionReceipt};
 
@@ -1121,8 +1121,29 @@ pub struct LocalHotseatOwnState {
     pub alexandria_opening_placements: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub supplemental_fixed_rosters: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opening_toe: Option<Vec<LocalHotseatOpeningToe>>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatOpeningToe {
+    #[serde(flatten)]
+    pub evidence: OpeningToeEvidence,
+    pub recorded_location: Option<String>,
+    pub confirmed_current_toe_points: Option<u64>,
+}
+
+/// Verified opening strength bound to a confirmed saved placement.
+/// No active formation, weapon types for abstract N/U counts, or readiness
+/// is implied. Unresolved and unconfirmed records are never returned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmedOpeningToe {
+    pub side: String,
+    pub location_id: String,
+    pub current_toe_points: u64,
+    pub evidence: OpeningToeEvidence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1503,6 +1524,32 @@ impl SessionState {
 
     pub fn recorded_value(&self, requirement: &SessionToken) -> Option<&SessionToken> {
         self.records.get(requirement).map(|record| &record.value)
+    }
+
+    pub fn confirmed_opening_toe(&self, unit_id: &str) -> Option<ConfirmedOpeningToe> {
+        let pool = self.policy.setup_contract.as_ref()?.get("opening_toe")?;
+        for side in ["axis", "cw"] {
+            if let Some(row) = pool["by_side"][side]
+                .as_array()?
+                .iter()
+                .find(|r| r["unit_id"] == unit_id)
+            {
+                let evidence: OpeningToeEvidence = serde_json::from_value(row.clone()).ok()?;
+                let current_toe_points = evidence.current_toe_points?;
+                let requirement = SessionToken::new(evidence.requirement_id.clone()).ok()?;
+                let record = self.records.get(&requirement)?;
+                if record.actor.as_str() != side {
+                    return None;
+                }
+                return Some(ConfirmedOpeningToe {
+                    side: side.to_owned(),
+                    location_id: record.value.as_str().to_owned(),
+                    current_toe_points,
+                    evidence,
+                });
+            }
+        }
+        None
     }
 
     /// Confirm that a source-verified later-arrival row is already represented
@@ -2271,11 +2318,38 @@ impl SessionState {
                 .document()
                 .get("supplemental_fixed_rosters")
                 .map(|pool| pool["by_side"][viewer_side.as_str()].clone()),
+            opening_toe: contract.document().get("opening_toe").map(|pool| {
+                pool["by_side"][viewer_side.as_str()]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| {
+                        let evidence: OpeningToeEvidence = serde_json::from_value(row.clone())
+                            .expect("verified opening TOE evidence");
+                        let requirement = SessionToken::new(evidence.requirement_id.clone())
+                            .expect("verified opening TOE requirement");
+                        let recorded_location = self
+                            .records
+                            .get(&requirement)
+                            .map(|r| r.value.as_str().to_owned());
+                        let confirmed_current_toe_points = self
+                            .confirmed_opening_toe(&evidence.unit_id)
+                            .map(|r| r.current_toe_points);
+                        LocalHotseatOpeningToe {
+                            evidence,
+                            recorded_location,
+                            confirmed_current_toe_points,
+                        }
+                    })
+                    .collect()
+            }),
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract
+                if contract.document().get("opening_toe").is_some() {
+                    "cna-local-hotseat-view/v25"
+                } else if contract
                     .document()
                     .get("supplemental_fixed_rosters")
                     .is_some()
@@ -4671,6 +4745,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("supplemental_fixed_rosters") {
         harbor_keys.push("supplemental_fixed_rosters");
     }
+    if object.contains_key("opening_toe") {
+        harbor_keys.push("opening_toe");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -4747,6 +4824,7 @@ fn validate_hotseat_setup_contract(
             scenario_id,
             mode,
         )
+        || !crate::source_setup_contract::valid_opening_toe(contract, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -5930,6 +6008,24 @@ fn validate_hotseat_setup_contract(
                     return Err("supplemental roster base or requirement differs".to_owned());
                 }
             }
+        }
+    }
+    if let Some(pool) = contract.get("opening_toe") {
+        let mut toe_ids = BTreeSet::new();
+        for side in ["axis", "cw"] {
+            for row in pool["by_side"][side].as_array().unwrap() {
+                let id = row["unit_id"].as_str().unwrap();
+                let req = row["requirement_id"].as_str().unwrap();
+                if !toe_ids.insert(id.to_owned())
+                    || !unit_ids.contains(id)
+                    || !expected_policy.contains_key(&(req.to_owned(), side.to_owned()))
+                {
+                    return Err("opening TOE identity or placement requirement differs".to_owned());
+                }
+            }
+        }
+        if toe_ids.len() != 285 {
+            return Err("opening TOE roster differs".to_owned());
         }
     }
     for requirement in policy_requirements {

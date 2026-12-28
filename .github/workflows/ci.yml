@@ -47,6 +47,8 @@ jobs:
         run: git fetch --no-tags --depth=1 origin 463709e239930aafc25deac6c102a921d8140049
       - name: Fetch exact pre-supplemental-roster producer for compatibility
         run: git fetch --no-tags --depth=1 origin bb84ba3ff930e6b44370f7d2ca0f6fc29142e9c0
+      - name: Fetch exact pre-opening-TOE producer for compatibility
+        run: git fetch --no-tags --depth=1 origin e15a3d99f64d0016f693a25e6576952dc1552bfe
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
