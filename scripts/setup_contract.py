@@ -3430,6 +3430,156 @@ def _derive_axis_free_placements(selection, source, bundle, root):
     }
 
 
+def _derive_cw_free_placements(selection, source, bundle, root):
+    """Conservative shared land-cell subset on maps D/E, not actual SP."""
+    if (
+        selection.scenario_id != "scenario:grazianis-offensive"
+        or selection.mode != "land-only"
+    ):
+        return None
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/oa/cw.json",
+        "data/tables/unit-characteristics.json",
+        "data/tables/stacking-point-values.json",
+        "data/tables/terrain-effects.json",
+        "data/map/regions.json",
+        "data/map/sheets.json",
+        "data/map/seams.json",
+        "data/map/hexes.json",
+        "data/map/places.json",
+        "rules/50-stacking-and-zoc.md",
+        "rules/95-abstract-logistics-and-air.md",
+        "rules/scenarios/00-reading-scenarios.md",
+        "rulings/R-189.md",
+    ]
+    verified = {
+        p: _verified_bundle_bytes(bundle, root, p, "free placement") for p in paths
+    }
+
+    def data(p):
+        return _strict_json_bytes(verified[p][0], p)
+
+    rows = source["sides"]["cw"]["deployments"]
+    oa = {u["id"]: u for f in data(paths[1])["formations"] for u in f["units"]}
+    chars = {r["id_code"]: r for r in data(paths[2])["rows"] if r["nation"] == "cw"}
+    requirements = []
+    for row, count, loc in [
+        (14, 6, {"sheets": ["D", "E"]}),
+    ]:
+        if rows[row]["placement"] != loc or len(rows[row]["units"]) != count:
+            raise SetupContractError("free placement source row differs")
+        for i, entry in enumerate(rows[row]["units"]):
+            uid = entry["unit"]
+            u = oa[uid]
+            if (
+                set(entry) != {"unit"}
+                or u["arrives"] != "deployed"
+                or u["parent"] is not None
+                or any(v.get("parent") == uid for v in oa.values())
+                or chars[u["id_code"]]["equivalent"] != "battalion"
+                or u["id_code"] not in {"x", "aa", "ee", "gg"}
+                or chars[u["id_code"]]["cpa"] not in {15, 20}
+            ):
+                raise SetupContractError(
+                    "free placement is not a verified direct battalion"
+                )
+            requirements.append(
+                {
+                    "id": f"setup.cw.deployment.{row}.unit.{i}.free-location",
+                    "unit_id": uid,
+                    "source_pointer": f"/sides/cw/deployments/{row}/units/{i}",
+                }
+            )
+    free_ids = {r["unit_id"] for r in requirements}
+    free_formations = {
+        f"cw:{f['id']}"
+        for f in data(paths[1])["formations"]
+        if free_ids.intersection(u["id"] for u in f["units"])
+    }
+    for side, side_doc in source["sides"].items():
+        for i, row in enumerate(side_doc["deployments"]):
+            if side == "cw" and i == 14:
+                continue
+            if any(
+                uid in json.dumps(row["units"]) for uid in free_ids | free_formations
+            ):
+                raise SetupContractError(
+                    "free placement overlaps another opening roster"
+                )
+    if len(free_ids) != 6:
+        raise SetupContractError("duplicate free-placement counter")
+    regions = data(paths[5])
+    if any(regions["whole_sheets"].get(s) != "egypt" for s in ["D", "E"]):
+        raise SetupContractError("free placement region differs")
+    if not any(
+        r["equivalent"] == "battalion" and r["sp"] == 1 for r in data(paths[3])["rows"]
+    ):
+        raise SetupContractError("battalion upper bound differs")
+    places = {p["id"]: p for p in data(paths[9])["places"]}
+    # Exclude all named places, including all multihex city locations.
+    blocked = {h for p in places.values() for h in p.get("hexes", [p["hex"]])}
+    sheets = data(paths[6])["sheets"]
+    for side, side_doc in source["sides"].items():
+        for i, row in enumerate(side_doc["deployments"]):
+            loc = row["placement"]
+            if "hexes" in loc:
+                blocked.update(loc["hexes"])
+            elif "place" in loc:
+                for place in (
+                    [loc["place"]] if isinstance(loc["place"], str) else loc["place"]
+                ):
+                    blocked.update(places[place].get("hexes", [places[place]["hex"]]))
+            elif side == "cw" and i == 14 and loc == {"sheets": ["D", "E"]}:
+                pass
+            elif side == "axis" and i in {21, 22, 23, 24, 25}:
+                if loc == {"within": {"of": "C0716", "hexes": 3}}:
+                    if any(
+                        map_geom.distance(c["id"], "C0716", sheets) <= 3
+                        for c in data(paths[8])["hexes"]
+                        if c["sheet"] in {"D", "E"}
+                    ):
+                        raise SetupContractError("Axis range overlaps CW pool")
+                elif loc not in (
+                    {"region": "libya"},
+                    {"sheets": ["A", "B"]},
+                    {"box": "tripoli"},
+                    {"box": "tripolitania"},
+                ):
+                    raise SetupContractError("unexpected Axis location")
+            else:
+                raise SetupContractError("unresolved opening placement could overlap")
+        for facility in side_doc.get("air", {}).get("facilities", []):
+            if "hex" in facility:
+                blocked.add(facility["hex"])
+    # §32.11–18 abstract supply has zero SP and a separate marker ceiling.
+    # §9.29 trucks do not count towards terrain ceiling. Named supply/repair
+    # sites are already excluded; D supply/dummy choices do not consume SP.
+    limits = {
+        r["terrain"]: r["stacking"]
+        for r in data(paths[4])["rows"]
+        if r["kind"] == "hex" and isinstance(r.get("stacking"), int)
+    }
+    cells = {
+        c["id"]: limits[c["terrain"]]
+        for c in data(paths[8])["hexes"]
+        if c["sheet"] in {"D", "E"}
+        and c["id"] not in blocked
+        and map_geom.country(c["id"], regions) == "egypt"
+        and c["settlement"] is None
+        and c["terrain"] not in {"sea", "swamp", "major-city", "road", "track"}
+        and c["terrain"] in limits
+        and limits[c["terrain"]] > 0
+    }
+    return {
+        "schema_version": 1,
+        "kind": "conservative-cw-free-placement-de",
+        "requirements": requirements,
+        "cell_limits": cells,
+        "sources": [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths],
+    }
+
+
 def _derive_opening_harbor(selection, source, bundle, root):
     """Initial harbor facts only; no throughput, combat, or removal semantics."""
     if (
@@ -4200,13 +4350,29 @@ def _derive_hotseat_contract(
     )
     if free is not None:
         body["axis_free_placements"] = free
+    cw_free = _derive_cw_free_placements(
+        selection, source_document, bundle_manifest, root
+    )
+    if cw_free is not None:
+        body["cw_free_placements"] = cw_free
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
     return body
 
 
+def _legacy_hotseat_before_cw_free(current):
+    if "cw_free_placements" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("cw_free_placements")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_free(current):
+    current = _legacy_hotseat_before_cw_free(current)
     if "axis_free_placements" not in current:
         return current
     old = copy.deepcopy(current)
@@ -4225,7 +4391,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    before_free = _legacy_hotseat_before_free(expected)
+    before_cw = _legacy_hotseat_before_cw_free(expected)
+    if contract == before_cw:
+        return before_cw["contract_sha256"]
+    before_free = _legacy_hotseat_before_free(before_cw)
     if contract == before_free:
         return before_free["contract_sha256"]
     before_el_grein = _legacy_hotseat_before_el_grein(before_free)
@@ -8378,7 +8547,8 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
-            before_free = _legacy_hotseat_before_free(computed)
+            before_cw = _legacy_hotseat_before_cw_free(computed)
+            before_free = _legacy_hotseat_before_free(before_cw)
             before_el_grein = _legacy_hotseat_before_el_grein(before_free)
             before_named = _legacy_hotseat_before_named_hq(before_el_grein)
             before_hq = _legacy_hotseat_before_retained_hq(before_named)
@@ -8386,7 +8556,9 @@ def main(argv: list[str] | None = None) -> int:
             legacy_before_tripoli = _legacy_hotseat_before_tripoli_group(
                 before_garrisons
             )
-            if submitted == before_free:
+            if submitted == before_cw:
+                verified = before_cw
+            elif submitted == before_free:
                 verified = before_free
             elif submitted == before_el_grein:
                 verified = before_el_grein

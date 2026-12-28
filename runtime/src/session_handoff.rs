@@ -275,6 +275,15 @@ impl SessionPolicy {
                 ));
             }
         }
+        if let Some(pool) = contract.document().get("cw_free_placements") {
+            for r in pool["requirements"].as_array().expect("verified roster") {
+                requirements.push(SetupRequirement::new(
+                    SessionToken::new(r["id"].as_str().unwrap())?,
+                    cw.clone(),
+                    vec![SessionToken::new("source-free-pool")?],
+                ));
+            }
+        }
         let first_choice_side = contract
             .opening_initiative()
             .map(|initiative| SessionToken::new(initiative.holder_side.clone()))
@@ -1050,6 +1059,8 @@ pub struct LocalHotseatOwnState {
     pub opening_harbor: Option<VerifiedOpeningHarbor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub axis_free_placements: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cw_free_placements: Option<Value>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -2161,11 +2172,20 @@ impl SessionState {
                     Value::Null
                 }
             }),
+            cw_free_placements: contract.document().get("cw_free_placements").map(|pool| {
+                if viewer_side.as_str() == "cw" {
+                    pool.clone()
+                } else {
+                    Value::Null
+                }
+            }),
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract.document().get("axis_free_placements").is_some() {
+                if contract.document().get("cw_free_placements").is_some() {
+                    "cna-local-hotseat-view/v20"
+                } else if contract.document().get("axis_free_placements").is_some() {
                     "cna-local-hotseat-view/v19"
                 } else if contract.opening_harbor().is_some() {
                     "cna-local-hotseat-view/v18"
@@ -2243,7 +2263,10 @@ pub fn apply_setup_record(
     // Give the bridge an unambiguous domain rejection before constructing an event.
     // The same domain and capacity remain checked in the reducer/state invariant.
     if let Some(limit) = free_placement_limit(policy, requirement.as_str(), value.as_str()) {
-        if actor.as_str() != "axis"
+        if !policy
+            .requirements
+            .iter()
+            .any(|r| r.id == requirement && r.owner == actor)
             || limit == 0
             || store.store().state().records.contains_key(&requirement)
         {
@@ -2452,17 +2475,15 @@ fn transact_session(
 }
 
 fn free_placement_limit(policy: &SessionPolicy, id: &str, cell: &str) -> Option<u64> {
-    let pool = policy
-        .setup_contract
-        .as_ref()?
-        .get("axis_free_placements")?;
-    if !pool["requirements"]
-        .as_array()?
+    let contract = policy.setup_contract.as_ref()?;
+    let pool = ["axis_free_placements", "cw_free_placements"]
         .iter()
-        .any(|r| r["id"] == id)
-    {
-        return None;
-    }
+        .filter_map(|key| contract.get(key))
+        .find(|pool| {
+            pool["requirements"]
+                .as_array()
+                .is_some_and(|rs| rs.iter().any(|r| r["id"] == id))
+        })?;
     Some(
         pool["cell_limits"]
             .get(cell)
@@ -4337,6 +4358,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("axis_free_placements") {
         harbor_keys.push("axis_free_placements");
     }
+    if object.contains_key("cw_free_placements") {
+        harbor_keys.push("cw_free_placements");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -4391,7 +4415,9 @@ fn validate_hotseat_setup_contract(
         .get("mode")
         .and_then(Value::as_str)
         .ok_or_else(|| "hotseat module mode is malformed".to_owned())?;
-    if !crate::source_setup_contract::valid_axis_free_placements(contract, scenario_id, mode) {
+    if !crate::source_setup_contract::valid_axis_free_placements(contract, scenario_id, mode)
+        || !crate::source_setup_contract::valid_cw_free_placements(contract, scenario_id, mode)
+    {
         return Err("invalid source-bound free placement pool".to_owned());
     }
     if !crate::source_setup_contract::valid_opening_harbor_extension(contract, scenario_id, mode) {
@@ -5459,6 +5485,21 @@ fn validate_hotseat_setup_contract(
                 || expected_policy
                     .insert(
                         (r["id"].as_str().unwrap().to_owned(), "axis".to_owned()),
+                        cells.clone(),
+                    )
+                    .is_some()
+            {
+                return Err("duplicate free placement identity".to_owned());
+            }
+        }
+    }
+    if let Some(pool) = contract.get("cw_free_placements") {
+        let cells = vec!["source-free-pool".to_owned()];
+        for r in pool["requirements"].as_array().expect("verified roster") {
+            if !unit_ids.insert(r["unit_id"].as_str().unwrap().to_owned())
+                || expected_policy
+                    .insert(
+                        (r["id"].as_str().unwrap().to_owned(), "cw".to_owned()),
                         cells.clone(),
                     )
                     .is_some()

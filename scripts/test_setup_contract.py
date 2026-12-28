@@ -3559,3 +3559,50 @@ def test_axis_free_placement_pool_and_actual_predecessor(tmp_path):
         )
         == 0
     )
+
+
+def test_cw_free_placement_pool_and_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    pool = current["cw_free_placements"]
+    assert len(pool["requirements"]) == 6
+    assert len(pool["cell_limits"]) == 2339
+    assert pool["cell_limits"]["D1713"] == 3
+    assert all(c[0] in "DE" and cap in {3, 6} for c, cap in pool["cell_limits"].items())
+    for blocked in [
+        "D3714",
+        "D3612",
+        "D3615",
+        "E1829",
+        "E1730",
+        "E1830",
+        "E1930",
+        "E1931",
+        "E1430",
+        "E3613",
+        "E3714",
+    ]:
+        assert blocked not in pool["cell_limits"]
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "1036a05902ec83f70cd271af1e22d141c72d9989"
+    )
+    assert setup_contract._legacy_hotseat_before_cw_free(current) == prior
+    path = tmp_path / "pre-cw-free.json"
+    path.write_text(json.dumps(prior), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(path),
+                "--resolve-map-cells",
+            ]
+        )
+        == 0
+    )

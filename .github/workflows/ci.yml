@@ -37,6 +37,8 @@ jobs:
 
       - name: Fetch exact pre-free-placement producer for compatibility
         run: git fetch --no-tags --depth=1 origin 9213e59da90c4d371cfe3b534c27e0085381143e
+      - name: Fetch exact pre-CW-free-placement producer for compatibility
+        run: git fetch --no-tags --depth=1 origin 1036a05902ec83f70cd271af1e22d141c72d9989
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

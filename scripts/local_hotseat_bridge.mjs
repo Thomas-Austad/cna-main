@@ -14,6 +14,7 @@ const MAX_OUTPUT_BYTES = 1024 * 1024;
 const allowedModes = new Set(["land-only", "land-air", "land-logistics", "land-air-logistics"]);
 const allowedOperations = new Set([
   "axis-free-opening-placement",
+  "cw-free-opening-placement",
   "first-line-truck-split",
   "first-line-truck-splits",
   "player-supply-group-location",

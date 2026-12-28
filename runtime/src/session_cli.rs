@@ -1259,6 +1259,7 @@ fn hotseat_apply_command(
                 | "conditional-opening-reserve-choice"
                 | "opening-dummy-supply-group-location"
                 | "axis-free-opening-placement"
+                | "cw-free-opening-placement"
         )
     {
         return Err(invalid_input("prepared command schema or operation is unsupported").into());
@@ -1311,6 +1312,11 @@ fn hotseat_apply_command(
         && (command.actor != "axis" || !contract.has_axis_free_requirement(&command.requirement_id))
     {
         return Err(invalid_input("not a verified free placement requirement").into());
+    }
+    if command.operation == "cw-free-opening-placement"
+        && (command.actor != "cw" || !contract.has_cw_free_requirement(&command.requirement_id))
+    {
+        return Err(invalid_input("not a verified CW free placement requirement").into());
     }
     if command.actor != "axis" && command.actor != "cw" {
         return Err(invalid_input("prepared command actor must be axis or cw").into());
@@ -1671,7 +1677,8 @@ fn hotseat_record(
         contract.has_player_supply_group_requirement(requirement_id);
     let opening_dummy_group_requirement =
         contract.has_opening_dummy_supply_group_requirement(requirement_id);
-    let free_requirement = contract.has_axis_free_requirement(requirement_id);
+    let free_requirement = contract.has_axis_free_requirement(requirement_id)
+        || contract.has_cw_free_requirement(requirement_id);
     if !free_requirement
         && !selection_requirement
         && !fixed_group_requirement

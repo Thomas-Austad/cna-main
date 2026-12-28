@@ -737,6 +737,9 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
             .len()
         + contract_document["axis_free_placements"]["requirements"]
             .as_array()
+            .map_or(0, Vec::len)
+        + contract_document["cw_free_placements"]["requirements"]
+            .as_array()
             .map_or(0, Vec::len);
     let save_dir = temporary.path().join("two-side-session");
 
@@ -6929,6 +6932,9 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
             .len()
         + contract["axis_free_placements"]["requirements"]
             .as_array()
+            .map_or(0, Vec::len)
+        + contract["cw_free_placements"]["requirements"]
+            .as_array()
             .map_or(0, Vec::len);
 
     let save_dir = temporary.path().join("fixed-group-session");
@@ -7498,7 +7504,7 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
         )
     };
     let mut axis_view = view("axis");
-    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v19");
+    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v20");
     let axis_command = json!({
         "schema": "cna-local-hotseat-command/v4",
         "operation": "fixed-opening-group-confirmation",
@@ -7581,7 +7587,7 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
     assert_eq!(capture_tree(&save_dir).unwrap(), axis_saved_bytes);
 
     let cw_view_before = view("cw");
-    assert_eq!(cw_view_before["schema"], "cna-local-hotseat-view/v19");
+    assert_eq!(cw_view_before["schema"], "cna-local-hotseat-view/v20");
     let mut cw_command = json!({
         "schema": "cna-local-hotseat-command/v4",
         "operation": "fixed-opening-group-confirmation",
@@ -9142,6 +9148,17 @@ fn assert_hotseat_side_view(
             }
         );
     }
+    if let Some(pool) = contract.get("cw_free_placements") {
+        expected_own_keys.insert("cw_free_placements".to_owned());
+        assert_eq!(
+            view["own"]["cw_free_placements"],
+            if viewer_side == "cw" {
+                pool.clone()
+            } else {
+                Value::Null
+            }
+        );
+    }
     if contract.get("opening_harbor").is_some() {
         expected_own_keys.insert("opening_harbor".to_owned());
         assert_eq!(view["own"]["opening_harbor"], contract["opening_harbor"]);
@@ -9157,6 +9174,7 @@ fn assert_hotseat_side_view(
             | "cna-local-hotseat-view/v17"
             | "cna-local-hotseat-view/v18"
             | "cna-local-hotseat-view/v19"
+            | "cna-local-hotseat-view/v20"
     ) {
         expected_own_keys.insert("fixed_units".to_owned());
     }
@@ -9238,7 +9256,9 @@ fn assert_hotseat_side_view(
                     .as_array()
                     .map_or(0, Vec::len)
             } else {
-                0
+                contract["cw_free_placements"]["requirements"]
+                    .as_array()
+                    .map_or(0, Vec::len)
             }
     );
     for requirement in own_contract_requirements {
@@ -9315,6 +9335,7 @@ fn assert_hotseat_side_view(
                 | "cna-local-hotseat-view/v17"
                 | "cna-local-hotseat-view/v18"
                 | "cna-local-hotseat-view/v19"
+                | "cna-local-hotseat-view/v20"
         ) {
             visible_keys.insert("location_kind".to_owned());
             assert_eq!(visible["location_kind"], group["location"]["kind"]);
@@ -9414,6 +9435,10 @@ fn assert_hotseat_side_view(
         .as_object_mut()
         .unwrap()
         .remove("opening_harbor");
+    private_scan["own"]
+        .as_object_mut()
+        .unwrap()
+        .remove("cw_free_placements");
     private_scan["own"]
         .as_object_mut()
         .unwrap()
@@ -10635,6 +10660,9 @@ fn refresh_hotseat_contract_digest(contract: &mut Value) {
 }
 
 fn expected_hotseat_view_schema(contract: &Value) -> &'static str {
+    if contract.get("cw_free_placements").is_some() {
+        return "cna-local-hotseat-view/v20";
+    }
     if contract.get("axis_free_placements").is_some() {
         return "cna-local-hotseat-view/v19";
     }
@@ -10730,6 +10758,10 @@ fn remove_axis_dump_supply_group_extensions(contract: &mut Value) {
 }
 
 fn remove_tripolitania_box_extension(contract: &mut Value) {
+    contract
+        .as_object_mut()
+        .unwrap()
+        .remove("cw_free_placements");
     contract
         .as_object_mut()
         .unwrap()
@@ -11347,6 +11379,10 @@ fn opening_harbor_and_el_grein_extension_are_atomic_in_raw_policy() {
     raw["setup_contract"]
         .as_object_mut()
         .unwrap()
+        .remove("cw_free_placements");
+    raw["setup_contract"]
+        .as_object_mut()
+        .unwrap()
         .remove("axis_free_placements");
     raw["requirements"]
         .as_array_mut()
@@ -11490,6 +11526,128 @@ fn compiled_axis_free_placements_enforce_shared_conservative_capacity() {
 }
 
 #[test]
+fn compiled_cw_free_placements_enforce_shared_conservative_capacity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let temp = TestDirectory::new();
+    let contract_path = temp.path().join("free-contract.json");
+    let selection =
+        produce_public_hotseat(root, &contract_path, Some("scenario:grazianis-offensive"));
+    let contract: Value = serde_json::from_slice(&fs::read(&contract_path).unwrap()).unwrap();
+    let pool = &contract["cw_free_placements"];
+    let roster = pool["requirements"].as_array().unwrap();
+    assert_eq!(roster.len(), 6);
+    assert_eq!(pool["cell_limits"]["D1713"], 3);
+    let save = temp.path().join("free-save");
+    assert_success(
+        &invoke_hotseat(
+            &save,
+            &contract_path,
+            &selection,
+            "source-hotseat-init",
+            &[],
+        ),
+        "initialize free placement",
+    );
+    let view = |side| {
+        let o = invoke_hotseat(
+            &save,
+            &contract_path,
+            &selection,
+            "source-hotseat-view",
+            &viewer_side_arguments(side),
+        );
+        assert_success(&o, "view free placement");
+        serde_json::from_slice::<Value>(&o.stdout).unwrap()
+    };
+    let record = |i: usize, version: u64, cell: &str, actor: &str, id: &str| {
+        invoke_hotseat(
+            &save,
+            &contract_path,
+            &selection,
+            "source-hotseat-record",
+            &[
+                "--requirement-id".to_owned(),
+                roster[i]["id"].as_str().unwrap().to_owned(),
+                "--request-id".to_owned(),
+                id.to_owned(),
+                "--expected-version".to_owned(),
+                version.to_string(),
+                "--actor".to_owned(),
+                actor.to_owned(),
+                "--value".to_owned(),
+                cell.to_owned(),
+            ],
+        )
+    };
+    let before = capture_tree(&save).unwrap();
+    for cell in ["A0721", "D3714", "source-free-pool", "E1829"] {
+        assert!(!record(0, 0, cell, "cw", "bad").status.success());
+        assert_eq!(capture_tree(&save).unwrap(), before);
+    }
+    assert!(!record(0, 0, "D1713", "axis", "bad-side").status.success());
+    assert_eq!(capture_tree(&save).unwrap(), before);
+    for (i, unit) in [0, 1, 2].into_iter().enumerate() {
+        assert_success(
+            &record(unit, i as u64, "D1713", "cw", &format!("free-{unit}")),
+            "legal shared placement",
+        );
+    }
+    let accepted = capture_tree(&save).unwrap();
+    assert!(
+        !record(3, 3, "D1713", "cw", "over-capacity")
+            .status
+            .success()
+    );
+    assert!(!record(3, 2, "D0101", "cw", "stale").status.success());
+    assert_eq!(capture_tree(&save).unwrap(), accepted);
+    assert_success(
+        &record(3, 3, "D0101", "cw", "other-cell"),
+        "legal different cell",
+    );
+    let cw = view("cw");
+    assert_eq!(cw["own"]["cw_free_placements"], *pool);
+    assert_eq!(cw["session_binding"]["store_version"], 4);
+    assert_eq!(view("axis")["own"]["cw_free_placements"], Value::Null);
+    assert!(
+        !view("axis")
+            .to_string()
+            .contains(roster[0]["unit_id"].as_str().unwrap())
+    );
+    assert_eq!(cw["start_eligible"], false);
+    assert_eq!(
+        validate_client_hotseat_view(root, &cw.to_string(), "cw"),
+        cw
+    );
+    let mut changed_cap = cw.clone();
+    changed_cap["own"]["cw_free_placements"]["cell_limits"]["D1713"] = json!(6);
+    assert!(
+        !run_client_hotseat_view_parser(root, &changed_cap.to_string(), "cw")
+            .status
+            .success()
+    );
+    let mut unexpected = cw.clone();
+    unexpected["own"]["requirements"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id": "setup.axis.deployment.21.unit.0.free-location",
+            "allowed_values": [], "recorded_value": null
+        }));
+    assert!(
+        !run_client_hotseat_view_parser(root, &unexpected.to_string(), "cw")
+            .status
+            .success()
+    );
+    let mut opponent_leak = view("axis");
+    opponent_leak["own"]["cw_free_placements"] = pool.clone();
+    assert!(
+        !run_client_hotseat_view_parser(root, &opponent_leak.to_string(), "axis")
+            .status
+            .success()
+    );
+}
+
+#[test]
 fn free_placement_pool_rehashed_tamper_rejected_by_raw_policy() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let temporary = TestDirectory::new();
@@ -11500,9 +11658,14 @@ fn free_placement_pool_rehashed_tamper_rejected_by_raw_policy() {
         verify_setup_hotseat_contract(&contract_path, &selection.scenario, &selection.mode)
             .unwrap();
     let policy = SessionPolicy::from_verified_setup_hotseat(&verified).unwrap();
-    for (field, value) in [("A0721", json!(6)), ("C0716", json!(6))] {
+    for (key, field, value) in [
+        ("axis_free_placements", "A0721", json!(6)),
+        ("axis_free_placements", "C0716", json!(6)),
+        ("cw_free_placements", "D1713", json!(6)),
+        ("cw_free_placements", "E1829", json!(6)),
+    ] {
         let mut raw = serde_json::to_value(&policy).unwrap();
-        raw["setup_contract"]["axis_free_placements"]["cell_limits"][field] = value;
+        raw["setup_contract"][key]["cell_limits"][field] = value;
         refresh_hotseat_contract_digest(&mut raw["setup_contract"]);
         let rejected: SessionPolicy = serde_json::from_value(raw).unwrap();
         assert!(
@@ -11511,5 +11674,83 @@ fn free_placement_pool_rehashed_tamper_rejected_by_raw_policy() {
                 .to_string()
                 .contains("free placement pool")
         );
+    }
+}
+
+#[test]
+fn exact_pre_cw_free_producer_remains_compiled_replayable() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let temp = TestDirectory::new();
+    let current_path = temp.path().join("current.json");
+    let selection =
+        produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
+    let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("cw_free_placements");
+    refresh_hotseat_contract_digest(&mut projection);
+    let historical_path = temp.path().join("historical.json");
+    let historical = produce_hotseat_from_commit(
+        root,
+        &temp,
+        "1036a05902ec83f70cd271af1e22d141c72d9989",
+        &historical_path,
+    );
+    assert!(json_difference_paths(&historical, &projection).is_empty());
+    let save = temp.path().join("v19-save");
+    assert_success(
+        &invoke_hotseat(
+            &save,
+            &historical_path,
+            &selection,
+            "source-hotseat-init",
+            &[],
+        ),
+        "initialize exact v19 contract",
+    );
+    let requirement = historical["axis_free_placements"]["requirements"][0]["id"]
+        .as_str()
+        .unwrap();
+    assert_success(
+        &invoke_hotseat(
+            &save,
+            &historical_path,
+            &selection,
+            "source-hotseat-record",
+            &[
+                "--requirement-id".to_owned(),
+                requirement.to_owned(),
+                "--request-id".to_owned(),
+                "legacy-axis-placement".to_owned(),
+                "--expected-version".to_owned(),
+                "0".to_owned(),
+                "--actor".to_owned(),
+                "axis".to_owned(),
+                "--value".to_owned(),
+                "A0101".to_owned(),
+            ],
+        ),
+        "record exact prior Axis placement",
+    );
+    let before = capture_tree(&save).unwrap();
+    for side in ["axis", "cw"] {
+        let output = invoke_hotseat(
+            &save,
+            &historical_path,
+            &selection,
+            "source-hotseat-view",
+            &viewer_side_arguments(side),
+        );
+        assert_success(&output, "reopen v19");
+        let view: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(view["schema"], "cna-local-hotseat-view/v19");
+        assert!(view["own"].get("cw_free_placements").is_none());
+        assert_eq!(view["session_binding"]["store_version"], 1);
+        assert_eq!(
+            validate_client_hotseat_view(root, &view.to_string(), side),
+            view
+        );
+        assert_eq!(capture_tree(&save).unwrap(), before);
     }
 }
