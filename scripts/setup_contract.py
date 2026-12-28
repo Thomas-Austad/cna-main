@@ -5535,6 +5535,10 @@ def _derive_hotseat_contract(
                 source_document, bundle_manifest, root, body, oa_records or {}
             )
         )
+    if "remaining_motorisation_distributions" in body:
+        body["unattached_motorisation_pools"] = _derive_unattached_motorisation(
+            source_document, bundle_manifest, root, body
+        )
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
@@ -6068,7 +6072,138 @@ def _derive_remaining_motorisation_distributions(
     }
 
 
+def _derive_unattached_motorisation(source, bundle, root, body):
+    """Conserved supply motorisation, conservative unconditional settlement subsets."""
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/map/hexes.json",
+        "data/map/regions.json",
+        "data/map/places.json",
+        "data/map/sheets.json",
+        "rules/scenarios/00-reading-scenarios.md",
+        "rules/95-abstract-logistics-and-air.md",
+        "rules/scenarios/10-the-italians.md",
+    ]
+    verified = {
+        p: _verified_bundle_bytes(bundle, root, p, "unattached motorisation")
+        for p in paths
+    }
+    pins = [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths]
+
+    def data(i):
+        return _strict_json_bytes(verified[paths[i]][0], paths[i])
+
+    regions = data(2)
+    places = {p["id"]: p for p in data(3)["places"]}
+    cells = {c["id"]: c for c in data(1)["hexes"]}
+    cairo = places["cairo"]["hexes"]
+    alexandria = ["E3613", "E3714"]
+    if cairo != ["E1730", "E1829", "E1830", "E1930", "E1931"] or any(
+        cells[c]["settlement"] != "major-city" for c in cairo + alexandria
+    ):
+        raise SetupContractError("named supply motorisation geography differs")
+    settlements = {}
+    for side, sheets, country in [
+        ("axis", ["A", "B"], "libya"),
+        ("cw", ["D", "E"], "egypt"),
+    ]:
+        if any(regions["whole_sheets"].get(sheet) != country for sheet in sheets):
+            raise SetupContractError("unconditional motorisation country differs")
+        settlements[side] = sorted(
+            c["id"]
+            for c in cells.values()
+            if c["sheet"] in sheets
+            and c["terrain"] != "sea"
+            and c["settlement"] in {"major-city", "oasis"}
+            and map_geom.country(c["id"], regions) == country
+        )
+    # The restricted A/B and D/E subsets are disjoint from every opposite
+    # opening location domain: pinned fixed requirements/groups, free pools,
+    # Saharan/Cairo/Alexandria player choices.
+    for side, other in [("axis", "cw"), ("cw", "axis")]:
+        candidates = set(settlements[side])
+        fixed = [
+            r["location"]["id"] for r in body["side_inputs"][other]["requirements"]
+        ] + [r["location"]["id"] for r in body["fixed_groups"]["by_side"][other]]
+        free = set(body[f"{other}_free_placements"]["cell_limits"])
+        extra = (
+            set(body["saharan_opening_placement"]["locations"])
+            if other == "axis"
+            else set(cairo + alexandria + ["E1430"])
+        )
+        if candidates.intersection(set(fixed) | free | extra):
+            raise SetupContractError(
+                "unconditional motorisation location may have opposing opening units"
+            )
+    specs = {
+        "axis": [
+            ({"box": "tripoli"}, 180, ["tripoli"]),
+            ({"region": "libya"}, 125, settlements["axis"]),
+        ],
+        "cw": [
+            ({"place": "cairo"}, 50, cairo),
+            ({"hexes": alexandria}, 20, alexandria),
+            ({"sheets": ["A", "B", "C", "D", "E"]}, 45, settlements["cw"]),
+        ],
+    }
+    by_side = {"axis": [], "cw": []}
+    exclusions = {}
+    for side, rows in specs.items():
+        truck_rows = source["sides"][side]["trucks"]
+        if len(truck_rows) != len(rows) + 1:
+            raise SetupContractError("unattached motorisation source rows differ")
+        for i, (placement, points, locations) in enumerate(rows):
+            r = truck_rows[i]
+            counts = r["trucks"]
+            if (
+                r["placement"] != placement
+                or r["use"] != "any"
+                or counts.get("medium", 0) + counts.get("heavy", 0) != points
+            ):
+                raise SetupContractError("unattached supply motorisation count differs")
+            by_side[side].append(
+                {
+                    "id": f"setup.{side}.trucks.{i}.unattached-motorisation",
+                    "source_pointer": f"/sides/{side}/trucks/{i}",
+                    "truck_counts": counts,
+                    "points": points,
+                    "locations": sorted(locations),
+                    "max_locations": min(8, len(locations)),
+                    "cargo": "not-selected",
+                }
+            )
+        air = truck_rows[-1]
+        if (
+            air["placement"] != {"air_facility": True}
+            or air["use"] != "air-facility"
+            or air["trucks"].get("medium", 0) + air["trucks"].get("heavy", 0) != 50
+        ):
+            raise SetupContractError("excluded air facility motorisation differs")
+        exclusions[side] = {
+            "source_pointer": f"/sides/{side}/trucks/{len(rows)}",
+            "points": 50,
+        }
+    return {
+        "schema_version": 1,
+        "kind": "source-verified-unattached-supply-motorisation",
+        "by_side": by_side,
+        "air_facility_exclusions": exclusions,
+        "sources": pins,
+    }
+
+
+def _legacy_hotseat_before_unattached_motorisation(current):
+    if "unattached_motorisation_pools" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("unattached_motorisation_pools")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_remaining_distributions(current):
+    current = _legacy_hotseat_before_unattached_motorisation(current)
     if "remaining_motorisation_distributions" not in current:
         return current
     old = copy.deepcopy(current)
@@ -6197,6 +6332,9 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    before_unattached = _legacy_hotseat_before_unattached_motorisation(expected)
+    if contract == before_unattached:
+        return before_unattached["contract_sha256"]
     before_remaining = _legacy_hotseat_before_remaining_distributions(expected)
     if contract == before_remaining:
         return before_remaining["contract_sha256"]
@@ -10400,7 +10538,10 @@ def main(argv: list[str] | None = None) -> int:
                 computed
             )
             before_remaining = _legacy_hotseat_before_remaining_distributions(computed)
-            if submitted == before_remaining:
+            before_unattached = _legacy_hotseat_before_unattached_motorisation(computed)
+            if submitted == before_unattached:
+                verified = before_unattached
+            elif submitted == before_remaining:
                 verified = before_remaining
             elif submitted == before_distributions:
                 verified = before_distributions

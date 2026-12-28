@@ -958,6 +958,19 @@ impl VerifiedSetupHotseat {
             .is_some_and(|p| ["group", "marker"].iter().any(|k| p[*k]["id"] == id))
     }
 
+    pub fn has_unattached_motorisation(&self, id: &str) -> bool {
+        self.document
+            .get("unattached_motorisation_pools")
+            .is_some_and(|p| {
+                ["axis", "cw"].iter().any(|side| {
+                    p["by_side"][*side]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r["id"] == id)
+                })
+            })
+    }
     pub fn has_motorisation_distribution(&self, id: &str) -> bool {
         [
             "opening_motorisation_distributions",
@@ -1388,6 +1401,8 @@ struct HotseatContractDocument {
     opening_motorisation_distributions: Option<Value>,
     #[serde(default)]
     remaining_motorisation_distributions: Option<Value>,
+    #[serde(default)]
+    unattached_motorisation_pools: Option<Value>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1678,6 +1693,22 @@ struct OpeningToeRefinementPool {
     by_side: BTreeMap<String, Vec<OpeningToeRefinement>>,
     sources: Vec<OpeningToeSource>,
 }
+pub(crate) fn valid_unattached_motorisation(document: &Value, scenario: &str, mode: &str) -> bool {
+    document
+        .get("unattached_motorisation_pools")
+        .is_none_or(|pool| {
+            scenario == "scenario:grazianis-offensive"
+                && mode == "land-only"
+                && document
+                    .get("remaining_motorisation_distributions")
+                    .is_some()
+                && canonical_state_hash(pool).ok().as_deref()
+                    == Some(
+                        "sha256:61f6ca2b6de6fbebd6fa32bfa1703f68f4314168ea7f31d0feb9141a82e353f6",
+                    )
+        })
+}
+
 pub(crate) fn valid_remaining_motorisation_distributions(
     document: &Value,
     scenario: &str,
@@ -4283,6 +4314,7 @@ fn validate_hotseat_contract_document(
         || !valid_opening_motorisation(&document, scenario_id, mode)
         || !valid_motorisation_distributions(&document, scenario_id, mode)
         || !valid_remaining_motorisation_distributions(&document, scenario_id, mode)
+        || !valid_unattached_motorisation(&document, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -4297,6 +4329,7 @@ fn validate_hotseat_contract_document(
     let _motorisation = parsed.opening_motorisation;
     let _distributions = parsed.opening_motorisation_distributions;
     let _remaining_distributions = parsed.remaining_motorisation_distributions;
+    let _unattached = parsed.unattached_motorisation_pools;
     if !valid_opening_harbor_extension(&document, scenario_id, mode) {
         return Err(
             "opening harbor and el Grein do not match the source-bound extension".to_owned(),

@@ -1266,6 +1266,7 @@ fn hotseat_apply_command(
                 | "supplemental-fixed-roster-confirmation"
                 | "opening-motorisation-confirmation"
                 | "opening-motorisation-distribution"
+                | "unattached-motorisation-placement"
         )
     {
         return Err(invalid_input("prepared command schema or operation is unsupported").into());
@@ -1354,6 +1355,11 @@ fn hotseat_apply_command(
         && !contract.has_motorisation_distribution(&command.requirement_id)
     {
         return Err(invalid_input("not a verified motorisation distribution").into());
+    }
+    if command.operation == "unattached-motorisation-placement"
+        && !contract.has_unattached_motorisation(&command.requirement_id)
+    {
+        return Err(invalid_input("not a verified unattached motorisation pool").into());
     }
     if command.actor != "axis" && command.actor != "cw" {
         return Err(invalid_input("prepared command actor must be axis or cw").into());
@@ -1721,7 +1727,8 @@ fn hotseat_record(
         || contract.has_alexandria_requirement(requirement_id)
         || contract.has_supplemental_roster_requirement(requirement_id)
         || contract.has_motorisation_requirement(requirement_id)
-        || contract.has_motorisation_distribution(requirement_id);
+        || contract.has_motorisation_distribution(requirement_id)
+        || contract.has_unattached_motorisation(requirement_id);
     if !free_requirement
         && !selection_requirement
         && !fixed_group_requirement

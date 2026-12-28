@@ -363,6 +363,17 @@ impl SessionPolicy {
                 }
             }
         }
+        if let Some(pool) = contract.document().get("unattached_motorisation_pools") {
+            for side in ["axis", "cw"] {
+                for row in pool["by_side"][side].as_array().unwrap() {
+                    requirements.push(SetupRequirement::new(
+                        SessionToken::new(row["id"].as_str().unwrap())?,
+                        SessionToken::new(side)?,
+                        vec![SessionToken::new("source-unattached-pool")?],
+                    ));
+                }
+            }
+        }
         let first_choice_side = contract
             .opening_initiative()
             .map(|initiative| SessionToken::new(initiative.holder_side.clone()))
@@ -1158,6 +1169,8 @@ pub struct LocalHotseatOwnState {
     pub opening_motorisation_distributions: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remaining_motorisation_distributions: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unattached_motorisation_pools: Option<Value>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -1604,6 +1617,17 @@ impl SessionState {
     }
 
     /// Only returns a source-bound attachment after a durable confirmation.
+    pub fn confirmed_unattached_motorisation(&self, id: &str) -> Option<Vec<Value>> {
+        let (_, row) = unattached_motorisation(&self.policy, id)?;
+        unattached_allocation(
+            row,
+            self.records
+                .get(&SessionToken::new(id).ok()?)?
+                .value
+                .as_str(),
+        )
+    }
+
     pub fn confirmed_opening_motorisation_distribution(&self, id: &str) -> Option<Value> {
         let (_, row) = motorisation_distribution(&self.policy, id)?;
         let record = self.records.get(&SessionToken::new(id).ok()?)?;
@@ -2103,6 +2127,7 @@ impl SessionState {
                     let is_free =
                         free_placement_limit(&self.policy, requirement.id.as_str(), "").is_some();
                     let allowed_values = if is_free
+                        || unattached_motorisation(&self.policy,requirement.id.as_str()).is_some()
                         || motorisation_distribution(&self.policy, requirement.id.as_str())
                             .is_some()
                     {
@@ -2455,6 +2480,14 @@ impl SessionState {
                     })
                     .collect()
             }),
+            unattached_motorisation_pools: contract.document().get("unattached_motorisation_pools").map(|pool|{
+                serde_json::json!({"air_facility_exclusion":pool["air_facility_exclusions"][viewer_side.as_str()],
+                    "pools":pool["by_side"][viewer_side.as_str()].as_array().unwrap().iter().map(|row|{
+                        let mut row=row.clone();
+                        row["allocations"]=serde_json::json!(self.confirmed_unattached_motorisation(row["id"].as_str().unwrap()));
+                        row
+                    }).collect::<Vec<_>>()})
+            }),
             remaining_motorisation_distributions: contract
                 .document()
                 .get("remaining_motorisation_distributions")
@@ -2557,6 +2590,12 @@ impl SessionState {
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
                 if contract
+                    .document()
+                    .get("unattached_motorisation_pools")
+                    .is_some()
+                {
+                    "cna-local-hotseat-view/v30"
+                } else if contract
                     .document()
                     .get("remaining_motorisation_distributions")
                     .is_some()
@@ -2779,6 +2818,13 @@ pub fn apply_setup_record(
     {
         return Err(SessionCommandError::Rejected("motorisation distribution requires confirmed prerequisites, exact conserved points, owner and priority minima".to_owned()));
     }
+    if let Some((side, row)) = unattached_motorisation(policy, requirement.as_str())
+        && (actor.as_str() != side
+            || unattached_allocation(row, value.as_str()).is_none()
+            || store.store().state().records.contains_key(&requirement))
+    {
+        return Err(SessionCommandError::Rejected("unattached motorisation requires owner, legal distinct locations and exact conserved points".to_owned()));
+    }
     let mut events = vec![setup_record_event(
         actor.clone(),
         requirement.clone(),
@@ -2961,6 +3007,54 @@ fn transact_session(
             |state| validate_session_state(state, policy, &machine),
         )
         .map_err(SessionCommandError::Durable)
+}
+
+fn unattached_motorisation<'a>(
+    policy: &'a SessionPolicy,
+    id: &str,
+) -> Option<(&'static str, &'a Value)> {
+    let pool = policy
+        .setup_contract
+        .as_ref()?
+        .get("unattached_motorisation_pools")?;
+    ["axis", "cw"].into_iter().find_map(|side| {
+        pool["by_side"][side]
+            .as_array()?
+            .iter()
+            .find(|r| r["id"] == id)
+            .map(|r| (side, r))
+    })
+}
+
+fn unattached_allocation(row: &Value, value: &str) -> Option<Vec<Value>> {
+    if value.len() > 128 {
+        return None;
+    }
+    let parts = value.strip_prefix("at-")?.split('-').collect::<Vec<_>>();
+    if parts.is_empty()
+        || parts.len() % 2 != 0
+        || parts.len() / 2 > row["max_locations"].as_u64()? as usize
+    {
+        return None;
+    }
+    let mut last = "";
+    let mut total = 0_u64;
+    let mut allocations = Vec::new();
+    for [location, count] in parts.as_chunks::<2>().0 {
+        let points = count.parse::<u64>().ok()?;
+        if *location <= last
+            || !row["locations"].as_array()?.iter().any(|c| c == *location)
+            || points == 0
+            || points > row["points"].as_u64()?
+            || *count != points.to_string()
+        {
+            return None;
+        }
+        total = total.checked_add(points)?;
+        allocations.push(serde_json::json!({"location":location,"points":points}));
+        last = location;
+    }
+    (total == row["points"].as_u64()?).then_some(allocations)
 }
 
 fn motorisation_distribution<'a>(
@@ -3194,7 +3288,16 @@ fn reduce_session_event(
                 .map_or_else(
                     || {
                         motorisation_distribution(policy, payload.requirement.as_str()).map_or_else(
-                            || requirement.allowed_values.contains(&payload.value),
+                            || {
+                                unattached_motorisation(policy, payload.requirement.as_str())
+                                    .map_or_else(
+                                        || requirement.allowed_values.contains(&payload.value),
+                                        |(_, row)| {
+                                            unattached_allocation(row, payload.value.as_str())
+                                                .is_some()
+                                        },
+                                    )
+                            },
                             |(_, row)| motorisation_points(row, payload.value.as_str()).is_some(),
                         )
                     },
@@ -3465,7 +3568,16 @@ fn validate_session_state(
                 .map_or_else(
                     || {
                         motorisation_distribution(policy, requirement_id.as_str()).map_or_else(
-                            || requirement.allowed_values.contains(&record.value),
+                            || {
+                                unattached_motorisation(policy, requirement_id.as_str())
+                                    .map_or_else(
+                                        || requirement.allowed_values.contains(&record.value),
+                                        |(_, row)| {
+                                            unattached_allocation(row, record.value.as_str())
+                                                .is_some()
+                                        },
+                                    )
+                            },
                             |(_, row)| motorisation_points(row, record.value.as_str()).is_some(),
                         )
                     },
@@ -5107,6 +5219,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("remaining_motorisation_distributions") {
         harbor_keys.push("remaining_motorisation_distributions");
     }
+    if object.contains_key("unattached_motorisation_pools") {
+        harbor_keys.push("unattached_motorisation_pools");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -5196,6 +5311,7 @@ fn validate_hotseat_setup_contract(
             scenario_id,
             mode,
         )
+        || !crate::source_setup_contract::valid_unattached_motorisation(contract, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -6495,6 +6611,21 @@ fn validate_hotseat_setup_contract(
                     .is_some()
                 {
                     return Err("duplicate remaining motorisation distribution".to_owned());
+                }
+            }
+        }
+    }
+    if let Some(pool) = contract.get("unattached_motorisation_pools") {
+        for side in ["axis", "cw"] {
+            for row in pool["by_side"][side].as_array().unwrap() {
+                if expected_policy
+                    .insert(
+                        (row["id"].as_str().unwrap().to_owned(), side.to_owned()),
+                        vec!["source-unattached-pool".to_owned()],
+                    )
+                    .is_some()
+                {
+                    return Err("duplicate unattached motorisation pool".to_owned());
                 }
             }
         }

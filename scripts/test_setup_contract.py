@@ -3945,3 +3945,22 @@ def test_remaining_motorisation_actual_predecessor(tmp_path):
     assert (
         setup_contract._legacy_hotseat_before_remaining_distributions(current) == prior
     )
+
+
+def test_unattached_motorisation_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    pool = current["unattached_motorisation_pools"]
+    assert [r["points"] for r in pool["by_side"]["axis"]] == [180, 125]
+    assert [r["points"] for r in pool["by_side"]["cw"]] == [50, 20, 45]
+    assert all(v["points"] == 50 for v in pool["air_facility_exclusions"].values())
+    assert pool["by_side"]["axis"][1]["locations"] == ["A4827", "B0513"]
+    assert pool["by_side"]["cw"][1]["locations"] == ["E3613", "E3714"]
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "e07d84845ae3d68991789d408ac0ad0df4b07f3d"
+    )
+    assert (
+        setup_contract._legacy_hotseat_before_unattached_motorisation(current) == prior
+    )
