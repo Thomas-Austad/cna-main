@@ -36,6 +36,7 @@ SYNTHETIC_NOTICES = {
     "EXTRACTION.md": b"synthetic provenance\n",
 }
 LEGACY_HOTSEAT_PRODUCER_COMMIT = "6ec196ea144f028c2457414037e211a9e91aaf36"
+PRE_EL_GREIN_PRODUCER_COMMIT = "44eea92d1530a65008b5245bc04434acc8f7b4ea"
 
 
 def _produce_hotseat_contract_from_commit(
@@ -3412,7 +3413,9 @@ def test_tripoli_group_is_exact_source_bound_roster(tmp_path: Path) -> None:
     assert setup_contract.main(args) == 1
 
 
-def test_fixed_garrisons_complete_roster():
+def test_fixed_garrisons_complete_roster(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     selection = setup_contract.HotseatSelection(
         "scenario:grazianis-offensive", "land-only"
     )
@@ -3445,10 +3448,33 @@ def test_fixed_garrisons_complete_roster():
     }
     previous = setup_contract._legacy_hotseat_before_el_grein(contract)
     assert "opening_harbor" not in previous
-    assert (
-        previous["contract_sha256"]
-        == "a3a76d663b1d08e94f636c475851800dd35c633b5b6d2a335865c66d45236b53"
+    produced = _produce_hotseat_contract_from_commit(
+        tmp_path, PRE_EL_GREIN_PRODUCER_COMMIT
     )
+    assert previous == produced, (
+        "the compatibility projection must equal the actual pre-el-Grein producer "
+        f"(producer sha={produced['contract_sha256']}, "
+        f"projection sha={previous['contract_sha256']})"
+    )
+    contract_path = tmp_path / "actual-pre-el-grein.json"
+    contract_path.write_text(json.dumps(produced), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(contract_path),
+                "--resolve-map-cells",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["contract"] == produced
 
     assert not contract["coverage"]["start_eligible"]
     prior = setup_contract._legacy_hotseat_before_fixed_garrisons(contract)

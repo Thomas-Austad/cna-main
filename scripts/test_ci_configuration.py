@@ -189,6 +189,13 @@ def test_P07_01_workflow_fetches_the_exact_historical_hotseat_producer() -> None
     assert content.index(fetch) < content.index(
         "Test crash-safe headless persistence boundary"
     )
+    prior_fetch = (
+        "git fetch --no-tags --depth=1 origin 44eea92d1530a65008b5245bc04434acc8f7b4ea"
+    )
+    assert prior_fetch in content
+    assert content.index(prior_fetch) < content.index(
+        "Test source-bound setup contract producer"
+    )
 
 
 def test_P02_05_workflow_checks_the_locked_rust_clock_on_both_platforms() -> None:
