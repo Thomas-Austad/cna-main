@@ -3928,3 +3928,20 @@ def test_motorisation_distributions_actual_predecessor(tmp_path):
         setup_contract._legacy_hotseat_before_motorisation_distributions(current)
         == prior
     )
+
+
+def test_remaining_motorisation_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    rows = current["remaining_motorisation_distributions"]["by_side"]
+    assert [r["distribution_points"] for r in rows["axis"]] == [15, 15, 10, 20, 5, 5]
+    assert [r["distribution_points"] for r in rows["cw"]] == [20, 10, 22, 20, 20]
+    assert rows["cw"][-1]["locations"] == ["E3613", "E3714"]
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "8b6b0a67dabd9f7298784ee20055679691ee86b8"
+    )
+    assert (
+        setup_contract._legacy_hotseat_before_remaining_distributions(current) == prior
+    )

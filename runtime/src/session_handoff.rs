@@ -346,9 +346,12 @@ impl SessionPolicy {
                 ));
             }
         }
-        if let Some(pool) = contract
-            .document()
-            .get("opening_motorisation_distributions")
+        for pool in [
+            "opening_motorisation_distributions",
+            "remaining_motorisation_distributions",
+        ]
+        .into_iter()
+        .filter_map(|key| contract.document().get(key))
         {
             for side in ["axis", "cw"] {
                 for row in pool["by_side"][side].as_array().unwrap() {
@@ -1153,6 +1156,8 @@ pub struct LocalHotseatOwnState {
     pub opening_motorisation: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opening_motorisation_distributions: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remaining_motorisation_distributions: Option<Value>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -2450,6 +2455,37 @@ impl SessionState {
                     })
                     .collect()
             }),
+            remaining_motorisation_distributions: contract
+                .document()
+                .get("remaining_motorisation_distributions")
+                .map(|pool| {
+                    Value::Array(
+                        pool["by_side"][viewer_side.as_str()]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|row| {
+                                let mut row = row.clone();
+                                let location = self
+                                    .records
+                                    .get(
+                                        &SessionToken::new(
+                                            row["location_requirement_id"].as_str().unwrap(),
+                                        )
+                                        .unwrap(),
+                                    )
+                                    .map(|r| r.value.as_str().to_owned());
+                                row["recorded_location"] = serde_json::json!(location);
+                                row["allocations"] = self
+                                    .confirmed_opening_motorisation_distribution(
+                                        row["id"].as_str().unwrap(),
+                                    )
+                                    .unwrap_or(Value::Null);
+                                row
+                            })
+                            .collect(),
+                    )
+                }),
             opening_motorisation_distributions: contract
                 .document()
                 .get("opening_motorisation_distributions")
@@ -2521,6 +2557,12 @@ impl SessionState {
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
                 if contract
+                    .document()
+                    .get("remaining_motorisation_distributions")
+                    .is_some()
+                {
+                    "cna-local-hotseat-view/v29"
+                } else if contract
                     .document()
                     .get("opening_motorisation_distributions")
                     .is_some()
@@ -2925,16 +2967,21 @@ fn motorisation_distribution<'a>(
     policy: &'a SessionPolicy,
     id: &str,
 ) -> Option<(&'static str, &'a Value)> {
-    let pool = policy
-        .setup_contract
-        .as_ref()?
-        .get("opening_motorisation_distributions")?;
-    ["axis", "cw"].into_iter().find_map(|side| {
-        pool["by_side"][side]
-            .as_array()?
-            .iter()
-            .find(|r| r["id"] == id)
-            .map(|r| (side, r))
+    let contract = policy.setup_contract.as_ref()?;
+    [
+        "opening_motorisation_distributions",
+        "remaining_motorisation_distributions",
+    ]
+    .into_iter()
+    .filter_map(|key| contract.get(key))
+    .find_map(|pool| {
+        ["axis", "cw"].into_iter().find_map(|side| {
+            pool["by_side"][side]
+                .as_array()?
+                .iter()
+                .find(|r| r["id"] == id)
+                .map(|r| (side, r))
+        })
     })
 }
 
@@ -2971,7 +3018,16 @@ fn motorisation_distribution_ready(
             && row["prerequisites"].as_array().unwrap().iter().all(|p| {
                 state.records.iter().any(|(id, record)| {
                     p["id"] == id.as_str()
-                        && p["value"] == record.value.as_str()
+                        && (p["value"] == record.value.as_str()
+                            || p["values"].as_array().is_some_and(|values| {
+                                values.iter().any(|v| v == record.value.as_str())
+                            })
+                            || (p["recorded"] == true
+                                && motorisation_distribution(policy, id.as_str()).is_some_and(
+                                    |(_, prior)| {
+                                        motorisation_points(prior, record.value.as_str()).is_some()
+                                    },
+                                )))
                         && record.actor.as_str() == side
                 })
             }),
@@ -5048,6 +5104,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("opening_motorisation_distributions") {
         harbor_keys.push("opening_motorisation_distributions");
     }
+    if object.contains_key("remaining_motorisation_distributions") {
+        harbor_keys.push("remaining_motorisation_distributions");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -5128,6 +5187,11 @@ fn validate_hotseat_setup_contract(
         || !crate::source_setup_contract::valid_opening_toe_refinements(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_motorisation(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_motorisation_distributions(
+            contract,
+            scenario_id,
+            mode,
+        )
+        || !crate::source_setup_contract::valid_remaining_motorisation_distributions(
             contract,
             scenario_id,
             mode,
@@ -6399,6 +6463,38 @@ fn validate_hotseat_setup_contract(
                     .is_some()
                 {
                     return Err("duplicate motorisation distribution".to_owned());
+                }
+            }
+        }
+    }
+    if let Some(pool) = contract.get("remaining_motorisation_distributions") {
+        for side in ["axis", "cw"] {
+            for row in pool["by_side"][side].as_array().unwrap() {
+                for p in row["prerequisites"].as_array().unwrap() {
+                    let expected = if p["recorded"] == true {
+                        vec!["source-allocation-pool".to_owned()]
+                    } else if let Some(values) = p["values"].as_array() {
+                        values
+                            .iter()
+                            .map(|v| v.as_str().unwrap().to_owned())
+                            .collect()
+                    } else {
+                        vec![p["value"].as_str().unwrap().to_owned()]
+                    };
+                    if expected_policy.get(&(p["id"].as_str().unwrap().to_owned(), side.to_owned()))
+                        != Some(&expected)
+                    {
+                        return Err("remaining motorisation prerequisite differs".to_owned());
+                    }
+                }
+                if expected_policy
+                    .insert(
+                        (row["id"].as_str().unwrap().to_owned(), side.to_owned()),
+                        vec!["source-allocation-pool".to_owned()],
+                    )
+                    .is_some()
+                {
+                    return Err("duplicate remaining motorisation distribution".to_owned());
                 }
             }
         }
