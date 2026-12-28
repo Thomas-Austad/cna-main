@@ -1262,6 +1262,7 @@ fn hotseat_apply_command(
                 | "cw-free-opening-placement"
                 | "saharan-opening-placement"
                 | "cairo-opening-placement"
+                | "alexandria-opening-placement"
         )
     {
         return Err(invalid_input("prepared command schema or operation is unsupported").into());
@@ -1329,6 +1330,11 @@ fn hotseat_apply_command(
         && (command.actor != "cw" || !contract.has_cairo_requirement(&command.requirement_id))
     {
         return Err(invalid_input("not a verified Cairo placement requirement").into());
+    }
+    if command.operation == "alexandria-opening-placement"
+        && (command.actor != "cw" || !contract.has_alexandria_requirement(&command.requirement_id))
+    {
+        return Err(invalid_input("not a verified Alexandria placement requirement").into());
     }
     if command.actor != "axis" && command.actor != "cw" {
         return Err(invalid_input("prepared command actor must be axis or cw").into());
@@ -1692,7 +1698,8 @@ fn hotseat_record(
     let free_requirement = contract.has_axis_free_requirement(requirement_id)
         || contract.has_cw_free_requirement(requirement_id)
         || contract.has_saharan_requirement(requirement_id)
-        || contract.has_cairo_requirement(requirement_id);
+        || contract.has_cairo_requirement(requirement_id)
+        || contract.has_alexandria_requirement(requirement_id);
     if !free_requirement
         && !selection_requirement
         && !fixed_group_requirement

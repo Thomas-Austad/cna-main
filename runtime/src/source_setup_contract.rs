@@ -952,6 +952,12 @@ impl VerifiedSetupHotseat {
             .is_some_and(|gs| gs.iter().any(|g| g["id"] == id))
     }
 
+    pub fn has_alexandria_requirement(&self, id: &str) -> bool {
+        self.document
+            .get("alexandria_opening_placements")
+            .is_some_and(|p| ["group", "marker"].iter().any(|k| p[*k]["id"] == id))
+    }
+
     pub(crate) fn document(&self) -> &Value {
         &self.document
     }
@@ -1329,6 +1335,8 @@ struct HotseatContractDocument {
     saharan_opening_placement: Option<Value>,
     #[serde(default)]
     cairo_opening_placements: Option<Value>,
+    #[serde(default)]
+    alexandria_opening_placements: Option<Value>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1425,6 +1433,25 @@ pub(crate) fn valid_cairo_opening_placements(document: &Value, scenario: &str, m
                 && canonical_state_hash(groups).ok().as_deref()
                     == Some(
                         "sha256:20538e7eca0f53ee61ca0d0085e3b165b84b3ecc42ab895cee4feedc4c53a54b",
+                    )
+        }
+    }
+}
+
+pub(crate) fn valid_alexandria_opening_placements(
+    document: &Value,
+    scenario: &str,
+    mode: &str,
+) -> bool {
+    match document.get("alexandria_opening_placements") {
+        None => true,
+        Some(groups) => {
+            scenario == "scenario:grazianis-offensive"
+                && mode == "land-only"
+                && document.get("cairo_opening_placements").is_some()
+                && canonical_state_hash(groups).ok().as_deref()
+                    == Some(
+                        "sha256:75cd0cffa84cbcf09c2b053355002a912665f54193ef386ee60b2ba0a1082634",
                     )
         }
     }
@@ -3956,6 +3983,7 @@ fn validate_hotseat_contract_document(
         || !valid_cw_free_placements(&document, scenario_id, mode)
         || !valid_saharan_opening_placement(&document, scenario_id, mode)
         || !valid_cairo_opening_placements(&document, scenario_id, mode)
+        || !valid_alexandria_opening_placements(&document, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -3963,6 +3991,7 @@ fn validate_hotseat_contract_document(
     let _cw_free_pool = parsed.cw_free_placements;
     let _saharan = parsed.saharan_opening_placement;
     let _cairo = parsed.cairo_opening_placements;
+    let _alexandria = parsed.alexandria_opening_placements;
     if !valid_opening_harbor_extension(&document, scenario_id, mode) {
         return Err(
             "opening harbor and el Grein do not match the source-bound extension".to_owned(),

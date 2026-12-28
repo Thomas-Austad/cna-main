@@ -3903,6 +3903,190 @@ def _derive_cairo_opening_placements(selection, source, bundle, root):
     }
 
 
+def _derive_alexandria_opening_placements(selection, source, bundle, root):
+    """Whole NZ roster and independent loose broken-down marker choices."""
+    if (
+        selection.scenario_id != "scenario:grazianis-offensive"
+        or selection.mode != "land-only"
+    ):
+        return None
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/oa/cw.json",
+        "data/tables/unit-characteristics.json",
+        "data/tables/stacking-point-values.json",
+        "data/tables/terrain-effects.json",
+        "data/map/hexes.json",
+        "data/map/places.json",
+        "rules/50-stacking-and-zoc.md",
+        "rules/scenarios/00-reading-scenarios.md",
+        "rules/95-abstract-logistics-and-air.md",
+        "rules/scenarios/10-the-italians.md",
+        "rulings/R-189.md",
+        "rules/90-special.md",
+        "rulings/R-098.md",
+        "data/tables/weapon-systems.json",
+    ]
+    verified = {
+        p: _verified_bundle_bytes(bundle, root, p, "Alexandria opening") for p in paths
+    }
+
+    def data(p):
+        return _strict_json_bytes(verified[p][0], p)
+
+    rows = source["sides"]["cw"]["deployments"]
+    cells = ["E3613", "E3714"]
+    hq = "unit:cw:2-nz-hq"
+    brigade = "unit:cw:4-nz-hq"
+    direct = ["unit:cw:27-nz", "unit:cw:2-nz-cv", "unit:cw:4-nz-fld"]
+    if (
+        rows[11]["placement"] != {"hexes": cells}
+        or rows[11]["units"]
+        != [{"unit": hq, "alone": True}, {"unit": brigade}]
+        + [{"unit": u} for u in direct]
+        or rows[11]["trucks"] != {"light": 10, "medium": 15, "heavy": 5}
+    ):
+        raise SetupContractError("Alexandria NZ row differs")
+    oa = {u["id"]: u for f in data(paths[1])["formations"] for u in f["units"]}
+    children = [f"unit:cw:{i}-nz" for i in [18, 19, 20]]
+    if (
+        oa[hq]["parent"] is not None
+        or oa[brigade]["parent"] != hq
+        or {u["id"] for u in oa.values() if u.get("parent") == brigade} != set(children)
+    ):
+        raise SetupContractError("Alexandria OA roster differs")
+    excluded = {
+        "unit:cw:5-nz-hq",
+        "unit:cw:6-nz-hq",
+        "unit:cw:7-nz",
+        "unit:cw:5-nz-fld",
+        "unit:cw:6-nz-fld",
+        "unit:cw:14-nz-lt",
+    }
+    if {u["id"] for u in oa.values() if u.get("parent") == hq} != set(
+        [brigade] + direct
+    ) | excluded or any(oa[u]["arrives"] == "deployed" for u in excluded):
+        raise SetupContractError("Alexandria excluded OA arrivals differ")
+    expected = {
+        hq: ("a", "hq"),
+        brigade: ("a", "hq"),
+        **{u: ("m", "battalion") for u in children},
+        **dict(
+            zip(
+                direct,
+                [("u", "battalion"), ("ll", "battalion"), ("x", "battalion")],
+                strict=True,
+            )
+        ),
+    }
+    chars = {r["id_code"]: r for r in data(paths[2])["rows"] if r["nation"] == "cw"}
+    for uid, (code, equivalent) in expected.items():
+        if (
+            oa[uid]["arrives"] != "deployed"
+            or oa[uid]["id_code"] != code
+            or chars[code]["equivalent"] != equivalent
+            or (
+                uid not in {hq, brigade}
+                and any(v.get("parent") == uid for v in oa.values())
+            )
+        ):
+            raise SetupContractError("Alexandria unit equivalent differs")
+    if any(oa[u]["parent"] != hq for u in direct) or not any(
+        r["equivalent"] == "battalion" and r["sp"] == 1 for r in data(paths[3])["rows"]
+    ):
+        raise SetupContractError("Alexandria stacking bound differs")
+    places = {p["id"]: p for p in data(paths[6])["places"]}
+    hexes = {h["id"]: h for h in data(paths[5])["hexes"]}
+    capacity = next(
+        r["stacking"]
+        for r in data(paths[4])["rows"]
+        if r["kind"] == "hex" and r["terrain"] == "major-city"
+    )
+    if (
+        sorted(p["hex"] for p in places.values() if p["id"].startswith("alexandria"))
+        != cells
+        or capacity != 8
+        or any(hexes[c]["terrain"] != "major-city" for c in cells)
+    ):
+        raise SetupContractError("Alexandria city hexes differ")
+    blocked = set()
+    for side, side_doc in source["sides"].items():
+        for idx, row in enumerate(side_doc["deployments"]):
+            if side == "cw" and idx in {11, 15}:
+                continue
+            if any(uid in json.dumps(row["units"]) for uid in expected):
+                raise SetupContractError("Alexandria roster overlaps opening")
+            loc = row["placement"]
+            if "hexes" in loc:
+                blocked.update(loc["hexes"])
+            elif "place" in loc:
+                for place in (
+                    [loc["place"]] if isinstance(loc["place"], str) else loc["place"]
+                ):
+                    blocked.update(places[place].get("hexes", [places[place]["hex"]]))
+            elif (
+                side == "axis"
+                and idx in {21, 22, 23, 24, 25}
+                and loc
+                in (
+                    {"region": "libya"},
+                    {"within": {"of": "C0716", "hexes": 3}},
+                    {"sheets": ["A", "B"]},
+                    {"box": "tripoli"},
+                    {"box": "tripolitania"},
+                )
+            ):
+                pass
+            elif side == "cw" and idx == 14 and loc == {"sheets": ["D", "E"]}:
+                # Implemented D/E pool explicitly excludes named cities.
+                pass
+            else:
+                raise SetupContractError("Unexpected overlapping opening location")
+    if blocked & set(cells):
+        raise SetupContractError("Alexandria combat occupancy differs")
+    marker_note = "Broken-down vehicles in Alexandria: 2 TOE points of A9 cruiser tanks and 1 TOE point of A10 cruiser tanks, not tied to a listed unit; the schema has no field for loose broken-down TOE."
+    if rows[15] != {"placement": {"hexes": cells}, "units": [], "notes": [marker_note]}:
+        raise SetupContractError("Alexandria loose breakdown source differs")
+    weapon_rows = {r["id"]: r for r in data(paths[14])["rows"]}
+    contents = []
+    for name, identity, points in [
+        ("A9 Cruiser", "weapon:cw:a9-cruiser", 2),
+        ("A10 Cruiser", "weapon:cw:a10-cruiser", 1),
+    ]:
+        row = weapon_rows[identity]
+        if row["weapon"] != name or row["nation"] != "cw" or row["class"] != "tank":
+            raise SetupContractError("Alexandria breakdown weapon identity differs")
+        contents.append({"weapon_id": identity, "toe_points": points})
+    # §59.2 allows whole or split in multiple-hex choices. No active
+    # attachment: 6 full battalions + 2 zero-SP HQs. Row15 has no unit;
+    # §21.41–45 marker contents and §9.11–15 marker zero SP allow co-location.
+    # No marker number, ownership change, repair or active TOE inferred.
+    return {
+        "schema_version": 1,
+        "kind": "alexandria-roster-and-loose-marker-choices",
+        "cell_limits": dict.fromkeys(cells, capacity),
+        "group": {
+            "id": "setup.cw.deployment.11.alexandria-location",
+            "source_pointer": "/sides/cw/deployments/11",
+            "members": [
+                {"unit_id": uid, "nominal_parent": oa[uid]["parent"]}
+                for uid in expected
+            ],
+            "locations": cells,
+            "conservative_sp_ceiling": 6,
+        },
+        "marker": {
+            "id": "setup.cw.deployment.15.alexandria-marker-location",
+            "source_pointer": "/sides/cw/deployments/15",
+            "kind": "loose-broken-down-vehicles",
+            "contents": contents,
+            "locations": cells,
+            "conservative_sp_ceiling": 0,
+        },
+        "sources": [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths],
+    }
+
+
 def _derive_opening_harbor(selection, source, bundle, root):
     """Initial harbor facts only; no throughput, combat, or removal semantics."""
     if (
@@ -4688,13 +4872,29 @@ def _derive_hotseat_contract(
     )
     if cairo is not None:
         body["cairo_opening_placements"] = cairo
+    alexandria = _derive_alexandria_opening_placements(
+        selection, source_document, bundle_manifest, root
+    )
+    if alexandria is not None:
+        body["alexandria_opening_placements"] = alexandria
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
     return body
 
 
+def _legacy_hotseat_before_alexandria(current):
+    if "alexandria_opening_placements" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("alexandria_opening_placements")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_cairo(current):
+    current = _legacy_hotseat_before_alexandria(current)
     if "cairo_opening_placements" not in current:
         return current
     old = copy.deepcopy(current)
@@ -4746,7 +4946,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    before_cairo = _legacy_hotseat_before_cairo(expected)
+    before_alexandria = _legacy_hotseat_before_alexandria(expected)
+    if contract == before_alexandria:
+        return before_alexandria["contract_sha256"]
+    before_cairo = _legacy_hotseat_before_cairo(before_alexandria)
     if contract == before_cairo:
         return before_cairo["contract_sha256"]
     before_saharan = _legacy_hotseat_before_saharan(before_cairo)
@@ -8908,7 +9111,8 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
-            before_cairo = _legacy_hotseat_before_cairo(computed)
+            before_alexandria = _legacy_hotseat_before_alexandria(computed)
+            before_cairo = _legacy_hotseat_before_cairo(before_alexandria)
             before_saharan = _legacy_hotseat_before_saharan(before_cairo)
             before_cw = _legacy_hotseat_before_cw_free(before_saharan)
             before_free = _legacy_hotseat_before_free(before_cw)
@@ -8919,7 +9123,9 @@ def main(argv: list[str] | None = None) -> int:
             legacy_before_tripoli = _legacy_hotseat_before_tripoli_group(
                 before_garrisons
             )
-            if submitted == before_cairo:
+            if submitted == before_alexandria:
+                verified = before_alexandria
+            elif submitted == before_cairo:
                 verified = before_cairo
             elif submitted == before_saharan:
                 verified = before_saharan

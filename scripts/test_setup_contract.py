@@ -3687,3 +3687,41 @@ def test_cairo_whole_rosters_and_actual_predecessor(tmp_path):
         )
         == 0
     )
+
+
+def test_alexandria_whole_roster_loose_marker_and_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    pool = current["alexandria_opening_placements"]
+    a, b = pool["group"], pool["marker"]
+    assert len(a["members"]) == 8
+    assert a["conservative_sp_ceiling"] == 6 and b["conservative_sp_ceiling"] == 0
+    assert set(a["locations"]) == set(b["locations"]) == {"E3613", "E3714"}
+    assert b["contents"] == [
+        {"weapon_id": "weapon:cw:a9-cruiser", "toe_points": 2},
+        {"weapon_id": "weapon:cw:a10-cruiser", "toe_points": 1},
+    ]
+    assert pool["cell_limits"] == dict.fromkeys(a["locations"], 8)
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "463709e239930aafc25deac6c102a921d8140049"
+    )
+    assert setup_contract._legacy_hotseat_before_alexandria(current) == prior
+    path = tmp_path / "pre-alexandria.json"
+    path.write_text(json.dumps(prior), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(path),
+                "--resolve-map-cells",
+            ]
+        )
+        == 0
+    )

@@ -310,6 +310,21 @@ impl SessionPolicy {
                 ));
             }
         }
+        if let Some(pool) = contract.document().get("alexandria_opening_placements") {
+            for key in ["group", "marker"] {
+                let item = &pool[key];
+                requirements.push(SetupRequirement::new(
+                    SessionToken::new(item["id"].as_str().unwrap())?,
+                    cw.clone(),
+                    item["locations"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|cell| SessionToken::new(cell.as_str().unwrap()))
+                        .collect::<Result<Vec<_>, _>>()?,
+                ));
+            }
+        }
         let first_choice_side = contract
             .opening_initiative()
             .map(|initiative| SessionToken::new(initiative.holder_side.clone()))
@@ -1091,6 +1106,8 @@ pub struct LocalHotseatOwnState {
     pub saharan_opening_placement: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cairo_opening_placements: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alexandria_opening_placements: Option<Value>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -2227,11 +2244,27 @@ impl SessionState {
                     }
                 },
             ),
+            alexandria_opening_placements: contract
+                .document()
+                .get("alexandria_opening_placements")
+                .map(|pool| {
+                    if viewer_side.as_str() == "cw" {
+                        pool.clone()
+                    } else {
+                        Value::Null
+                    }
+                }),
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
                 if contract
+                    .document()
+                    .get("alexandria_opening_placements")
+                    .is_some()
+                {
+                    "cna-local-hotseat-view/v23"
+                } else if contract
                     .document()
                     .get("cairo_opening_placements")
                     .is_some()
@@ -2380,6 +2413,26 @@ pub fn apply_setup_record(
         return Err(SessionCommandError::Rejected(
             "Cairo placement has wrong owner, invalid or occupied cell, or existing record"
                 .to_owned(),
+        ));
+    }
+    if let Some(pool) = policy
+        .setup_contract
+        .as_ref()
+        .and_then(|c| c.get("alexandria_opening_placements"))
+        && let Some(item) = ["group", "marker"]
+            .iter()
+            .map(|k| &pool[*k])
+            .find(|item| item["id"] == requirement.as_str())
+        && (actor.as_str() != "cw"
+            || store.store().state().records.contains_key(&requirement)
+            || !item["locations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c == value.as_str()))
+    {
+        return Err(SessionCommandError::Rejected(
+            "Alexandria placement has wrong owner, invalid cell, or existing record".to_owned(),
         ));
     }
     let mut events = vec![setup_record_event(
@@ -4513,6 +4566,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("cairo_opening_placements") {
         harbor_keys.push("cairo_opening_placements");
     }
+    if object.contains_key("alexandria_opening_placements") {
+        harbor_keys.push("alexandria_opening_placements");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -4575,6 +4631,11 @@ fn validate_hotseat_setup_contract(
             mode,
         )
         || !crate::source_setup_contract::valid_cairo_opening_placements(
+            contract,
+            scenario_id,
+            mode,
+        )
+        || !crate::source_setup_contract::valid_alexandria_opening_placements(
             contract,
             scenario_id,
             mode,
@@ -5711,6 +5772,30 @@ fn validate_hotseat_setup_contract(
                 .is_some()
             {
                 return Err("duplicate Cairo placement requirement".to_owned());
+            }
+        }
+    }
+    if let Some(pool) = contract.get("alexandria_opening_placements") {
+        for member in pool["group"]["members"].as_array().unwrap() {
+            if !unit_ids.insert(member["unit_id"].as_str().unwrap().to_owned()) {
+                return Err("duplicate Alexandria placement identity".to_owned());
+            }
+        }
+        for key in ["group", "marker"] {
+            let item = &pool[key];
+            if expected_policy
+                .insert(
+                    (item["id"].as_str().unwrap().to_owned(), "cw".to_owned()),
+                    item["locations"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|c| c.as_str().unwrap().to_owned())
+                        .collect(),
+                )
+                .is_some()
+            {
+                return Err("duplicate Alexandria placement requirement".to_owned());
             }
         }
     }

@@ -43,6 +43,8 @@ jobs:
         run: git fetch --no-tags --depth=1 origin 1405b7551aea60097a15619c02a9492779a88250
       - name: Fetch exact pre-Cairo producer for compatibility
         run: git fetch --no-tags --depth=1 origin e63967cc1cd6b3d3a85c9cef3284ba147421cc85
+      - name: Fetch exact pre-Alexandria producer for compatibility
+        run: git fetch --no-tags --depth=1 origin 463709e239930aafc25deac6c102a921d8140049
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
