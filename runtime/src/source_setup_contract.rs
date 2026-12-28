@@ -945,6 +945,13 @@ impl VerifiedSetupHotseat {
             .is_some_and(|g| g["id"] == id)
     }
 
+    pub fn has_cairo_requirement(&self, id: &str) -> bool {
+        self.document
+            .get("cairo_opening_placements")
+            .and_then(|g| g["groups"].as_array())
+            .is_some_and(|gs| gs.iter().any(|g| g["id"] == id))
+    }
+
     pub(crate) fn document(&self) -> &Value {
         &self.document
     }
@@ -1320,6 +1327,8 @@ struct HotseatContractDocument {
     cw_free_placements: Option<Value>,
     #[serde(default)]
     saharan_opening_placement: Option<Value>,
+    #[serde(default)]
+    cairo_opening_placements: Option<Value>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1401,6 +1410,21 @@ pub(crate) fn valid_saharan_opening_placement(
                 && canonical_state_hash(group).ok().as_deref()
                     == Some(
                         "sha256:ddefc390612591ae1aa224eada4ccb281c0cfe0d16b494909178998fb7c8ddb7",
+                    )
+        }
+    }
+}
+
+pub(crate) fn valid_cairo_opening_placements(document: &Value, scenario: &str, mode: &str) -> bool {
+    match document.get("cairo_opening_placements") {
+        None => true,
+        Some(groups) => {
+            scenario == "scenario:grazianis-offensive"
+                && mode == "land-only"
+                && document.get("saharan_opening_placement").is_some()
+                && canonical_state_hash(groups).ok().as_deref()
+                    == Some(
+                        "sha256:20538e7eca0f53ee61ca0d0085e3b165b84b3ecc42ab895cee4feedc4c53a54b",
                     )
         }
     }
@@ -3931,12 +3955,14 @@ fn validate_hotseat_contract_document(
     if !valid_axis_free_placements(&document, scenario_id, mode)
         || !valid_cw_free_placements(&document, scenario_id, mode)
         || !valid_saharan_opening_placement(&document, scenario_id, mode)
+        || !valid_cairo_opening_placements(&document, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
     let _free_pool = parsed.axis_free_placements;
     let _cw_free_pool = parsed.cw_free_placements;
     let _saharan = parsed.saharan_opening_placement;
+    let _cairo = parsed.cairo_opening_placements;
     if !valid_opening_harbor_extension(&document, scenario_id, mode) {
         return Err(
             "opening harbor and el Grein do not match the source-bound extension".to_owned(),

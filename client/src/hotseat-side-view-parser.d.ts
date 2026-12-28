@@ -12,6 +12,7 @@ type HotseatSideViewBase = {
   start_eligible: false;
   own: {
     axis_free_placements?: {schema_version: number; kind: string; requirements: Array<{id:string;unit_id:string;source_pointer:string}>; cell_limits: Record<string,number>; sources: Array<{path:string;sha256:string}>} | null;
+    cairo_opening_placements?: {schema_version:number;kind:string;cell_limits:Record<string,number>;groups:Array<{id:string;source_pointer:string;members:Array<{unit_id:string;nominal_parent:string|null}>;locations:string[];conservative_sp_ceiling:number;source_status:string|null}>;sources:Array<{path:string;sha256:string}>}|null;
     saharan_opening_placement?: {schema_version:number;kind:string;id:string;source_pointer:string;members:Array<{unit_id:string;nominal_parent:string|null}>;center:string;radius:number;conservative_sp_ceiling:number;locations:string[];sources:Array<{path:string;sha256:string}>}|null;
     cw_free_placements?: {schema_version: number; kind: string; requirements: Array<{id:string;unit_id:string;source_pointer:string}>; cell_limits: Record<string,number>; sources: Array<{path:string;sha256:string}>} | null;
     opening_harbor?: { schema_version: 1; kind: "source-defined-opening-harbor"; hex_id: "C4807"; place_id: "tobruk"; port_efficiency_level: 2; blockship: {id: string; present: true}; source_pointer: string; oa_source_pointer: string; sources: Array<{path: string; sha256: string}> };
@@ -438,7 +439,7 @@ export type HotseatSideView =
       };
     })
   | (HotseatSideViewBase & {
-      schema: "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15" | "cna-local-hotseat-view/v16" | "cna-local-hotseat-view/v17" | "cna-local-hotseat-view/v18" | "cna-local-hotseat-view/v19" | "cna-local-hotseat-view/v20" | "cna-local-hotseat-view/v21";
+      schema: "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15" | "cna-local-hotseat-view/v16" | "cna-local-hotseat-view/v17" | "cna-local-hotseat-view/v18" | "cna-local-hotseat-view/v19" | "cna-local-hotseat-view/v20" | "cna-local-hotseat-view/v21" | "cna-local-hotseat-view/v22";
       session_binding: HotseatSessionBinding;
       own: HotseatSideViewBase["own"] & {
         fixed_groups: Array<{
@@ -598,3 +599,5 @@ export const MAX_HOTSEAT_VIEW_BYTES: number;
 export function prepareAxisFreePlacementCommand(snapshot: HotseatSideView, side: HotseatSide, requirementId:string, value:string, requestId:string): Omit<ReturnType<typeof prepareFirstLineTruckCommand>,"operation"> & {operation:"axis-free-opening-placement" | "cw-free-opening-placement"};
 
 export function prepareSaharanOpeningPlacementCommand(snapshot: HotseatSideView, value:string, requestId:string): Omit<ReturnType<typeof prepareFirstLineTruckCommand>,"operation"> & {operation:"saharan-opening-placement"};
+
+export function prepareCairoOpeningPlacementCommand(snapshot: HotseatSideView, requirementId:string, value:string, requestId:string): Omit<ReturnType<typeof prepareFirstLineTruckCommand>,"operation"> & {operation:"cairo-opening-placement"};

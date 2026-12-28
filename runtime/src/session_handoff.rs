@@ -296,6 +296,20 @@ impl SessionPolicy {
                     .collect::<Result<Vec<_>, _>>()?,
             ));
         }
+        if let Some(pool) = contract.document().get("cairo_opening_placements") {
+            for group in pool["groups"].as_array().unwrap() {
+                requirements.push(SetupRequirement::new(
+                    SessionToken::new(group["id"].as_str().unwrap())?,
+                    cw.clone(),
+                    group["locations"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|cell| SessionToken::new(cell.as_str().unwrap()))
+                        .collect::<Result<Vec<_>, _>>()?,
+                ));
+            }
+        }
         let first_choice_side = contract
             .opening_initiative()
             .map(|initiative| SessionToken::new(initiative.holder_side.clone()))
@@ -1075,6 +1089,8 @@ pub struct LocalHotseatOwnState {
     pub cw_free_placements: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saharan_opening_placement: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cairo_opening_placements: Option<Value>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -2202,11 +2218,26 @@ impl SessionState {
                     }
                 },
             ),
+            cairo_opening_placements: contract.document().get("cairo_opening_placements").map(
+                |pool| {
+                    if viewer_side.as_str() == "cw" {
+                        pool.clone()
+                    } else {
+                        Value::Null
+                    }
+                },
+            ),
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
                 if contract
+                    .document()
+                    .get("cairo_opening_placements")
+                    .is_some()
+                {
+                    "cna-local-hotseat-view/v22"
+                } else if contract
                     .document()
                     .get("saharan_opening_placement")
                     .is_some()
@@ -2334,6 +2365,21 @@ pub fn apply_setup_record(
     {
         return Err(SessionCommandError::Rejected(
             "Saharan placement has wrong owner, invalid cell, or existing record".to_owned(),
+        ));
+    }
+    if cairo_group(policy, requirement.as_str()).is_some()
+        && (actor.as_str() != "cw"
+            || store.store().state().records.contains_key(&requirement)
+            || !cairo_choice_fits(
+                store.store().state(),
+                policy,
+                requirement.as_str(),
+                value.as_str(),
+            ))
+    {
+        return Err(SessionCommandError::Rejected(
+            "Cairo placement has wrong owner, invalid or occupied cell, or existing record"
+                .to_owned(),
         ));
     }
     let mut events = vec![setup_record_event(
@@ -2538,6 +2584,43 @@ fn free_placement_limit(policy: &SessionPolicy, id: &str, cell: &str) -> Option<
     )
 }
 
+fn cairo_group<'a>(policy: &'a SessionPolicy, id: &str) -> Option<&'a Value> {
+    policy
+        .setup_contract
+        .as_ref()?
+        .get("cairo_opening_placements")?["groups"]
+        .as_array()?
+        .iter()
+        .find(|g| g["id"] == id)
+}
+
+fn cairo_choice_fits(state: &SessionState, policy: &SessionPolicy, id: &str, cell: &str) -> bool {
+    let Some(group) = cairo_group(policy, id) else {
+        return false;
+    };
+    if !group["locations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c == cell)
+    {
+        return false;
+    }
+    let pool = &policy.setup_contract.as_ref().unwrap()["cairo_opening_placements"];
+    let limit = pool["cell_limits"]
+        .get(cell)
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let used: u64 = state
+        .records
+        .iter()
+        .filter(|(other, record)| other.as_str() != id && record.value.as_str() == cell)
+        .filter_map(|(other, _)| cairo_group(policy, other.as_str()))
+        .map(|g| g["conservative_sp_ceiling"].as_u64().unwrap())
+        .sum();
+    used + group["conservative_sp_ceiling"].as_u64().unwrap() <= limit
+}
+
 fn validate_free_capacity(state: &SessionState, policy: &SessionPolicy) -> Result<(), String> {
     let mut occupied = BTreeMap::<&str, u64>::new();
     for (id, record) in &state.records {
@@ -2619,6 +2702,16 @@ fn reduce_session_event(
                             .to_owned(),
                     );
                 }
+            }
+            if cairo_group(policy, payload.requirement.as_str()).is_some()
+                && !cairo_choice_fits(
+                    state,
+                    policy,
+                    payload.requirement.as_str(),
+                    payload.value.as_str(),
+                )
+            {
+                return Err("Cairo opening placement exceeds shared city capacity".to_owned());
             }
             if let Some((group_requirement_id, group_location)) =
                 first_line_truck_split_prerequisite(policy, payload.requirement.as_str())?
@@ -2861,6 +2954,13 @@ fn validate_session_state(
     }
 
     validate_free_capacity(state, policy)?;
+    for (id, record) in &state.records {
+        if cairo_group(policy, id.as_str()).is_some()
+            && !cairo_choice_fits(state, policy, id.as_str(), record.value.as_str())
+        {
+            return Err("Cairo opening placement exceeds shared city capacity".to_owned());
+        }
+    }
     for (requirement_id, promotion) in &state.promoted_player_supply_groups {
         let record = state.records.get(requirement_id).ok_or_else(|| {
             format!("opening supply promotion {requirement_id} has no setup record")
@@ -4410,6 +4510,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("saharan_opening_placement") {
         harbor_keys.push("saharan_opening_placement");
     }
+    if object.contains_key("cairo_opening_placements") {
+        harbor_keys.push("cairo_opening_placements");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -4467,6 +4570,11 @@ fn validate_hotseat_setup_contract(
     if !crate::source_setup_contract::valid_axis_free_placements(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_cw_free_placements(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_saharan_opening_placement(
+            contract,
+            scenario_id,
+            mode,
+        )
+        || !crate::source_setup_contract::valid_cairo_opening_placements(
             contract,
             scenario_id,
             mode,
@@ -5581,6 +5689,29 @@ fn validate_hotseat_setup_contract(
             .is_some()
         {
             return Err("duplicate Saharan placement requirement".to_owned());
+        }
+    }
+    if let Some(pool) = contract.get("cairo_opening_placements") {
+        for group in pool["groups"].as_array().unwrap() {
+            for member in group["members"].as_array().unwrap() {
+                if !unit_ids.insert(member["unit_id"].as_str().unwrap().to_owned()) {
+                    return Err("duplicate Cairo placement identity".to_owned());
+                }
+            }
+            if expected_policy
+                .insert(
+                    (group["id"].as_str().unwrap().to_owned(), "cw".to_owned()),
+                    group["locations"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|c| c.as_str().unwrap().to_owned())
+                        .collect(),
+                )
+                .is_some()
+            {
+                return Err("duplicate Cairo placement requirement".to_owned());
+            }
         }
     }
     for requirement in policy_requirements {

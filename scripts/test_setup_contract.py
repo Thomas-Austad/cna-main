@@ -3651,3 +3651,39 @@ def test_saharan_opening_whole_group_and_actual_predecessor(tmp_path):
         )
         == 0
     )
+
+
+def test_cairo_whole_rosters_and_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    pool = current["cairo_opening_placements"]
+    a, b = pool["groups"]
+    assert len(a["members"]) == 10 and len(b["members"]) == 4
+    assert a["source_status"] == "in-training" and b["source_status"] is None
+    assert a["conservative_sp_ceiling"] == 7 and b["conservative_sp_ceiling"] == 4
+    assert set(a["locations"]) == {"E1430", "E1730", "E1830", "E1930", "E1931"}
+    assert set(b["locations"]) == set(a["locations"]) - {"E1430"}
+    assert pool["cell_limits"] == dict.fromkeys(a["locations"], 8)
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "e63967cc1cd6b3d3a85c9cef3284ba147421cc85"
+    )
+    assert setup_contract._legacy_hotseat_before_cairo(current) == prior
+    path = tmp_path / "pre-cairo.json"
+    path.write_text(json.dumps(prior), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(path),
+                "--resolve-map-cells",
+            ]
+        )
+        == 0
+    )

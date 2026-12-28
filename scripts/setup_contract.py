@@ -3730,6 +3730,179 @@ def _derive_saharan_opening_placement(selection, source, bundle, root):
     }
 
 
+def _derive_cairo_opening_placements(selection, source, bundle, root):
+    """Conservative whole-roster choices with shared city capacity."""
+    if (
+        selection.scenario_id != "scenario:grazianis-offensive"
+        or selection.mode != "land-only"
+    ):
+        return None
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/oa/cw.json",
+        "data/tables/unit-characteristics.json",
+        "data/tables/stacking-point-values.json",
+        "data/tables/terrain-effects.json",
+        "data/map/hexes.json",
+        "data/map/places.json",
+        "rules/50-stacking-and-zoc.md",
+        "rules/scenarios/00-reading-scenarios.md",
+        "rules/95-abstract-logistics-and-air.md",
+        "rules/10-units-and-state.md",
+        "rules/scenarios/10-the-italians.md",
+        "rulings/R-189.md",
+    ]
+    verified = {
+        p: _verified_bundle_bytes(bundle, root, p, "Cairo opening") for p in paths
+    }
+
+    def data(p):
+        return _strict_json_bytes(verified[p][0], p)
+
+    rows = source["sides"]["cw"]["deployments"]
+    hq = "unit:cw:6-aus-hq"
+    less = ["unit:cw:19-aus-hq", "unit:cw:2-1-afld", "unit:cw:2-2-afld"]
+    if rows[12]["placement"] != {"place": ["cairo", "helwan"]} or rows[12]["units"] != [
+        {"unit": hq, "status": "in-training", "less": less}
+    ]:
+        raise SetupContractError("Australian training opening row differs")
+    direct = ["unit:cw:8-fld", "unit:cw:1-wlch", "unit:cw:1-ches", "unit:cw:2-kor"]
+    if (
+        rows[13]["placement"] != {"place": "cairo"}
+        or [u["unit"] for u in rows[13]["units"]] != direct
+        or any(set(u) - {"unit", "notes"} for u in rows[13]["units"])
+    ):
+        raise SetupContractError("Cairo independent opening row differs")
+    oa = {u["id"]: u for f in data(paths[1])["formations"] for u in f["units"]}
+
+    def subtree(uid):
+        return [uid] + [
+            n
+            for child in oa.values()
+            if child.get("parent") == uid
+            for n in subtree(child["id"])
+        ]
+
+    excluded = {uid for base in less for uid in subtree(base)}
+    if excluded != set(less) | {
+        "unit:cw:2-4-aus",
+        "unit:cw:2-8-aus",
+        "unit:cw:2-11-aus",
+    } or any(oa[u]["arrives"] == "deployed" for u in excluded):
+        raise SetupContractError("Australian later-arrival exclusions differ")
+    training = [u for u in subtree(hq) if u not in excluded]
+    expected = {
+        hq: ("a", "hq"),
+        "unit:cw:16-aus-hq": ("f", "hq"),
+        "unit:cw:17-aus-hq": ("e", "hq"),
+        "unit:cw:6-auscav": ("ll", "battalion"),
+        **{f"unit:cw:2-{n}-aus": ("p", "battalion") for n in [1, 2, 3, 5, 6, 7]},
+        **dict(
+            zip(
+                direct,
+                [
+                    ("x", "battalion"),
+                    ("m", "battalion"),
+                    ("u", "battalion"),
+                    ("m", "battalion"),
+                ],
+                strict=True,
+            )
+        ),
+    }
+    chars = {r["id_code"]: r for r in data(paths[2])["rows"] if r["nation"] == "cw"}
+    if (
+        set(training + direct) != set(expected)
+        or oa[hq]["parent"] is not None
+        or any(oa[u]["parent"] is not None or len(subtree(u)) != 1 for u in direct)
+    ):
+        raise SetupContractError("Cairo roster differs")
+    for uid, (code, equivalent) in expected.items():
+        if (
+            oa[uid]["arrives"] != "deployed"
+            or oa[uid]["id_code"] != code
+            or chars[code]["equivalent"] != equivalent
+        ):
+            raise SetupContractError("Cairo roster equivalent differs")
+    if not any(
+        r["equivalent"] == "battalion" and r["sp"] == 1 for r in data(paths[3])["rows"]
+    ):
+        raise SetupContractError("Cairo stacking bound differs")
+    places = {p["id"]: p for p in data(paths[6])["places"]}
+    cairo = set(places["cairo"]["hexes"])
+    helwan = places["helwan"]["hex"]
+    if cairo != {"E1730", "E1829", "E1830", "E1930", "E1931"} or helwan != "E1430":
+        raise SetupContractError("Training place map differs")
+    hexes = {h["id"]: h for h in data(paths[5])["hexes"]}
+    city_capacity = next(
+        r["stacking"]
+        for r in data(paths[4])["rows"]
+        if r["kind"] == "hex" and r["terrain"] == "major-city"
+    )
+    if city_capacity != 8 or any(
+        hexes[c]["terrain"] != "major-city" for c in cairo | {helwan}
+    ):
+        raise SetupContractError("Training city capacity differs")
+    blocked = set()
+    for side, side_doc in source["sides"].items():
+        for idx, row in enumerate(side_doc["deployments"]):
+            if side == "cw" and idx in {12, 13}:
+                continue
+            if any(uid in json.dumps(row["units"]) for uid in expected):
+                raise SetupContractError("Cairo roster overlaps opening")
+            loc = row["placement"]
+            if "hexes" in loc:
+                blocked.update(loc["hexes"])
+            elif isinstance(loc.get("place"), str):
+                place = places[loc["place"]]
+                blocked.update(place.get("hexes", [place["hex"]]))
+            elif side == "axis" and idx in {21, 22, 23, 24, 25}:
+                # Existing Axis domains are A/B or the Saharan radius in C.
+                if loc not in (
+                    {"region": "libya"},
+                    {"within": {"of": "C0716", "hexes": 3}},
+                    {"sheets": ["A", "B"]},
+                    {"box": "tripoli"},
+                    {"box": "tripolitania"},
+                ):
+                    raise SetupContractError("Unexpected Axis domain")
+            elif side == "cw" and idx == 14 and loc == {"sheets": ["D", "E"]}:
+                # Implemented D/E independent pool excludes all named cities.
+                pass
+            else:
+                raise SetupContractError("Unexpected overlapping opening")
+    if blocked & (cairo | {helwan}) != {"E1829"}:
+        raise SetupContractError("Cairo fixed occupancy differs")
+    cairo = cairo - blocked
+    groups = []
+    for row, roster, locations, bound, status in [
+        (12, training, cairo | {helwan}, 7, "in-training"),
+        (13, direct, cairo, 4, None),
+    ]:
+        groups.append(
+            {
+                "id": f"setup.cw.deployment.{row}.city-location",
+                "source_pointer": f"/sides/cw/deployments/{row}",
+                "members": [
+                    {"unit_id": uid, "nominal_parent": oa[uid]["parent"]}
+                    for uid in roster
+                ],
+                "locations": sorted(locations),
+                "conservative_sp_ceiling": bound,
+                "source_status": status,
+            }
+        )
+    # HQ without modeled active attachment 0 SP; no instructor credit or
+    # actual training stage implied. §32.11–18 supply has 0 terrain SP.
+    return {
+        "schema_version": 1,
+        "kind": "cairo-helwan-whole-roster-choices",
+        "cell_limits": {c: city_capacity for c in sorted(cairo | {helwan})},
+        "groups": groups,
+        "sources": [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths],
+    }
+
+
 def _derive_opening_harbor(selection, source, bundle, root):
     """Initial harbor facts only; no throughput, combat, or removal semantics."""
     if (
@@ -4510,13 +4683,29 @@ def _derive_hotseat_contract(
     )
     if saharan is not None:
         body["saharan_opening_placement"] = saharan
+    cairo = _derive_cairo_opening_placements(
+        selection, source_document, bundle_manifest, root
+    )
+    if cairo is not None:
+        body["cairo_opening_placements"] = cairo
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
     return body
 
 
+def _legacy_hotseat_before_cairo(current):
+    if "cairo_opening_placements" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("cairo_opening_placements")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_saharan(current):
+    current = _legacy_hotseat_before_cairo(current)
     if "saharan_opening_placement" not in current:
         return current
     old = copy.deepcopy(current)
@@ -4557,7 +4746,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    before_saharan = _legacy_hotseat_before_saharan(expected)
+    before_cairo = _legacy_hotseat_before_cairo(expected)
+    if contract == before_cairo:
+        return before_cairo["contract_sha256"]
+    before_saharan = _legacy_hotseat_before_saharan(before_cairo)
     if contract == before_saharan:
         return before_saharan["contract_sha256"]
     before_cw = _legacy_hotseat_before_cw_free(before_saharan)
@@ -8716,7 +8908,8 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
-            before_saharan = _legacy_hotseat_before_saharan(computed)
+            before_cairo = _legacy_hotseat_before_cairo(computed)
+            before_saharan = _legacy_hotseat_before_saharan(before_cairo)
             before_cw = _legacy_hotseat_before_cw_free(before_saharan)
             before_free = _legacy_hotseat_before_free(before_cw)
             before_el_grein = _legacy_hotseat_before_el_grein(before_free)
@@ -8726,7 +8919,9 @@ def main(argv: list[str] | None = None) -> int:
             legacy_before_tripoli = _legacy_hotseat_before_tripoli_group(
                 before_garrisons
             )
-            if submitted == before_saharan:
+            if submitted == before_cairo:
+                verified = before_cairo
+            elif submitted == before_saharan:
                 verified = before_saharan
             elif submitted == before_cw:
                 verified = before_cw
