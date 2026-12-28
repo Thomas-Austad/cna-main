@@ -740,7 +740,8 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
             .map_or(0, Vec::len)
         + contract_document["cw_free_placements"]["requirements"]
             .as_array()
-            .map_or(0, Vec::len);
+            .map_or(0, Vec::len)
+        + usize::from(contract_document.get("saharan_opening_placement").is_some());
     let save_dir = temporary.path().join("two-side-session");
 
     let initialized = invoke_hotseat(
@@ -6935,7 +6936,8 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
             .map_or(0, Vec::len)
         + contract["cw_free_placements"]["requirements"]
             .as_array()
-            .map_or(0, Vec::len);
+            .map_or(0, Vec::len)
+        + usize::from(contract.get("saharan_opening_placement").is_some());
 
     let save_dir = temporary.path().join("fixed-group-session");
     let initialized = invoke_hotseat_with_identity(
@@ -7504,7 +7506,7 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
         )
     };
     let mut axis_view = view("axis");
-    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v20");
+    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v21");
     let axis_command = json!({
         "schema": "cna-local-hotseat-command/v4",
         "operation": "fixed-opening-group-confirmation",
@@ -7587,7 +7589,7 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
     assert_eq!(capture_tree(&save_dir).unwrap(), axis_saved_bytes);
 
     let cw_view_before = view("cw");
-    assert_eq!(cw_view_before["schema"], "cna-local-hotseat-view/v20");
+    assert_eq!(cw_view_before["schema"], "cna-local-hotseat-view/v21");
     let mut cw_command = json!({
         "schema": "cna-local-hotseat-command/v4",
         "operation": "fixed-opening-group-confirmation",
@@ -9159,6 +9161,17 @@ fn assert_hotseat_side_view(
             }
         );
     }
+    if let Some(group) = contract.get("saharan_opening_placement") {
+        expected_own_keys.insert("saharan_opening_placement".to_owned());
+        assert_eq!(
+            view["own"]["saharan_opening_placement"],
+            if viewer_side == "axis" {
+                group.clone()
+            } else {
+                Value::Null
+            }
+        );
+    }
     if contract.get("opening_harbor").is_some() {
         expected_own_keys.insert("opening_harbor".to_owned());
         assert_eq!(view["own"]["opening_harbor"], contract["opening_harbor"]);
@@ -9175,6 +9188,7 @@ fn assert_hotseat_side_view(
             | "cna-local-hotseat-view/v18"
             | "cna-local-hotseat-view/v19"
             | "cna-local-hotseat-view/v20"
+            | "cna-local-hotseat-view/v21"
     ) {
         expected_own_keys.insert("fixed_units".to_owned());
     }
@@ -9255,6 +9269,7 @@ fn assert_hotseat_side_view(
                 contract["axis_free_placements"]["requirements"]
                     .as_array()
                     .map_or(0, Vec::len)
+                    + usize::from(contract.get("saharan_opening_placement").is_some())
             } else {
                 contract["cw_free_placements"]["requirements"]
                     .as_array()
@@ -9336,6 +9351,7 @@ fn assert_hotseat_side_view(
                 | "cna-local-hotseat-view/v18"
                 | "cna-local-hotseat-view/v19"
                 | "cna-local-hotseat-view/v20"
+                | "cna-local-hotseat-view/v21"
         ) {
             visible_keys.insert("location_kind".to_owned());
             assert_eq!(visible["location_kind"], group["location"]["kind"]);
@@ -9435,6 +9451,10 @@ fn assert_hotseat_side_view(
         .as_object_mut()
         .unwrap()
         .remove("opening_harbor");
+    private_scan["own"]
+        .as_object_mut()
+        .unwrap()
+        .remove("saharan_opening_placement");
     private_scan["own"]
         .as_object_mut()
         .unwrap()
@@ -10660,6 +10680,9 @@ fn refresh_hotseat_contract_digest(contract: &mut Value) {
 }
 
 fn expected_hotseat_view_schema(contract: &Value) -> &'static str {
+    if contract.get("saharan_opening_placement").is_some() {
+        return "cna-local-hotseat-view/v21";
+    }
     if contract.get("cw_free_placements").is_some() {
         return "cna-local-hotseat-view/v20";
     }
@@ -10758,6 +10781,10 @@ fn remove_axis_dump_supply_group_extensions(contract: &mut Value) {
 }
 
 fn remove_tripolitania_box_extension(contract: &mut Value) {
+    contract
+        .as_object_mut()
+        .unwrap()
+        .remove("saharan_opening_placement");
     contract
         .as_object_mut()
         .unwrap()
@@ -11379,15 +11406,19 @@ fn opening_harbor_and_el_grein_extension_are_atomic_in_raw_policy() {
     raw["setup_contract"]
         .as_object_mut()
         .unwrap()
+        .remove("saharan_opening_placement");
+    raw["setup_contract"]
+        .as_object_mut()
+        .unwrap()
         .remove("cw_free_placements");
     raw["setup_contract"]
         .as_object_mut()
         .unwrap()
         .remove("axis_free_placements");
-    raw["requirements"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|r| !r["id"].as_str().unwrap().ends_with(".free-location"));
+    raw["requirements"].as_array_mut().unwrap().retain(|r| {
+        !r["id"].as_str().unwrap().ends_with(".free-location")
+            && r["id"] != "setup.axis.deployment.22.saharan-location"
+    });
     refresh_hotseat_contract_digest(&mut raw["setup_contract"]);
     let mut missing_harbor = raw.clone();
     missing_harbor["setup_contract"]
@@ -11688,6 +11719,10 @@ fn exact_pre_cw_free_producer_remains_compiled_replayable() {
     projection
         .as_object_mut()
         .unwrap()
+        .remove("saharan_opening_placement");
+    projection
+        .as_object_mut()
+        .unwrap()
         .remove("cw_free_placements");
     refresh_hotseat_contract_digest(&mut projection);
     let historical_path = temp.path().join("historical.json");
@@ -11746,6 +11781,209 @@ fn exact_pre_cw_free_producer_remains_compiled_replayable() {
         let view: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(view["schema"], "cna-local-hotseat-view/v19");
         assert!(view["own"].get("cw_free_placements").is_none());
+        assert_eq!(view["session_binding"]["store_version"], 1);
+        assert_eq!(
+            validate_client_hotseat_view(root, &view.to_string(), side),
+            view
+        );
+        assert_eq!(capture_tree(&save).unwrap(), before);
+    }
+}
+
+#[test]
+fn compiled_saharan_group_location_is_atomic_private_and_replayable() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let temp = TestDirectory::new();
+    let contract_path = temp.path().join("saharan.json");
+    let selection =
+        produce_public_hotseat(root, &contract_path, Some("scenario:grazianis-offensive"));
+    let contract: Value = serde_json::from_slice(&fs::read(&contract_path).unwrap()).unwrap();
+    let group = &contract["saharan_opening_placement"];
+    assert_eq!(group["locations"].as_array().unwrap().len(), 32);
+    assert_eq!(group["members"].as_array().unwrap().len(), 7);
+    let save = temp.path().join("saharan-save");
+    assert_success(
+        &invoke_hotseat(
+            &save,
+            &contract_path,
+            &selection,
+            "source-hotseat-init",
+            &[],
+        ),
+        "initialize Saharan group",
+    );
+    let view = |side| {
+        let output = invoke_hotseat(
+            &save,
+            &contract_path,
+            &selection,
+            "source-hotseat-view",
+            &viewer_side_arguments(side),
+        );
+        assert_success(&output, "view Saharan group");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let record = |version: u64, cell: &str, actor: &str, id: &str| {
+        invoke_hotseat(
+            &save,
+            &contract_path,
+            &selection,
+            "source-hotseat-record",
+            &[
+                "--requirement-id".to_owned(),
+                group["id"].as_str().unwrap().to_owned(),
+                "--request-id".to_owned(),
+                id.to_owned(),
+                "--expected-version".to_owned(),
+                version.to_string(),
+                "--actor".to_owned(),
+                actor.to_owned(),
+                "--value".to_owned(),
+                cell.to_owned(),
+            ],
+        )
+    };
+    let before = capture_tree(&save).unwrap();
+    for cell in [
+        "C0716",
+        "C1014",
+        "C0719",
+        "C0817",
+        "C0101",
+        "A0101",
+        "source-free-pool",
+    ] {
+        assert!(!record(0, cell, "axis", "bad").status.success());
+        assert_eq!(capture_tree(&save).unwrap(), before);
+    }
+    assert!(!record(0, "C0414", "cw", "bad-side").status.success());
+    assert_eq!(capture_tree(&save).unwrap(), before);
+    assert_success(&record(0, "C0414", "axis", "saharan"), "record whole group");
+    let after = capture_tree(&save).unwrap();
+    assert!(!record(0, "C0415", "axis", "stale").status.success());
+    assert!(!record(1, "C0415", "axis", "duplicate").status.success());
+    assert_eq!(capture_tree(&save).unwrap(), after);
+    let axis = view("axis");
+    assert_eq!(axis["schema"], "cna-local-hotseat-view/v21");
+    assert_eq!(axis["own"]["saharan_opening_placement"], *group);
+    assert!(
+        axis["own"]["requirements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == group["id"] && r["recorded_value"] == "C0414")
+    );
+    assert_eq!(axis["session_binding"]["store_version"], 1);
+    assert_eq!(axis["start_eligible"], false);
+    assert_eq!(
+        validate_client_hotseat_view(root, &axis.to_string(), "axis"),
+        axis
+    );
+    let cw = view("cw");
+    assert_eq!(cw["own"]["saharan_opening_placement"], Value::Null);
+    for member in group["members"].as_array().unwrap() {
+        assert!(!cw.to_string().contains(member["unit_id"].as_str().unwrap()));
+    }
+    assert!(!cw.to_string().contains(group["id"].as_str().unwrap()));
+    let mut leaked = cw.clone();
+    leaked["own"]["saharan_opening_placement"] = group.clone();
+    assert!(
+        !run_client_hotseat_view_parser(root, &leaked.to_string(), "cw")
+            .status
+            .success()
+    );
+    let mut tampered = axis.clone();
+    tampered["own"]["saharan_opening_placement"]["locations"][0] = json!("C0716");
+    assert!(
+        !run_client_hotseat_view_parser(root, &tampered.to_string(), "axis")
+            .status
+            .success()
+    );
+    assert_eq!(capture_tree(&save).unwrap(), after);
+    let verified =
+        verify_setup_hotseat_contract(&contract_path, &selection.scenario, &selection.mode)
+            .unwrap();
+    let policy = SessionPolicy::from_verified_setup_hotseat(&verified).unwrap();
+    for change in ["locations", "members"] {
+        let mut raw = serde_json::to_value(&policy).unwrap();
+        raw["setup_contract"]["saharan_opening_placement"][change]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        refresh_hotseat_contract_digest(&mut raw["setup_contract"]);
+        let rejected: SessionPolicy = serde_json::from_value(raw).unwrap();
+        assert!(SessionState::new(rejected).is_err());
+    }
+}
+#[test]
+fn exact_pre_saharan_producer_remains_compiled_replayable() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let temp = TestDirectory::new();
+    let current_path = temp.path().join("current.json");
+    let selection =
+        produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
+    let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("saharan_opening_placement");
+    refresh_hotseat_contract_digest(&mut projection);
+    let historical_path = temp.path().join("historical.json");
+    let historical = produce_hotseat_from_commit(
+        root,
+        &temp,
+        "1405b7551aea60097a15619c02a9492779a88250",
+        &historical_path,
+    );
+    assert!(json_difference_paths(&historical, &projection).is_empty());
+    let save = temp.path().join("v20-save");
+    assert_success(
+        &invoke_hotseat(
+            &save,
+            &historical_path,
+            &selection,
+            "source-hotseat-init",
+            &[],
+        ),
+        "initialize exact v20 contract",
+    );
+    let requirement = historical["axis_free_placements"]["requirements"][0]["id"]
+        .as_str()
+        .unwrap();
+    assert_success(
+        &invoke_hotseat(
+            &save,
+            &historical_path,
+            &selection,
+            "source-hotseat-record",
+            &[
+                "--requirement-id".to_owned(),
+                requirement.to_owned(),
+                "--request-id".to_owned(),
+                "legacy-axis-placement".to_owned(),
+                "--expected-version".to_owned(),
+                "0".to_owned(),
+                "--actor".to_owned(),
+                "axis".to_owned(),
+                "--value".to_owned(),
+                "A0101".to_owned(),
+            ],
+        ),
+        "record exact prior Axis placement",
+    );
+    let before = capture_tree(&save).unwrap();
+    for side in ["axis", "cw"] {
+        let output = invoke_hotseat(
+            &save,
+            &historical_path,
+            &selection,
+            "source-hotseat-view",
+            &viewer_side_arguments(side),
+        );
+        assert_success(&output, "reopen v20");
+        let view: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(view["schema"], "cna-local-hotseat-view/v20");
+        assert!(view["own"].get("saharan_opening_placement").is_none());
         assert_eq!(view["session_binding"]["store_version"], 1);
         assert_eq!(
             validate_client_hotseat_view(root, &view.to_string(), side),

@@ -284,6 +284,18 @@ impl SessionPolicy {
                 ));
             }
         }
+        if let Some(group) = contract.document().get("saharan_opening_placement") {
+            requirements.push(SetupRequirement::new(
+                SessionToken::new(group["id"].as_str().unwrap())?,
+                axis.clone(),
+                group["locations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|cell| SessionToken::new(cell.as_str().unwrap()))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ));
+        }
         let first_choice_side = contract
             .opening_initiative()
             .map(|initiative| SessionToken::new(initiative.holder_side.clone()))
@@ -1061,6 +1073,8 @@ pub struct LocalHotseatOwnState {
     pub axis_free_placements: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cw_free_placements: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saharan_opening_placement: Option<Value>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -2179,11 +2193,26 @@ impl SessionState {
                     Value::Null
                 }
             }),
+            saharan_opening_placement: contract.document().get("saharan_opening_placement").map(
+                |group| {
+                    if viewer_side.as_str() == "axis" {
+                        group.clone()
+                    } else {
+                        Value::Null
+                    }
+                },
+            ),
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract.document().get("cw_free_placements").is_some() {
+                if contract
+                    .document()
+                    .get("saharan_opening_placement")
+                    .is_some()
+                {
+                    "cna-local-hotseat-view/v21"
+                } else if contract.document().get("cw_free_placements").is_some() {
                     "cna-local-hotseat-view/v20"
                 } else if contract.document().get("axis_free_placements").is_some() {
                     "cna-local-hotseat-view/v19"
@@ -2289,6 +2318,23 @@ pub fn apply_setup_record(
                 "free placement exceeds conservative cell ceiling".to_owned(),
             ));
         }
+    }
+    if let Some(group) = policy
+        .setup_contract
+        .as_ref()
+        .and_then(|c| c.get("saharan_opening_placement"))
+        && group["id"] == requirement.as_str()
+        && (actor.as_str() != "axis"
+            || !group["locations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c == value.as_str())
+            || store.store().state().records.contains_key(&requirement))
+    {
+        return Err(SessionCommandError::Rejected(
+            "Saharan placement has wrong owner, invalid cell, or existing record".to_owned(),
+        ));
     }
     let mut events = vec![setup_record_event(
         actor.clone(),
@@ -4361,6 +4407,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("cw_free_placements") {
         harbor_keys.push("cw_free_placements");
     }
+    if object.contains_key("saharan_opening_placement") {
+        harbor_keys.push("saharan_opening_placement");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -4417,6 +4466,11 @@ fn validate_hotseat_setup_contract(
         .ok_or_else(|| "hotseat module mode is malformed".to_owned())?;
     if !crate::source_setup_contract::valid_axis_free_placements(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_cw_free_placements(contract, scenario_id, mode)
+        || !crate::source_setup_contract::valid_saharan_opening_placement(
+            contract,
+            scenario_id,
+            mode,
+        )
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -5506,6 +5560,27 @@ fn validate_hotseat_setup_contract(
             {
                 return Err("duplicate free placement identity".to_owned());
             }
+        }
+    }
+    if let Some(group) = contract.get("saharan_opening_placement") {
+        for member in group["members"].as_array().unwrap() {
+            if !unit_ids.insert(member["unit_id"].as_str().unwrap().to_owned()) {
+                return Err("duplicate Saharan placement identity".to_owned());
+            }
+        }
+        if expected_policy
+            .insert(
+                (group["id"].as_str().unwrap().to_owned(), "axis".to_owned()),
+                group["locations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| c.as_str().unwrap().to_owned())
+                    .collect(),
+            )
+            .is_some()
+        {
+            return Err("duplicate Saharan placement requirement".to_owned());
         }
     }
     for requirement in policy_requirements {

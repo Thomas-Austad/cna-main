@@ -1260,6 +1260,7 @@ fn hotseat_apply_command(
                 | "opening-dummy-supply-group-location"
                 | "axis-free-opening-placement"
                 | "cw-free-opening-placement"
+                | "saharan-opening-placement"
         )
     {
         return Err(invalid_input("prepared command schema or operation is unsupported").into());
@@ -1317,6 +1318,11 @@ fn hotseat_apply_command(
         && (command.actor != "cw" || !contract.has_cw_free_requirement(&command.requirement_id))
     {
         return Err(invalid_input("not a verified CW free placement requirement").into());
+    }
+    if command.operation == "saharan-opening-placement"
+        && (command.actor != "axis" || !contract.has_saharan_requirement(&command.requirement_id))
+    {
+        return Err(invalid_input("not a verified Saharan placement requirement").into());
     }
     if command.actor != "axis" && command.actor != "cw" {
         return Err(invalid_input("prepared command actor must be axis or cw").into());
@@ -1678,7 +1684,8 @@ fn hotseat_record(
     let opening_dummy_group_requirement =
         contract.has_opening_dummy_supply_group_requirement(requirement_id);
     let free_requirement = contract.has_axis_free_requirement(requirement_id)
-        || contract.has_cw_free_requirement(requirement_id);
+        || contract.has_cw_free_requirement(requirement_id)
+        || contract.has_saharan_requirement(requirement_id);
     if !free_requirement
         && !selection_requirement
         && !fixed_group_requirement

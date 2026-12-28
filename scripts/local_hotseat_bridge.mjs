@@ -15,6 +15,7 @@ const allowedModes = new Set(["land-only", "land-air", "land-logistics", "land-a
 const allowedOperations = new Set([
   "axis-free-opening-placement",
   "cw-free-opening-placement",
+  "saharan-opening-placement",
   "first-line-truck-split",
   "first-line-truck-splits",
   "player-supply-group-location",

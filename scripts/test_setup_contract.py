@@ -3606,3 +3606,48 @@ def test_cw_free_placement_pool_and_actual_predecessor(tmp_path):
         )
         == 0
     )
+
+
+def test_saharan_opening_whole_group_and_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    group = current["saharan_opening_placement"]
+    assert len(group["members"]) == 7
+    assert len(group["locations"]) == 32
+    assert group["conservative_sp_ceiling"] == 5
+    assert all(
+        m["nominal_parent"] == group["members"][0]["unit_id"]
+        for m in group["members"][1:]
+    )
+    assert group["members"][0]["nominal_parent"] is None
+    assert not set(group["locations"]) & {
+        "C0716",
+        "C0817",
+        "C0918",
+        "C1014",
+        "C0719",
+        "C0101",
+    }
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "1405b7551aea60097a15619c02a9492779a88250"
+    )
+    assert setup_contract._legacy_hotseat_before_saharan(current) == prior
+    path = tmp_path / "pre-saharan.json"
+    path.write_text(json.dumps(prior), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(path),
+                "--resolve-map-cells",
+            ]
+        )
+        == 0
+    )
