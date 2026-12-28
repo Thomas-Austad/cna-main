@@ -3883,3 +3883,24 @@ def test_toe_refinements_and_actual_predecessor(tmp_path):
         )
         == 0
     )
+
+
+def test_opening_motorisation_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    rows = current["opening_motorisation"]["by_side"]["cw"]
+    assert [
+        (
+            r["pool_points"],
+            r["attached_points"],
+            r["transport_points"],
+            r["pending_points"],
+        )
+        for r in rows
+    ] == [(2, 2, 1, 0), (20, 6, 6, 14), (5, 5, 0, 0), (10, 10, 6, 0), (3, 3, 0, 0)]
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "09db4004314858494ecbbd226037f7eb9690765d"
+    )
+    assert setup_contract._legacy_hotseat_before_motorisation(current) == prior

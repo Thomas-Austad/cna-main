@@ -1264,6 +1264,7 @@ fn hotseat_apply_command(
                 | "cairo-opening-placement"
                 | "alexandria-opening-placement"
                 | "supplemental-fixed-roster-confirmation"
+                | "opening-motorisation-confirmation"
         )
     {
         return Err(invalid_input("prepared command schema or operation is unsupported").into());
@@ -1341,6 +1342,12 @@ fn hotseat_apply_command(
         && !contract.has_supplemental_roster_requirement(&command.requirement_id)
     {
         return Err(invalid_input("not a verified supplemental roster requirement").into());
+    }
+    if command.operation == "opening-motorisation-confirmation"
+        && (command.actor != "cw"
+            || !contract.has_motorisation_requirement(&command.requirement_id))
+    {
+        return Err(invalid_input("not a verified opening motorisation requirement").into());
     }
     if command.actor != "axis" && command.actor != "cw" {
         return Err(invalid_input("prepared command actor must be axis or cw").into());
@@ -1706,7 +1713,8 @@ fn hotseat_record(
         || contract.has_saharan_requirement(requirement_id)
         || contract.has_cairo_requirement(requirement_id)
         || contract.has_alexandria_requirement(requirement_id)
-        || contract.has_supplemental_roster_requirement(requirement_id);
+        || contract.has_supplemental_roster_requirement(requirement_id)
+        || contract.has_motorisation_requirement(requirement_id);
     if !free_requirement
         && !selection_requirement
         && !fixed_group_requirement

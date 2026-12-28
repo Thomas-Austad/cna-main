@@ -5521,13 +5521,103 @@ def _derive_hotseat_contract(
     )
     if refinements is not None:
         body["opening_toe_refinements"] = refinements
+    if refinements is not None:
+        body["opening_motorisation"] = _derive_opening_motorisation(
+            source_document, bundle_manifest, root, body, oa_records or {}
+        )
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
     return body
 
 
+def _derive_opening_motorisation(source, bundle, root, body, oa_records):
+    """Exact attachments for four lone counters and one mandatory partial priority."""
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/oa/cw.json",
+        "data/tables/unit-characteristics.json",
+        "rules/scenarios/00-reading-scenarios.md",
+        "rules/95-abstract-logistics-and-air.md",
+        "rulings/R-123.md",
+        "rulings/R-096.md",
+    ]
+    pins = [
+        {
+            "path": p,
+            "sha256": _verified_bundle_bytes(bundle, root, p, "opening motorisation")[
+                1
+            ]["sha256"],
+        }
+        for p in paths
+    ]
+    evidence = {
+        r["unit_id"]: r
+        for key in ("opening_toe", "opening_toe_refinements")
+        for r in body[key]["by_side"]["cw"]
+    }
+    rows = []
+    for index, suffix, cell, code, cpa, current, transport, attached, priority in [
+        (1, "1-fr-mtr-marine", "C3926", "v", "10+", 1, 1, 2, False),
+        (2, "1-krrc", "C3922", "n", "10+", 6, 6, 6, True),
+        (4, "1-rtr", "C3520", "g", 25, 7, 0, 5, False),
+        (5, "2-rflbde", "C3320", "n", "10+", 6, 6, 10, True),
+        (6, "11-hus", "C3020", "ll", 45, 6, 0, 3, False),
+    ]:
+        uid = "unit:cw:" + suffix
+        source_row = source["sides"]["cw"]["deployments"][index]
+        record = oa_records[uid]
+        toe = evidence[uid]
+        truck_counts = source_row["trucks"]
+        points = truck_counts.get("medium", 0) + truck_counts.get("heavy", 0)
+        if (
+            source_row["placement"] != {"hexes": [cell]}
+            or uid not in [u["unit"] for u in source_row["units"]]
+            or (index != 2 and len(source_row["units"]) != 1)
+            or record["payload"]["id_code"] != code
+            or record["characteristics"]["cpa"] != cpa
+            or toe["current_toe_points"] != current
+            or points != (20 if index == 2 else attached)
+            or not 0 <= transport <= attached <= points
+        ):
+            raise SetupContractError("opening motorisation source differs")
+        rows.append(
+            {
+                "id": f"setup.cw.deployment.{index}.motorisation-confirmation",
+                "base_requirement_id": toe["requirement_id"],
+                "location": cell,
+                "unit_id": uid,
+                "truck_counts": truck_counts,
+                "pool_points": points,
+                "current_toe_points": current,
+                "printed_cpa": cpa,
+                "historical_battalion_priority": priority,
+                "attached_points": attached,
+                "transport_points": transport,
+                "nontransport_attached_points": attached - transport,
+                "pending_points": points - attached,
+            }
+        )
+    return {
+        "schema_version": 1,
+        "kind": "source-verified-opening-motorisation",
+        "by_side": {"axis": [], "cw": rows},
+        "sources": pins,
+    }
+
+
+def _legacy_hotseat_before_motorisation(current):
+    if "opening_motorisation" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("opening_motorisation")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_toe_refinements(current):
+    current = _legacy_hotseat_before_motorisation(current)
     if "opening_toe_refinements" not in current:
         return current
     old = copy.deepcopy(current)
@@ -5623,6 +5713,9 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    before_motorisation = _legacy_hotseat_before_motorisation(expected)
+    if contract == before_motorisation:
+        return before_motorisation["contract_sha256"]
     before_refinements = _legacy_hotseat_before_toe_refinements(expected)
     if contract == before_refinements:
         return before_refinements["contract_sha256"]
@@ -9812,7 +9905,10 @@ def main(argv: list[str] | None = None) -> int:
             legacy_before_tripoli = _legacy_hotseat_before_tripoli_group(
                 before_garrisons
             )
-            if submitted == before_refinements:
+            before_motorisation = _legacy_hotseat_before_motorisation(computed)
+            if submitted == before_motorisation:
+                verified = before_motorisation
+            elif submitted == before_refinements:
                 verified = before_refinements
             elif submitted == before_toe:
                 verified = before_toe

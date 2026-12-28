@@ -958,6 +958,16 @@ impl VerifiedSetupHotseat {
             .is_some_and(|p| ["group", "marker"].iter().any(|k| p[*k]["id"] == id))
     }
 
+    pub fn has_motorisation_requirement(&self, id: &str) -> bool {
+        self.document.get("opening_motorisation").is_some_and(|p| {
+            p["by_side"]["cw"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["id"] == id)
+        })
+    }
+
     pub fn has_supplemental_roster_requirement(&self, id: &str) -> bool {
         self.document
             .get("supplemental_fixed_rosters")
@@ -1355,6 +1365,8 @@ struct HotseatContractDocument {
     opening_toe: Option<Value>,
     #[serde(default)]
     opening_toe_refinements: Option<Value>,
+    #[serde(default)]
+    opening_motorisation: Option<Value>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1645,6 +1657,16 @@ struct OpeningToeRefinementPool {
     by_side: BTreeMap<String, Vec<OpeningToeRefinement>>,
     sources: Vec<OpeningToeSource>,
 }
+pub(crate) fn valid_opening_motorisation(document: &Value, scenario: &str, mode: &str) -> bool {
+    document.get("opening_motorisation").is_none_or(|pool| {
+        scenario == "scenario:grazianis-offensive"
+            && mode == "land-only"
+            && document.get("opening_toe_refinements").is_some()
+            && canonical_state_hash(pool).ok().as_deref()
+                == Some("sha256:fe5755e0ba2cc24764e8c9213ac595f2da15d087330723ec97e2fc0391f80620")
+    })
+}
+
 pub(crate) fn valid_opening_toe_refinements(document: &Value, scenario: &str, mode: &str) -> bool {
     match document.get("opening_toe_refinements") {
         None => true,
@@ -4201,6 +4223,7 @@ fn validate_hotseat_contract_document(
         || !valid_supplemental_fixed_rosters(&document, scenario_id, mode)
         || !valid_opening_toe(&document, scenario_id, mode)
         || !valid_opening_toe_refinements(&document, scenario_id, mode)
+        || !valid_opening_motorisation(&document, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -4212,6 +4235,7 @@ fn validate_hotseat_contract_document(
     let _rosters = parsed.supplemental_fixed_rosters;
     let _toe = parsed.opening_toe;
     let _refinements = parsed.opening_toe_refinements;
+    let _motorisation = parsed.opening_motorisation;
     if !valid_opening_harbor_extension(&document, scenario_id, mode) {
         return Err(
             "opening harbor and el Grein do not match the source-bound extension".to_owned(),

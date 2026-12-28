@@ -19,6 +19,7 @@ const allowedOperations = new Set([
   "cairo-opening-placement",
   "alexandria-opening-placement",
   "supplemental-fixed-roster-confirmation",
+  "opening-motorisation-confirmation",
   "first-line-truck-split",
   "first-line-truck-splits",
   "player-supply-group-location",

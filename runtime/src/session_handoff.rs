@@ -337,6 +337,15 @@ impl SessionPolicy {
                 }
             }
         }
+        if let Some(pool) = contract.document().get("opening_motorisation") {
+            for row in pool["by_side"]["cw"].as_array().unwrap() {
+                requirements.push(SetupRequirement::new(
+                    SessionToken::new(row["id"].as_str().unwrap())?,
+                    cw.clone(),
+                    vec![SessionToken::new(row["location"].as_str().unwrap())?],
+                ));
+            }
+        }
         let first_choice_side = contract
             .opening_initiative()
             .map(|initiative| SessionToken::new(initiative.holder_side.clone()))
@@ -1126,6 +1135,8 @@ pub struct LocalHotseatOwnState {
     pub opening_toe: Option<Vec<LocalHotseatOpeningToe>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opening_toe_refinements: Option<Vec<LocalHotseatOpeningToeRefinement>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opening_motorisation: Option<Value>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -1569,6 +1580,22 @@ impl SessionState {
             }
         }
         None
+    }
+
+    /// Only returns a source-bound attachment after a durable confirmation.
+    pub fn confirmed_opening_motorisation(&self, unit: &str) -> Option<&Value> {
+        let pool = self
+            .policy
+            .setup_contract
+            .as_ref()?
+            .get("opening_motorisation")?;
+        let row = pool["by_side"]["cw"]
+            .as_array()?
+            .iter()
+            .find(|r| r["unit_id"] == unit)?;
+        let id = SessionToken::new(row["id"].as_str()?).ok()?;
+        let record = self.records.get(&id)?;
+        (record.actor.as_str() == "cw" && row["location"] == record.value.as_str()).then_some(row)
     }
 
     pub fn confirmed_opening_toe_refinement(
@@ -2393,6 +2420,23 @@ impl SessionState {
                     })
                     .collect()
             }),
+            opening_motorisation: contract.document().get("opening_motorisation").map(|pool| {
+                Value::Array(
+                    pool["by_side"][viewer_side.as_str()]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|row| {
+                            let mut row = row.clone();
+                            let confirmed = self
+                                .confirmed_opening_motorisation(row["unit_id"].as_str().unwrap())
+                                .is_some();
+                            row["confirmed"] = Value::Bool(confirmed);
+                            row
+                        })
+                        .collect(),
+                )
+            }),
             opening_toe_refinements: contract.document().get("opening_toe_refinements").map(
                 |pool| {
                     pool["by_side"][viewer_side.as_str()]
@@ -2425,7 +2469,9 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract.document().get("opening_toe_refinements").is_some() {
+                if contract.document().get("opening_motorisation").is_some() {
+                    "cna-local-hotseat-view/v27"
+                } else if contract.document().get("opening_toe_refinements").is_some() {
                     "cna-local-hotseat-view/v26"
                 } else if contract.document().get("opening_toe").is_some() {
                     "cna-local-hotseat-view/v25"
@@ -2867,10 +2913,17 @@ fn supplemental_roster<'a>(
     policy: &'a SessionPolicy,
     id: &str,
 ) -> Option<(&'static str, &'a Value)> {
-    let pool = policy
-        .setup_contract
-        .as_ref()?
-        .get("supplemental_fixed_rosters")?;
+    let contract = policy.setup_contract.as_ref()?;
+    let pool = ["supplemental_fixed_rosters", "opening_motorisation"]
+        .into_iter()
+        .filter_map(|key| contract.get(key))
+        .find(|pool| {
+            ["axis", "cw"].iter().any(|side| {
+                pool["by_side"][*side]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|r| r["id"] == id))
+            })
+        })?;
     ["axis", "cw"].into_iter().find_map(|side| {
         pool["by_side"][side]
             .as_array()?
@@ -4831,6 +4884,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("opening_toe_refinements") {
         harbor_keys.push("opening_toe_refinements");
     }
+    if object.contains_key("opening_motorisation") {
+        harbor_keys.push("opening_motorisation");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -4909,6 +4965,7 @@ fn validate_hotseat_setup_contract(
         )
         || !crate::source_setup_contract::valid_opening_toe(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_toe_refinements(contract, scenario_id, mode)
+        || !crate::source_setup_contract::valid_opening_motorisation(contract, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -6136,6 +6193,25 @@ fn validate_hotseat_setup_contract(
                             .to_owned(),
                     );
                 }
+            }
+        }
+    }
+    if let Some(pool) = contract.get("opening_motorisation") {
+        for row in pool["by_side"]["cw"].as_array().unwrap() {
+            let base = (
+                row["base_requirement_id"].as_str().unwrap().to_owned(),
+                "cw".to_owned(),
+            );
+            let values = vec![row["location"].as_str().unwrap().to_owned()];
+            if expected_policy.get(&base) != Some(&values)
+                || expected_policy
+                    .insert(
+                        (row["id"].as_str().unwrap().to_owned(), "cw".to_owned()),
+                        values,
+                    )
+                    .is_some()
+            {
+                return Err("motorisation placement prerequisite differs".to_owned());
             }
         }
     }
