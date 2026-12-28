@@ -10,6 +10,7 @@ type HotseatSideViewBase = {
   started: false;
   start_eligible: false;
   own: {
+    opening_harbor?: { schema_version: 1; kind: "source-defined-opening-harbor"; hex_id: "C4807"; place_id: "tobruk"; port_efficiency_level: 2; blockship: {id: string; present: true}; source_pointer: string; oa_source_pointer: string; sources: Array<{path: string; sha256: string}> };
     required: number;
     recorded: number;
     requirements: Array<{
@@ -433,7 +434,7 @@ export type HotseatSideView =
       };
     })
   | (HotseatSideViewBase & {
-      schema: "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15" | "cna-local-hotseat-view/v16" | "cna-local-hotseat-view/v17";
+      schema: "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15" | "cna-local-hotseat-view/v16" | "cna-local-hotseat-view/v17" | "cna-local-hotseat-view/v18";
       session_binding: HotseatSessionBinding;
       own: HotseatSideViewBase["own"] & {
         fixed_groups: Array<{

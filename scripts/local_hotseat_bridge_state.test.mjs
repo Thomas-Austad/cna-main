@@ -132,3 +132,37 @@ test("typed box group acknowledgment requires exact authoritative membership and
   assert.equal(commandIsRecorded(view, { ...command, unit_ids: ["unit:it:a"] }), false);
   assert.equal(commandIsRecorded(view, { ...command, location_kind: "fixed-hex" }), false);
 });
+
+test("v18 classifies exact typed fixed unit and group records without losing earlier choices", async () => {
+  const nextBinding = { ...binding, store_version: 5, snapshot_digest: `sha256:${"2".repeat(64)}` };
+  for (const c of [
+    { ...command, schema: "cna-local-hotseat-command/v5", operation: "fixed-opening-unit-confirmation", unit_ids: ["unit:axis:synthetic"], location_kind: "fixed-hex" },
+    { ...command, schema: "cna-local-hotseat-command/v5", operation: "fixed-opening-unit-confirmation", unit_ids: ["unit:axis:synthetic"], location_kind: "holding-box" },
+    { ...command, schema: "cna-local-hotseat-command/v6", location_kind: "holding-box" },
+    command,
+  ]) {
+    const makeView = (recorded, session_binding) => ({
+      schema: "cna-local-hotseat-view/v18", viewer_side: "axis", session_binding,
+      own: {
+        requirements: [{ id:c.requirement_id, allowed_values:[c.location], recorded_value:recorded ? c.location : null }],
+        fixed_units: [{ requirement_id:c.requirement_id, unit_id:c.unit_ids[0], location:c.location, location_kind:c.location_kind, recorded_value:recorded ? c.location : null }],
+        fixed_groups: [{ id:c.requirement_id, unit_ids:c.unit_ids, location:c.location, location_kind:c.location_kind ?? "fixed-hex" }],
+      }
+    });
+    assert.equal(commandIsRecorded(makeView(true,nextBinding),c),true);
+    assert.equal(commandIsRecorded(makeView(false,binding),c),false);
+    if (c.schema.endsWith("/v5") || c.schema.endsWith("/v6")) {
+      const wrongKind=makeView(true,nextBinding);
+      wrongKind.own.fixed_units[0].location_kind=c.location_kind==="holding-box"?"fixed-hex":"holding-box";
+      wrongKind.own.fixed_groups[0].location_kind=wrongKind.own.fixed_units[0].location_kind;
+      assert.equal(commandIsRecorded(wrongKind,c),false);
+      const wrongSchema=makeView(true,nextBinding);wrongSchema.schema="cna-local-hotseat-view/v14";
+      assert.equal(commandIsRecorded(wrongSchema,c),false);
+    }
+
+    const result=await applyAndRefresh({ apply:async()=>{}, refresh:async()=>makeView(true,nextBinding), beforeView:makeView(false,binding), command:c });
+    assert.equal(bridgeResponseStatus("/api/apply",result),200);
+    const stale=await applyAndRefresh({ apply:async()=>{}, refresh:async()=>makeView(true,binding), beforeView:makeView(false,binding), command:c });
+    assert.equal(bridgeResponseStatus("/api/apply",stale),503);
+  }
+});

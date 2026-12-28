@@ -24,8 +24,8 @@ use crate::phase_command::{
 };
 use crate::source_setup_contract::{
     PrintedCell, VerifiedConditionalOpeningReserveCandidate, VerifiedInitialSupply,
-    VerifiedInitialUnit, VerifiedOpeningRailTerminal, VerifiedSetupContract, VerifiedSetupHotseat,
-    VerifiedSetupSelection, alexandria_supply_distribution_options,
+    VerifiedInitialUnit, VerifiedOpeningHarbor, VerifiedOpeningRailTerminal, VerifiedSetupContract,
+    VerifiedSetupHotseat, VerifiedSetupSelection, alexandria_supply_distribution_options,
     cairo_supply_distribution_options,
 };
 use crate::{DurableCommandError, DurableEventStore, DurableTransactionReceipt};
@@ -1037,6 +1037,8 @@ pub struct LocalHotseatOwnState {
     pub opening_dummy_supply_groups: Option<Vec<LocalHotseatOpeningDummySupplyGroup>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_rail_terminal: Option<VerifiedOpeningRailTerminal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_harbor: Option<VerifiedOpeningHarbor>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -2133,11 +2135,14 @@ impl SessionState {
                 .collect(),
             scheduled_opening_arrivals,
             opening_rail_terminal: contract.opening_rail_terminal().cloned(),
+            opening_harbor: contract.opening_harbor().cloned(),
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if has_retained_hq {
+                if contract.opening_harbor().is_some() {
+                    "cna-local-hotseat-view/v18"
+                } else if has_retained_hq {
                     "cna-local-hotseat-view/v17"
                 } else if has_tripoli_group {
                     "cna-local-hotseat-view/v16"
@@ -4225,29 +4230,34 @@ fn validate_hotseat_setup_contract(
         "coverage",
         "contract_sha256",
     ];
-    let expected_keys: &[&str] = if is_current_with_dummy_groups {
-        if is_current_with_rail_terminal {
-            &v12_keys
+    let mut harbor_keys = v12_keys.to_vec();
+    harbor_keys.push("opening_harbor");
+    let expected_keys: &[&str] =
+        if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
+            &harbor_keys
+        } else if is_current_with_dummy_groups {
+            if is_current_with_rail_terminal {
+                &v12_keys
+            } else {
+                &v11_keys
+            }
+        } else if is_current || is_v10_legacy_player_supply_groups {
+            &v10_keys
+        } else if is_v10_legacy || is_v9_legacy {
+            &v9_keys
+        } else if is_v8_legacy {
+            &v8_keys
+        } else if is_v7_legacy {
+            &v7_keys
+        } else if is_v6_legacy {
+            &v6_keys
+        } else if is_v5_legacy {
+            &v5_keys
+        } else if is_groups_legacy {
+            &groups_legacy_keys
         } else {
-            &v11_keys
-        }
-    } else if is_current || is_v10_legacy_player_supply_groups {
-        &v10_keys
-    } else if is_v10_legacy || is_v9_legacy {
-        &v9_keys
-    } else if is_v8_legacy {
-        &v8_keys
-    } else if is_v7_legacy {
-        &v7_keys
-    } else if is_v6_legacy {
-        &v6_keys
-    } else if is_v5_legacy {
-        &v5_keys
-    } else if is_groups_legacy {
-        &groups_legacy_keys
-    } else {
-        &legacy_keys
-    };
+            &legacy_keys
+        };
     let has_groups = is_groups_legacy
         || is_v5_legacy
         || is_v6_legacy
@@ -4276,6 +4286,12 @@ fn validate_hotseat_setup_contract(
         .get("mode")
         .and_then(Value::as_str)
         .ok_or_else(|| "hotseat module mode is malformed".to_owned())?;
+    if !crate::source_setup_contract::valid_opening_harbor_extension(contract, scenario_id, mode) {
+        return Err(
+            "opening harbor and el Grein do not match the source-bound extension".to_owned(),
+        );
+    }
+
     let slug = scenario_id
         .strip_prefix("scenario:")
         .filter(|slug| {

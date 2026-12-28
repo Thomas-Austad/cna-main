@@ -152,6 +152,7 @@ pub struct VerifiedSetupHotseat {
     player_supply_groups: Vec<VerifiedPlayerSupplyGroup>,
     opening_dummy_supply_groups: Vec<VerifiedOpeningDummySupplyGroup>,
     opening_rail_terminal: Option<VerifiedOpeningRailTerminal>,
+    opening_harbor: Option<VerifiedOpeningHarbor>,
     opening_headquarters: Vec<VerifiedOpeningHeadquarters>,
     scheduled_opening_arrivals: Vec<VerifiedScheduledOpeningArrival>,
     opening_initiative: Option<VerifiedOpeningInitiative>,
@@ -841,6 +842,10 @@ impl VerifiedSetupHotseat {
         &self.opening_dummy_supply_groups
     }
 
+    pub fn opening_harbor(&self) -> Option<&VerifiedOpeningHarbor> {
+        self.opening_harbor.as_ref()
+    }
+
     pub fn opening_rail_terminal(&self) -> Option<&VerifiedOpeningRailTerminal> {
         self.opening_rail_terminal.as_ref()
     }
@@ -1287,8 +1292,76 @@ struct HotseatContractDocument {
     opening_dummy_supply_groups: Option<HotseatOpeningDummySupplyGroups>,
     #[serde(default)]
     opening_rail_terminal: Option<HotseatOpeningRailTerminalDocument>,
+    #[serde(default)]
+    opening_harbor: Option<VerifiedOpeningHarbor>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedOpeningHarbor {
+    schema_version: u64,
+    kind: String,
+    hex_id: String,
+    place_id: String,
+    port_efficiency_level: u32,
+    blockship: VerifiedOpeningBlockship,
+    source_pointer: String,
+    oa_source_pointer: String,
+    sources: Vec<VerifiedOpeningHarborSource>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerifiedOpeningBlockship {
+    id: String,
+    present: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerifiedOpeningHarborSource {
+    path: String,
+    sha256: String,
+}
+
+pub(crate) fn valid_opening_harbor(value: &Value, scenario_id: &str, mode: &str) -> bool {
+    const EXPECTED: &str = r#"{"schema_version":1,"kind":"source-defined-opening-harbor","hex_id":"C4807","place_id":"tobruk","port_efficiency_level":2,"blockship":{"id":"unit:it:the-san-giorgio","present":true},"source_pointer":"/construction/ports/0","oa_source_pointer":"/formations/20/units/22/blockship","sources":[{"path":"data/scenarios/grazianis-offensive.json","sha256":"2058f8b5bb6aa007439648704dce54737519ccf6e2f1ece2613ef762835271b7"},{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c"},{"path":"data/map/places.json","sha256":"87b000f6c57d276698ce31ea8346c674333a330df50d9c7496ab8b73eff0ce95"},{"path":"data/map/hexes.json","sha256":"ea99a78ccbee220bf318c9fd6ccab631fa96c118df7d9d0b9e94904e0978a568"},{"path":"rulings/R-027.md","sha256":"1eb6eb2e3516ec3c9dc72394cc9438028f06ed2e3176553a3f3e37fe31a0010a"},{"path":"rulings/R-151.md","sha256":"9fbdc40dc5d82571d0208b4d7cf0aca99ed37b5492596ff35a769f6a08f9f9c5"}]}"#;
+    scenario_id == "scenario:grazianis-offensive"
+        && mode == "land-only"
+        && *value == serde_json::from_str::<Value>(EXPECTED).expect("static source harbor")
+}
+
+pub(crate) fn valid_opening_harbor_extension(
+    document: &Value,
+    scenario_id: &str,
+    mode: &str,
+) -> bool {
+    let matches: Vec<&Value> = document
+        .pointer("/side_inputs/axis/requirements")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|r| {
+            r["id"] == "setup.axis.deployment.18.unit.0.location"
+                || r["unit_id"] == "unit:it:egug-garrison-bn"
+        })
+        .collect();
+    if scenario_id != "scenario:grazianis-offensive" || mode != "land-only" {
+        return document.get("opening_harbor").is_none();
+    }
+    match document.get("opening_harbor") {
+        None => matches.is_empty(),
+        Some(harbor) => {
+            valid_opening_harbor(harbor, scenario_id, mode)
+                && matches.len() == 1
+                && **matches.first().unwrap()
+                    == serde_json::json!({
+                        "id":"setup.axis.deployment.18.unit.0.location", "side":"axis",
+                        "unit_id":"unit:it:egug-garrison-bn","location":{"kind":"fixed-hex","id":"C1715"},
+                        "source_pointer":"/sides/axis/deployments/18"
+                    })
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -3780,6 +3853,25 @@ fn validate_hotseat_contract_document(
         _ => return Err("opening rail terminal does not match the hotseat schema".to_owned()),
     };
 
+    if !valid_opening_harbor_extension(&document, scenario_id, mode) {
+        return Err(
+            "opening harbor and el Grein do not match the source-bound extension".to_owned(),
+        );
+    }
+    let opening_harbor = match parsed.opening_harbor {
+        Some(harbor)
+            if is_current
+                && valid_opening_harbor(
+                    &serde_json::to_value(&harbor).map_err(|e| e.to_string())?,
+                    scenario_id,
+                    mode,
+                ) =>
+        {
+            Some(harbor)
+        }
+        None => None,
+        _ => return Err("opening harbor differs from its pinned source identity".to_owned()),
+    };
     let digest = &parsed.contract_sha256;
     if !is_lower_hex(digest, 64) {
         return Err("hotseat contract digest is malformed".to_owned());
@@ -3816,6 +3908,7 @@ fn validate_hotseat_contract_document(
         player_supply_groups,
         opening_dummy_supply_groups,
         opening_rail_terminal,
+        opening_harbor,
         opening_headquarters,
         scheduled_opening_arrivals: Vec::new(),
         opening_initiative: None,

@@ -603,6 +603,72 @@ def _garrison_row_members(source, index, places, records):
     return members, cell
 
 
+def _el_grein_fixed_unit(source, places, records, bundle, root):
+    """Corroborate the annotated scenario identity with the OA sheet location."""
+    uid = "unit:it:egug-garrison-bn"
+    expected = {
+        "placement": {"place": "el-grein"},
+        "units": [
+            {
+                "unit": uid,
+                "notes": [
+                    "Mapped to the EGUG garrison battalion, the only Minor Garrison counter not named for another place; unconfirmed."
+                ],
+            }
+        ],
+        "notes": ["Printed as el Grein (C1715)."],
+    }
+    rows = source["sides"]["axis"]["deployments"]
+    if (
+        len(rows) <= 18
+        or rows[18] != expected
+        or not places
+        or places.get("el-grein", (None, None))[1] != "C1715"
+    ):
+        return None
+    if not records or uid not in records:
+        return None
+    record = records[uid]
+    data, _ = _verified_bundle_bytes(
+        bundle, root, "data/oa/it.json", "el Grein OA location"
+    )
+    formations = _strict_json_bytes(data, "el Grein OA location")["formations"]
+    matches = [
+        formation
+        for formation in formations
+        if formation["id"] == record["formation_id"]
+    ]
+    if (
+        len(matches) != 1
+        or record.get("nation") != "it"
+        or record.get("arrives") != "deployed"
+        or record.get("parent") is not None
+        or any(r.get("parent") == uid for r in records.values())
+        or not any(
+            note
+            == " locations: Sceferzen Oasis C3419, Fort Maddalenna C3019, EGUG C1715, Benina A4829, Mechili B4921, Soluch A4130"
+            for note in matches[0]["notes"]
+        )
+        or len(
+            [
+                u
+                for u in matches[0]["units"]
+                if u["id"] == uid and u.get("abbreviation") == "EGUG"
+            ]
+        )
+        != 1
+    ):
+        return None
+    for side, doc in source["sides"].items():
+        for index, row in enumerate(doc["deployments"]):
+            if (side, index) != ("axis", 18) and (
+                uid in json.dumps(row)
+                or "it:" + record["formation_id"] in json.dumps(row)
+            ):
+                return None
+    return uid, "C1715"
+
+
 def _derive_selection_contract(
     scope: SelectionScope,
     *,
@@ -700,6 +766,17 @@ def _derive_selection_contract(
             )
             if garrison is not None:
                 values = garrison[0][0], garrison[1]
+        if (
+            values is None
+            and inherited_block is None
+            and mode == "land-only"
+            and scope.scenario_id == "scenario:grazianis-offensive"
+            and scope.side == "axis"
+            and index == 18
+        ):
+            values = _el_grein_fixed_unit(
+                source, named_place_locations, oa_records, bundle_manifest, root
+            )
         if values is None and named_place_locations is not None:
             values = _fixed_single_named_place_values(row, named_place_locations)
         if values is None:
@@ -3191,6 +3268,74 @@ def _derive_opening_dummy_supply_groups(
     }
 
 
+def _derive_opening_harbor(selection, source, bundle, root):
+    """Initial harbor facts only; no throughput, combat, or removal semantics."""
+    if (
+        selection.scenario_id != "scenario:grazianis-offensive"
+        or selection.mode != "land-only"
+    ):
+        return None
+    port = source["construction"]["ports"]
+    if (
+        source["start"] != {"game_turn": 1, "opstage": 1}
+        or len(port) != 1
+        or port[0]["place"] != "tobruk"
+        or port[0]["efficiency"] != 2
+    ):
+        raise SetupContractError(
+            "Tobruk initial harbor configuration differs from source"
+        )
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/oa/it.json",
+        "data/map/places.json",
+        "data/map/hexes.json",
+        "rulings/R-027.md",
+        "rulings/R-151.md",
+    ]
+    verified = {
+        path: _verified_bundle_bytes(bundle, root, path, "Tobruk harbor")
+        for path in paths
+    }
+    oa = _strict_json_bytes(verified[paths[1]][0], "Tobruk blockship OA")
+    ship = oa["formations"][20]["units"][22]
+    if (
+        ship["id"] != "unit:it:the-san-giorgio"
+        or ship["id_code"] is not None
+        or ship["toe"] != []
+        or ship["arrives"] is not None
+        or ship["blockship"]["hex"] != "C4807"
+        or ship["blockship"]["vulnerability"] is not None
+    ):
+        raise SetupContractError("Tobruk blockship is not the source special element")
+    places = _strict_json_bytes(verified[paths[2]][0], "Tobruk places")["places"]
+    cells = _strict_json_bytes(verified[paths[3]][0], "Tobruk map")["hexes"]
+    if (
+        len(
+            [
+                p
+                for p in places
+                if p["id"] == "tobruk" and p["hex"] == "C4807" and p["port"]
+            ]
+        )
+        != 1
+        or len([c for c in cells if c["id"] == "C4807"]) != 1
+        or not all(b"status: accepted" in verified[p][0] for p in paths[4:])
+    ):
+        raise SetupContractError("Tobruk harbor lacks accepted source identity")
+    return {
+        "schema_version": 1,
+        "kind": "source-defined-opening-harbor",
+        "hex_id": "C4807",
+        "place_id": "tobruk",
+        "port_efficiency_level": 2,
+        "blockship": {"id": "unit:it:the-san-giorgio", "present": True},
+        "source_pointer": "/construction/ports/0",
+        "oa_source_pointer": "/formations/20/units/22/blockship",
+        "sources": [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths],
+    }
+
+
 def _derive_opening_rail_terminal(
     selection: HotseatSelection,
     scenario_record: scenario_manifest.ScenarioRecord,
@@ -3885,6 +4030,9 @@ def _derive_hotseat_contract(
     }
     if opening_rail_terminal is not None:
         body["opening_rail_terminal"] = opening_rail_terminal
+    harbor = _derive_opening_harbor(selection, source_document, bundle_manifest, root)
+    if harbor is not None:
+        body["opening_harbor"] = harbor
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
@@ -3900,7 +4048,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    before_named = _legacy_hotseat_before_named_hq(expected)
+    before_el_grein = _legacy_hotseat_before_el_grein(expected)
+    if contract == before_el_grein:
+        return before_el_grein["contract_sha256"]
+    before_named = _legacy_hotseat_before_named_hq(before_el_grein)
     if contract == before_named:
         return before_named["contract_sha256"]
     before_hq = _legacy_hotseat_before_retained_hq(before_named)
@@ -4022,7 +4173,38 @@ def verify_hotseat_contract(
     )
 
 
+def _legacy_hotseat_before_el_grein(current):
+    legacy = copy.deepcopy(current)
+    legacy.pop("opening_harbor", None)
+    axis = legacy["side_inputs"]["axis"]
+    requirements = axis["requirements"]
+    old = [
+        r for r in requirements if r["id"] != "setup.axis.deployment.18.unit.0.location"
+    ]
+    if len(old) == len(requirements):
+        return current
+    axis["requirements"] = old
+    coverage = axis["coverage"]
+    coverage["supported_requirement_count"] -= 1
+    coverage["uninterpreted_row_indexes"] = sorted(
+        [*coverage["uninterpreted_row_indexes"], 18]
+    )
+    axis.pop("contract_sha256")
+    axis["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(axis)
+    )
+    summary = legacy["coverage"]["by_side"]["axis"]
+    summary["supported_rows"] -= 1
+    summary["uninterpreted_rows"] += 1
+    legacy.pop("contract_sha256")
+    legacy["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(legacy)
+    )
+    return legacy
+
+
 def _legacy_hotseat_before_named_hq(current):
+    current = _legacy_hotseat_before_el_grein(current)
     legacy = copy.deepcopy(current)
     groups = legacy["fixed_groups"]["by_side"]["axis"]
     old = [
@@ -8015,13 +8197,16 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
-            before_named = _legacy_hotseat_before_named_hq(computed)
+            before_el_grein = _legacy_hotseat_before_el_grein(computed)
+            before_named = _legacy_hotseat_before_named_hq(before_el_grein)
             before_hq = _legacy_hotseat_before_retained_hq(before_named)
             before_garrisons = _legacy_hotseat_before_fixed_garrisons(before_hq)
             legacy_before_tripoli = _legacy_hotseat_before_tripoli_group(
                 before_garrisons
             )
-            if submitted == before_named:
+            if submitted == before_el_grein:
+                verified = before_el_grein
+            elif submitted == before_named:
                 verified = before_named
             elif submitted == before_hq:
                 verified = before_hq

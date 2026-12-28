@@ -3431,6 +3431,25 @@ def test_fixed_garrisons_complete_roster():
     )
     assert fort["unit_id"] == "unit:it:fort-maddalenna-garrison-bn"
     assert fort["location"] == {"kind": "fixed-hex", "id": "C3019"}
+    eg = next(
+        r
+        for r in contract["side_inputs"]["axis"]["requirements"]
+        if r["source_pointer"] == "/sides/axis/deployments/18"
+    )
+    assert eg["unit_id"] == "unit:it:egug-garrison-bn"
+    assert eg["location"] == {"kind": "fixed-hex", "id": "C1715"}
+    assert contract["opening_harbor"]["port_efficiency_level"] == 2
+    assert contract["opening_harbor"]["blockship"] == {
+        "id": "unit:it:the-san-giorgio",
+        "present": True,
+    }
+    previous = setup_contract._legacy_hotseat_before_el_grein(contract)
+    assert "opening_harbor" not in previous
+    assert (
+        previous["contract_sha256"]
+        == "a3a76d663b1d08e94f636c475851800dd35c633b5b6d2a335865c66d45236b53"
+    )
+
     assert not contract["coverage"]["start_eligible"]
     prior = setup_contract._legacy_hotseat_before_fixed_garrisons(contract)
     assert all(
