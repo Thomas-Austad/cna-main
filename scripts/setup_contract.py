@@ -4087,6 +4087,213 @@ def _derive_alexandria_opening_placements(selection, source, bundle, root):
     }
 
 
+def _derive_supplemental_fixed_rosters(selection, source, bundle, root, body):
+    """OA descendants of ten existing fixed opening requirements, not active attachments."""
+    if (
+        selection.scenario_id != "scenario:grazianis-offensive"
+        or selection.mode != "land-only"
+    ):
+        return None
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/oa/it.json",
+        "data/oa/cw.json",
+        "data/map/hexes.json",
+        "rules/scenarios/00-reading-scenarios.md",
+        "rules/50-stacking-and-zoc.md",
+        "rulings/R-189.md",
+    ]
+    verified = {
+        p: _verified_bundle_bytes(bundle, root, p, "supplemental fixed roster")
+        for p in paths
+    }
+
+    def data(p):
+        return _strict_json_bytes(verified[p][0], p)
+
+    specs = [
+        ("axis", 0, "C4218", "unit:it:1st-ccnn-div-hq", 12, "unit:it:im-tank-bn"),
+        (
+            "axis",
+            1,
+            "C4120",
+            "unit:it:63rd-cirene-div-hq",
+            13,
+            "unit:it:lxiiil-tank-bn",
+        ),
+        ("axis", 2, "C4020", "unit:it:1st-libyan-infantry-hq", 10, None),
+        (
+            "axis",
+            3,
+            "C3920",
+            "unit:it:2nd-libyan-infantry-hq",
+            9,
+            "unit:it:ixl-tank-bn",
+        ),
+        (
+            "axis",
+            5,
+            "C3918",
+            "unit:it:62nd-marmarica-div-hq",
+            12,
+            "unit:it:lxiil-tank-bn",
+        ),
+        ("axis", 6, "C3617", "unit:it:maletti-div-hq", 13, "unit:it:iim-tank-bn"),
+        ("axis", 7, "C4707", "unit:it:64th-catanzaro-div-hq", 12, None),
+        ("axis", 8, "C4507", "unit:it:4th-ccnn-div-hq", 11, None),
+        ("axis", 12, "B5504", "unit:it:libyan-parachute-regt-hq", 2, None),
+        ("cw", 10, "E1829", "unit:cw:16th-infantry-bde-hq", 3, None),
+    ]
+    known_placements = (
+        {
+            r["unit_id"]
+            for side in ("axis", "cw")
+            for r in body["side_inputs"][side]["requirements"]
+        }
+        | {
+            uid
+            for side in ("axis", "cw")
+            for group in body["fixed_groups"]["by_side"][side]
+            for uid in group["unit_ids"]
+        }
+        | {
+            r["unit_id"]
+            for key in ("axis_free_placements", "cw_free_placements")
+            for r in body[key]["requirements"]
+        }
+        | {
+            m["unit_id"]
+            for group in [
+                body["saharan_opening_placement"],
+                *body["cairo_opening_placements"]["groups"],
+                body["alexandria_opening_placements"]["group"],
+            ]
+            for m in group["members"]
+        }
+    )
+    by_side = {"axis": [], "cw": []}
+    seen = set()
+    map_cells = {h["id"] for h in data(paths[3])["hexes"]}
+    oa_by_side = {
+        side: data(paths[i])["formations"] for side, i in [("axis", 1), ("cw", 2)]
+    }
+    for side, index, cell, hq, count, external in specs:
+        formations = oa_by_side[side]
+        oa = {u["id"]: u for f in formations for u in f["units"]}
+
+        def subtree(uid, records):
+            return [uid] + [
+                n
+                for u in records.values()
+                if u.get("parent") == uid
+                for n in subtree(u["id"], records)
+            ]
+
+        row = source["sides"][side]["deployments"][index]
+        entry = row["units"][0]
+        if (
+            row["placement"] != {"hexes": [cell]}
+            or cell not in map_cells
+            or len(row["units"]) != 1
+            or entry["unit"] != hq
+            or set(entry) - {"unit", "attached", "notes"}
+            or entry.get("attached", []) != ([external] if external else [])
+        ):
+            raise SetupContractError("Supplemental fixed opening row differs")
+        if oa[hq]["arrives"] != "deployed" or oa[hq].get("echelon") is None:
+            raise SetupContractError("Supplemental HQ source differs")
+        descendants = subtree(hq, oa)[1:]
+        excluded = [u for u in descendants if oa[u]["arrives"] != "deployed"]
+        if excluded != (["unit:cw:16th-bde-anti-tank-coy"] if side == "cw" else []) or (
+            side == "cw"
+            and oa[excluded[0]]["arrives"] != {"game_turn": 50, "opstage": 1}
+        ):
+            raise SetupContractError("Supplemental later-arrival exclusions differ")
+        children = [u for u in descendants if u not in excluded]
+        if (
+            len(children) != count
+            or set(children) & (seen | known_placements)
+            or len(set(children)) != len(children)
+        ):
+            raise SetupContractError("Supplemental roster count or identity overlaps")
+        if any(oa[u]["parent"] not in {hq, *children} for u in children):
+            raise SetupContractError("Supplemental nominal parent is unresolved")
+        # Reject any other opening row directly referencing the descendants,
+        # a nominal ancestor, or the OA formation that contains them.
+        ancestors = {hq}
+        parent = oa[hq].get("parent")
+        while parent is not None:
+            ancestors.add(parent)
+            parent = oa[parent].get("parent")
+        formation_ids = {
+            f"{'it' if side == 'axis' else 'cw'}:{f['id']}"
+            for f in formations
+            if set(children).intersection(u["id"] for u in f["units"])
+        }
+        for s, sd in source["sides"].items():
+            for j, other in enumerate(sd["deployments"]):
+                if s == side and j == index:
+                    continue
+                if any(
+                    u in json.dumps(other["units"])
+                    for u in set(children) | ancestors | formation_ids
+                ):
+                    raise SetupContractError(
+                        "Supplemental roster overlaps another opening source"
+                    )
+        pointer = f"/sides/{side}/deployments/{index}"
+        singles = [
+            r
+            for r in body["side_inputs"][side]["requirements"]
+            if r["source_pointer"] == pointer
+        ]
+        groups = [
+            g
+            for g in body["fixed_groups"]["by_side"][side]
+            if g["source_pointer"] == pointer
+        ]
+        if external:
+            if (
+                singles
+                or len(groups) != 1
+                or groups[0]["unit_ids"] != [hq, external]
+                or groups[0]["location"] != {"kind": "fixed-hex", "id": cell}
+            ):
+                raise SetupContractError("Supplemental attached base differs")
+            base = groups[0]
+        else:
+            if (
+                groups
+                or len(singles) != 1
+                or singles[0]["unit_id"] != hq
+                or singles[0]["location"] != {"kind": "fixed-hex", "id": cell}
+            ):
+                raise SetupContractError("Supplemental single base differs")
+            base = singles[0]
+        seen.update(children)
+        by_side[side].append(
+            {
+                "id": f"setup.{side}.deployment.{index}.supplemental-roster",
+                "base_requirement_id": base["id"],
+                "base_unit_ids": [hq] + ([external] if external else []),
+                "location": cell,
+                "source_pointer": pointer,
+                "members": [
+                    {"unit_id": uid, "nominal_parent": oa[uid]["parent"]}
+                    for uid in children
+                ],
+            }
+        )
+    if len(seen) != 97:
+        raise SetupContractError("Supplemental fixed roster total differs")
+    return {
+        "schema_version": 1,
+        "kind": "fixed-opening-supplemental-oa-rosters",
+        "by_side": by_side,
+        "sources": [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths],
+    }
+
+
 def _derive_opening_harbor(selection, source, bundle, root):
     """Initial harbor facts only; no throughput, combat, or removal semantics."""
     if (
@@ -4877,13 +5084,29 @@ def _derive_hotseat_contract(
     )
     if alexandria is not None:
         body["alexandria_opening_placements"] = alexandria
+    supplemental = _derive_supplemental_fixed_rosters(
+        selection, source_document, bundle_manifest, root, body
+    )
+    if supplemental is not None:
+        body["supplemental_fixed_rosters"] = supplemental
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
     return body
 
 
+def _legacy_hotseat_before_supplemental_rosters(current):
+    if "supplemental_fixed_rosters" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("supplemental_fixed_rosters")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_alexandria(current):
+    current = _legacy_hotseat_before_supplemental_rosters(current)
     if "alexandria_opening_placements" not in current:
         return current
     old = copy.deepcopy(current)
@@ -4946,7 +5169,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    before_alexandria = _legacy_hotseat_before_alexandria(expected)
+    before_rosters = _legacy_hotseat_before_supplemental_rosters(expected)
+    if contract == before_rosters:
+        return before_rosters["contract_sha256"]
+    before_alexandria = _legacy_hotseat_before_alexandria(before_rosters)
     if contract == before_alexandria:
         return before_alexandria["contract_sha256"]
     before_cairo = _legacy_hotseat_before_cairo(before_alexandria)
@@ -9111,7 +9337,8 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
-            before_alexandria = _legacy_hotseat_before_alexandria(computed)
+            before_rosters = _legacy_hotseat_before_supplemental_rosters(computed)
+            before_alexandria = _legacy_hotseat_before_alexandria(before_rosters)
             before_cairo = _legacy_hotseat_before_cairo(before_alexandria)
             before_saharan = _legacy_hotseat_before_saharan(before_cairo)
             before_cw = _legacy_hotseat_before_cw_free(before_saharan)
@@ -9123,7 +9350,9 @@ def main(argv: list[str] | None = None) -> int:
             legacy_before_tripoli = _legacy_hotseat_before_tripoli_group(
                 before_garrisons
             )
-            if submitted == before_alexandria:
+            if submitted == before_rosters:
+                verified = before_rosters
+            elif submitted == before_alexandria:
                 verified = before_alexandria
             elif submitted == before_cairo:
                 verified = before_cairo

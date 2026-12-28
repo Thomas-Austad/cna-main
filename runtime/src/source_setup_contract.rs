@@ -958,6 +958,18 @@ impl VerifiedSetupHotseat {
             .is_some_and(|p| ["group", "marker"].iter().any(|k| p[*k]["id"] == id))
     }
 
+    pub fn has_supplemental_roster_requirement(&self, id: &str) -> bool {
+        self.document
+            .get("supplemental_fixed_rosters")
+            .is_some_and(|p| {
+                ["axis", "cw"].iter().any(|side| {
+                    p["by_side"][*side]
+                        .as_array()
+                        .is_some_and(|gs| gs.iter().any(|g| g["id"] == id))
+                })
+            })
+    }
+
     pub(crate) fn document(&self) -> &Value {
         &self.document
     }
@@ -1337,6 +1349,8 @@ struct HotseatContractDocument {
     cairo_opening_placements: Option<Value>,
     #[serde(default)]
     alexandria_opening_placements: Option<Value>,
+    #[serde(default)]
+    supplemental_fixed_rosters: Option<Value>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1452,6 +1466,25 @@ pub(crate) fn valid_alexandria_opening_placements(
                 && canonical_state_hash(groups).ok().as_deref()
                     == Some(
                         "sha256:75cd0cffa84cbcf09c2b053355002a912665f54193ef386ee60b2ba0a1082634",
+                    )
+        }
+    }
+}
+
+pub(crate) fn valid_supplemental_fixed_rosters(
+    document: &Value,
+    scenario: &str,
+    mode: &str,
+) -> bool {
+    match document.get("supplemental_fixed_rosters") {
+        None => true,
+        Some(groups) => {
+            scenario == "scenario:grazianis-offensive"
+                && mode == "land-only"
+                && document.get("alexandria_opening_placements").is_some()
+                && canonical_state_hash(groups).ok().as_deref()
+                    == Some(
+                        "sha256:66420ab382ca9558a82d225977bbd328cf31a4b35ddc0262048941759ac79dbc",
                     )
         }
     }
@@ -3984,6 +4017,7 @@ fn validate_hotseat_contract_document(
         || !valid_saharan_opening_placement(&document, scenario_id, mode)
         || !valid_cairo_opening_placements(&document, scenario_id, mode)
         || !valid_alexandria_opening_placements(&document, scenario_id, mode)
+        || !valid_supplemental_fixed_rosters(&document, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -3992,6 +4026,7 @@ fn validate_hotseat_contract_document(
     let _saharan = parsed.saharan_opening_placement;
     let _cairo = parsed.cairo_opening_placements;
     let _alexandria = parsed.alexandria_opening_placements;
+    let _rosters = parsed.supplemental_fixed_rosters;
     if !valid_opening_harbor_extension(&document, scenario_id, mode) {
         return Err(
             "opening harbor and el Grein do not match the source-bound extension".to_owned(),

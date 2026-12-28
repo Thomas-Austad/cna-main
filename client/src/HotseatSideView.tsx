@@ -10,6 +10,7 @@ import {
   prepareSaharanOpeningPlacementCommand,
   prepareCairoOpeningPlacementCommand,
   prepareAlexandriaOpeningPlacementCommand,
+  prepareSupplementalFixedRosterCommand,
   prepareFixedOpeningGroupCommand,
   prepareFixedOpeningUnitCommand,
   prepareOpeningDummySupplyGroupCommand,
@@ -24,6 +25,7 @@ type PreparedHotseatCommand =
   | ReturnType<typeof prepareSaharanOpeningPlacementCommand>
   | ReturnType<typeof prepareCairoOpeningPlacementCommand>
   | ReturnType<typeof prepareAlexandriaOpeningPlacementCommand>
+  | ReturnType<typeof prepareSupplementalFixedRosterCommand>
   | ReturnType<typeof prepareFirstLineTruckCommand>
   | ReturnType<typeof prepareFixedOpeningGroupCommand>
   | ReturnType<typeof prepareFixedOpeningUnitCommand>
@@ -181,7 +183,7 @@ export function HotseatSideView() {
             group.unit_ids.length === command.unit_ids.length && group.unit_ids.every((unitId, index) => unitId === command.unit_ids[index]));
         const exactUnit = command.operation === "fixed-opening-unit-confirmation" &&
           (command.schema === "cna-local-hotseat-command/v5"
-            ? (parsed.schema === "cna-local-hotseat-view/v15" || (parsed.schema === "cna-local-hotseat-view/v16" || (parsed.schema === "cna-local-hotseat-view/v17" || (parsed.schema === "cna-local-hotseat-view/v18" || (parsed.schema === "cna-local-hotseat-view/v19" || (parsed.schema === "cna-local-hotseat-view/v20" || (parsed.schema === "cna-local-hotseat-view/v21" || (parsed.schema === "cna-local-hotseat-view/v22" || parsed.schema === "cna-local-hotseat-view/v23"))))))))
+            ? (parsed.schema === "cna-local-hotseat-view/v15" || (parsed.schema === "cna-local-hotseat-view/v16" || (parsed.schema === "cna-local-hotseat-view/v17" || (parsed.schema === "cna-local-hotseat-view/v18" || (parsed.schema === "cna-local-hotseat-view/v19" || (parsed.schema === "cna-local-hotseat-view/v20" || (parsed.schema === "cna-local-hotseat-view/v21" || (parsed.schema === "cna-local-hotseat-view/v22" || (parsed.schema === "cna-local-hotseat-view/v23" || parsed.schema === "cna-local-hotseat-view/v24")))))))))
             : parsed.schema === "cna-local-hotseat-view/v14") && (parsed.own.fixed_units ?? []).some((unit) =>
             unit.requirement_id === command.requirement_id && unit.unit_id === command.unit_ids[0] &&
             unit.location === command.location && unit.recorded_value === command.location &&
@@ -372,14 +374,14 @@ export function HotseatSideView() {
   const pendingTruckSplits = snapshot
     ? snapshot.own.first_line_truck_splits?.filter((split) => split.recorded_value === null) ?? []
     : [];
-  const playerSupplyGroups = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15" || (snapshot?.schema === "cna-local-hotseat-view/v16" || (snapshot?.schema === "cna-local-hotseat-view/v17" || (snapshot?.schema === "cna-local-hotseat-view/v18" || (snapshot?.schema === "cna-local-hotseat-view/v19" || (snapshot?.schema === "cna-local-hotseat-view/v20" || (snapshot?.schema === "cna-local-hotseat-view/v21" || (snapshot?.schema === "cna-local-hotseat-view/v22" || snapshot?.schema === "cna-local-hotseat-view/v23")))))))
+  const playerSupplyGroups = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15" || (snapshot?.schema === "cna-local-hotseat-view/v16" || (snapshot?.schema === "cna-local-hotseat-view/v17" || (snapshot?.schema === "cna-local-hotseat-view/v18" || (snapshot?.schema === "cna-local-hotseat-view/v19" || (snapshot?.schema === "cna-local-hotseat-view/v20" || (snapshot?.schema === "cna-local-hotseat-view/v21" || (snapshot?.schema === "cna-local-hotseat-view/v22" || (snapshot?.schema === "cna-local-hotseat-view/v23" || snapshot?.schema === "cna-local-hotseat-view/v24"))))))))
     ? snapshot.own.player_supply_groups
     : [];
-  const hasV10View = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15" || (snapshot?.schema === "cna-local-hotseat-view/v16" || (snapshot?.schema === "cna-local-hotseat-view/v17" || (snapshot?.schema === "cna-local-hotseat-view/v18" || (snapshot?.schema === "cna-local-hotseat-view/v19" || (snapshot?.schema === "cna-local-hotseat-view/v20" || (snapshot?.schema === "cna-local-hotseat-view/v21" || (snapshot?.schema === "cna-local-hotseat-view/v22" || snapshot?.schema === "cna-local-hotseat-view/v23")))))));
-  const openingDummyGroups = snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15" || (snapshot?.schema === "cna-local-hotseat-view/v16" || (snapshot?.schema === "cna-local-hotseat-view/v17" || (snapshot?.schema === "cna-local-hotseat-view/v18" || (snapshot?.schema === "cna-local-hotseat-view/v19" || (snapshot?.schema === "cna-local-hotseat-view/v20" || (snapshot?.schema === "cna-local-hotseat-view/v21" || (snapshot?.schema === "cna-local-hotseat-view/v22" || snapshot?.schema === "cna-local-hotseat-view/v23")))))))
+  const hasV10View = snapshot?.schema === "cna-local-hotseat-view/v10" || snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15" || (snapshot?.schema === "cna-local-hotseat-view/v16" || (snapshot?.schema === "cna-local-hotseat-view/v17" || (snapshot?.schema === "cna-local-hotseat-view/v18" || (snapshot?.schema === "cna-local-hotseat-view/v19" || (snapshot?.schema === "cna-local-hotseat-view/v20" || (snapshot?.schema === "cna-local-hotseat-view/v21" || (snapshot?.schema === "cna-local-hotseat-view/v22" || (snapshot?.schema === "cna-local-hotseat-view/v23" || snapshot?.schema === "cna-local-hotseat-view/v24"))))))));
+  const openingDummyGroups = snapshot?.schema === "cna-local-hotseat-view/v11" || snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15" || (snapshot?.schema === "cna-local-hotseat-view/v16" || (snapshot?.schema === "cna-local-hotseat-view/v17" || (snapshot?.schema === "cna-local-hotseat-view/v18" || (snapshot?.schema === "cna-local-hotseat-view/v19" || (snapshot?.schema === "cna-local-hotseat-view/v20" || (snapshot?.schema === "cna-local-hotseat-view/v21" || (snapshot?.schema === "cna-local-hotseat-view/v22" || (snapshot?.schema === "cna-local-hotseat-view/v23" || snapshot?.schema === "cna-local-hotseat-view/v24"))))))))
     ? snapshot.own.opening_dummy_supply_groups
     : [];
-  const openingRailTerminal = snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15" || (snapshot?.schema === "cna-local-hotseat-view/v16" || (snapshot?.schema === "cna-local-hotseat-view/v17" || (snapshot?.schema === "cna-local-hotseat-view/v18" || (snapshot?.schema === "cna-local-hotseat-view/v19" || (snapshot?.schema === "cna-local-hotseat-view/v20" || (snapshot?.schema === "cna-local-hotseat-view/v21" || (snapshot?.schema === "cna-local-hotseat-view/v22" || snapshot?.schema === "cna-local-hotseat-view/v23")))))))
+  const openingRailTerminal = snapshot?.schema === "cna-local-hotseat-view/v12" || snapshot?.schema === "cna-local-hotseat-view/v13" || snapshot?.schema === "cna-local-hotseat-view/v14" || snapshot?.schema === "cna-local-hotseat-view/v15" || (snapshot?.schema === "cna-local-hotseat-view/v16" || (snapshot?.schema === "cna-local-hotseat-view/v17" || (snapshot?.schema === "cna-local-hotseat-view/v18" || (snapshot?.schema === "cna-local-hotseat-view/v19" || (snapshot?.schema === "cna-local-hotseat-view/v20" || (snapshot?.schema === "cna-local-hotseat-view/v21" || (snapshot?.schema === "cna-local-hotseat-view/v22" || (snapshot?.schema === "cna-local-hotseat-view/v23" || snapshot?.schema === "cna-local-hotseat-view/v24"))))))))
     ? snapshot.own.opening_rail_terminal
     : null;
   const fixedGroups = snapshot
@@ -553,7 +555,7 @@ export function HotseatSideView() {
                         {group.starting_attachment_rule && (
                           <span>Starting attachment rule: {group.starting_attachment_rule.reference}</span>
                         )}
-                        {(snapshot.schema === "cna-local-hotseat-view/v14" || snapshot.schema === "cna-local-hotseat-view/v15" || (snapshot.schema === "cna-local-hotseat-view/v16" || (snapshot.schema === "cna-local-hotseat-view/v17" || (snapshot.schema === "cna-local-hotseat-view/v18" || (snapshot.schema === "cna-local-hotseat-view/v19" || (snapshot.schema === "cna-local-hotseat-view/v20" || (snapshot.schema === "cna-local-hotseat-view/v21" || (snapshot.schema === "cna-local-hotseat-view/v22" || snapshot.schema === "cna-local-hotseat-view/v23")))))))) && !group.recorded && (
+                        {(snapshot.schema === "cna-local-hotseat-view/v14" || snapshot.schema === "cna-local-hotseat-view/v15" || (snapshot.schema === "cna-local-hotseat-view/v16" || (snapshot.schema === "cna-local-hotseat-view/v17" || (snapshot.schema === "cna-local-hotseat-view/v18" || (snapshot.schema === "cna-local-hotseat-view/v19" || (snapshot.schema === "cna-local-hotseat-view/v20" || (snapshot.schema === "cna-local-hotseat-view/v21" || (snapshot.schema === "cna-local-hotseat-view/v22" || (snapshot.schema === "cna-local-hotseat-view/v23" || snapshot.schema === "cna-local-hotseat-view/v24"))))))))) && !group.recorded && (
                           <button type="button" disabled={bridgeBusy} onClick={() => prepareFixedGroup(group.id, group.location)}>
                             {bridgeNonce ? "Confirm this fixed group in the local session" : "Prepare fixed-group command · not applied"}
                           </button>
@@ -580,7 +582,7 @@ export function HotseatSideView() {
                   )}
                 </>
               )}
-              {(snapshot.schema === "cna-local-hotseat-view/v14" || snapshot.schema === "cna-local-hotseat-view/v15" || (snapshot.schema === "cna-local-hotseat-view/v16" || (snapshot.schema === "cna-local-hotseat-view/v17" || (snapshot.schema === "cna-local-hotseat-view/v18" || (snapshot.schema === "cna-local-hotseat-view/v19" || (snapshot.schema === "cna-local-hotseat-view/v20" || (snapshot.schema === "cna-local-hotseat-view/v21" || (snapshot.schema === "cna-local-hotseat-view/v22" || snapshot.schema === "cna-local-hotseat-view/v23")))))))) && snapshot.own.fixed_units.length > 0 && (
+              {(snapshot.schema === "cna-local-hotseat-view/v14" || snapshot.schema === "cna-local-hotseat-view/v15" || (snapshot.schema === "cna-local-hotseat-view/v16" || (snapshot.schema === "cna-local-hotseat-view/v17" || (snapshot.schema === "cna-local-hotseat-view/v18" || (snapshot.schema === "cna-local-hotseat-view/v19" || (snapshot.schema === "cna-local-hotseat-view/v20" || (snapshot.schema === "cna-local-hotseat-view/v21" || (snapshot.schema === "cna-local-hotseat-view/v22" || (snapshot.schema === "cna-local-hotseat-view/v23" || snapshot.schema === "cna-local-hotseat-view/v24"))))))))) && snapshot.own.fixed_units.length > 0 && (
                 <>
                   <h4>Fixed opening units</h4>
                   <ul className="hotseat-view-list">
@@ -696,6 +698,20 @@ export function HotseatSideView() {
                   })}
                 </section>;
               })()}
+              {snapshot.own.supplemental_fixed_rosters && (
+                <section><h4>Supplemental fixed opening rosters</h4>
+                  <p>Confirm each existing fixed opening HQ or attachment group, then its remaining OA counters at the same forced hex. Nominal parent relationships only; no strength, active attachments or truck allocations are inferred.</p>
+                  {snapshot.own.supplemental_fixed_rosters.map(group=>{
+                    const base=snapshot.own.requirements.find(r=>r.id===group.base_requirement_id);
+                    const record=snapshot.own.requirements.find(r=>r.id===group.id);
+                    return <section key={group.id}><h5>{group.base_unit_ids[0]} · {group.location}</h5>
+                      <p>{group.members.length} additional counters · {record?.recorded_value ? "Confirmed" : base?.recorded_value===group.location ? "Ready to confirm" : "Confirm fixed base first"}</p>
+                      <ul>{group.members.map(m=><li key={m.unit_id}>{m.unit_id} · {record?.recorded_value ?? "Pending"} · nominal OA parent {m.nominal_parent}</li>)}</ul>
+                      {record?.recorded_value===null && <button disabled={base?.recorded_value!==group.location || bridgeBusy} onClick={()=>{try { void deliverCommand(prepareSupplementalFixedRosterCommand(snapshot,snapshot.viewer_side,group.id,crypto.randomUUID()),setPreparedCommand,group.id); } catch(e) {setError(e instanceof Error?e.message:"Invalid supplemental roster");}}}>Confirm supplemental roster at {group.location}</button>}
+                    </section>;
+                  })}
+                </section>
+              )}
               {snapshot.own.opening_harbor && (
                 <section><h4>Opening harbor</h4>
                   <p>Tobruk · C4807 · port efficiency level 2</p>

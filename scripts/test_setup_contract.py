@@ -3725,3 +3725,49 @@ def test_alexandria_whole_roster_loose_marker_and_actual_predecessor(tmp_path):
         )
         == 0
     )
+
+
+def test_supplemental_fixed_rosters_and_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    pool = current["supplemental_fixed_rosters"]["by_side"]
+    assert [len(g["members"]) for g in pool["axis"]] == [
+        12,
+        13,
+        10,
+        9,
+        12,
+        13,
+        12,
+        11,
+        2,
+    ]
+    assert len(pool["cw"][0]["members"]) == 3
+    members = [
+        m["unit_id"] for side in pool.values() for g in side for m in g["members"]
+    ]
+    assert len(set(members)) == len(members) == 97
+    assert "unit:cw:16th-bde-anti-tank-coy" not in members
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "bb84ba3ff930e6b44370f7d2ca0f6fc29142e9c0"
+    )
+    assert setup_contract._legacy_hotseat_before_supplemental_rosters(current) == prior
+    path = tmp_path / "pre-rosters.json"
+    path.write_text(json.dumps(prior), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(path),
+                "--resolve-map-cells",
+            ]
+        )
+        == 0
+    )

@@ -325,6 +325,17 @@ impl SessionPolicy {
                 ));
             }
         }
+        if let Some(pool) = contract.document().get("supplemental_fixed_rosters") {
+            for side in ["axis", "cw"] {
+                for group in pool["by_side"][side].as_array().unwrap() {
+                    requirements.push(SetupRequirement::new(
+                        SessionToken::new(group["id"].as_str().unwrap())?,
+                        SessionToken::new(side)?,
+                        vec![SessionToken::new(group["location"].as_str().unwrap())?],
+                    ));
+                }
+            }
+        }
         let first_choice_side = contract
             .opening_initiative()
             .map(|initiative| SessionToken::new(initiative.holder_side.clone()))
@@ -1108,6 +1119,8 @@ pub struct LocalHotseatOwnState {
     pub cairo_opening_placements: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alexandria_opening_placements: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supplemental_fixed_rosters: Option<Value>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -2254,11 +2267,21 @@ impl SessionState {
                         Value::Null
                     }
                 }),
+            supplemental_fixed_rosters: contract
+                .document()
+                .get("supplemental_fixed_rosters")
+                .map(|pool| pool["by_side"][viewer_side.as_str()].clone()),
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
                 if contract
+                    .document()
+                    .get("supplemental_fixed_rosters")
+                    .is_some()
+                {
+                    "cna-local-hotseat-view/v24"
+                } else if contract
                     .document()
                     .get("alexandria_opening_placements")
                     .is_some()
@@ -2434,6 +2457,18 @@ pub fn apply_setup_record(
         return Err(SessionCommandError::Rejected(
             "Alexandria placement has wrong owner, invalid cell, or existing record".to_owned(),
         ));
+    }
+    if supplemental_roster(policy, requirement.as_str()).is_some()
+        && (store.store().state().records.contains_key(&requirement)
+            || !supplemental_roster_ready(
+                store.store().state(),
+                policy,
+                requirement.as_str(),
+                actor.as_str(),
+                value.as_str(),
+            ))
+    {
+        return Err(SessionCommandError::Rejected("Supplemental fixed roster requires its confirmed same-hex base and correct owner, and may only be recorded once".to_owned()));
     }
     let mut events = vec![setup_record_event(
         actor.clone(),
@@ -2674,6 +2709,42 @@ fn cairo_choice_fits(state: &SessionState, policy: &SessionPolicy, id: &str, cel
     used + group["conservative_sp_ceiling"].as_u64().unwrap() <= limit
 }
 
+fn supplemental_roster<'a>(
+    policy: &'a SessionPolicy,
+    id: &str,
+) -> Option<(&'static str, &'a Value)> {
+    let pool = policy
+        .setup_contract
+        .as_ref()?
+        .get("supplemental_fixed_rosters")?;
+    ["axis", "cw"].into_iter().find_map(|side| {
+        pool["by_side"][side]
+            .as_array()?
+            .iter()
+            .find(|g| g["id"] == id)
+            .map(|g| (side, g))
+    })
+}
+
+fn supplemental_roster_ready(
+    state: &SessionState,
+    policy: &SessionPolicy,
+    id: &str,
+    actor: &str,
+    cell: &str,
+) -> bool {
+    let Some((side, group)) = supplemental_roster(policy, id) else {
+        return false;
+    };
+    actor == side
+        && group["location"] == cell
+        && state.records.iter().any(|(base, record)| {
+            group["base_requirement_id"] == base.as_str()
+                && record.actor.as_str() == actor
+                && record.value.as_str() == cell
+        })
+}
+
 fn validate_free_capacity(state: &SessionState, policy: &SessionPolicy) -> Result<(), String> {
     let mut occupied = BTreeMap::<&str, u64>::new();
     for (id, record) in &state.records {
@@ -2765,6 +2836,19 @@ fn reduce_session_event(
                 )
             {
                 return Err("Cairo opening placement exceeds shared city capacity".to_owned());
+            }
+            if supplemental_roster(policy, payload.requirement.as_str()).is_some()
+                && !supplemental_roster_ready(
+                    state,
+                    policy,
+                    payload.requirement.as_str(),
+                    payload.actor.as_str(),
+                    payload.value.as_str(),
+                )
+            {
+                return Err(
+                    "Supplemental fixed roster requires its confirmed same-hex base".to_owned(),
+                );
             }
             if let Some((group_requirement_id, group_location)) =
                 first_line_truck_split_prerequisite(policy, payload.requirement.as_str())?
@@ -3007,6 +3091,21 @@ fn validate_session_state(
     }
 
     validate_free_capacity(state, policy)?;
+    for (id, record) in &state.records {
+        if supplemental_roster(policy, id.as_str()).is_some()
+            && !supplemental_roster_ready(
+                state,
+                policy,
+                id.as_str(),
+                record.actor.as_str(),
+                record.value.as_str(),
+            )
+        {
+            return Err(
+                "Supplemental fixed roster requires its confirmed same-hex base".to_owned(),
+            );
+        }
+    }
     for (id, record) in &state.records {
         if cairo_group(policy, id.as_str()).is_some()
             && !cairo_choice_fits(state, policy, id.as_str(), record.value.as_str())
@@ -4569,6 +4668,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("alexandria_opening_placements") {
         harbor_keys.push("alexandria_opening_placements");
     }
+    if object.contains_key("supplemental_fixed_rosters") {
+        harbor_keys.push("supplemental_fixed_rosters");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -4636,6 +4738,11 @@ fn validate_hotseat_setup_contract(
             mode,
         )
         || !crate::source_setup_contract::valid_alexandria_opening_placements(
+            contract,
+            scenario_id,
+            mode,
+        )
+        || !crate::source_setup_contract::valid_supplemental_fixed_rosters(
             contract,
             scenario_id,
             mode,
@@ -5796,6 +5903,32 @@ fn validate_hotseat_setup_contract(
                 .is_some()
             {
                 return Err("duplicate Alexandria placement requirement".to_owned());
+            }
+        }
+    }
+    if let Some(pool) = contract.get("supplemental_fixed_rosters") {
+        for side in ["axis", "cw"] {
+            for group in pool["by_side"][side].as_array().unwrap() {
+                for member in group["members"].as_array().unwrap() {
+                    if !unit_ids.insert(member["unit_id"].as_str().unwrap().to_owned()) {
+                        return Err("duplicate supplemental roster identity".to_owned());
+                    }
+                }
+                let base_key = (
+                    group["base_requirement_id"].as_str().unwrap().to_owned(),
+                    side.to_owned(),
+                );
+                let values = vec![group["location"].as_str().unwrap().to_owned()];
+                if expected_policy.get(&base_key) != Some(&values)
+                    || expected_policy
+                        .insert(
+                            (group["id"].as_str().unwrap().to_owned(), side.to_owned()),
+                            values,
+                        )
+                        .is_some()
+                {
+                    return Err("supplemental roster base or requirement differs".to_owned());
+                }
             }
         }
     }
