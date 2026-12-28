@@ -266,6 +266,15 @@ impl SessionPolicy {
                 })
                 .collect::<Result<Vec<_>, EventLogError>>()?,
         );
+        if let Some(pool) = contract.document().get("axis_free_placements") {
+            for r in pool["requirements"].as_array().expect("verified roster") {
+                requirements.push(SetupRequirement::new(
+                    SessionToken::new(r["id"].as_str().unwrap())?,
+                    axis.clone(),
+                    vec![SessionToken::new("source-free-pool")?],
+                ));
+            }
+        }
         let first_choice_side = contract
             .opening_initiative()
             .map(|initiative| SessionToken::new(initiative.holder_side.clone()))
@@ -1039,6 +1048,8 @@ pub struct LocalHotseatOwnState {
     pub opening_rail_terminal: Option<VerifiedOpeningRailTerminal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_harbor: Option<VerifiedOpeningHarbor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub axis_free_placements: Option<Value>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -1862,7 +1873,14 @@ impl SessionState {
                         .opening_dummy_supply_groups()
                         .iter()
                         .any(|group| group.requirement_id == requirement.id.as_str());
-                    let allowed_values = if is_dummy && self.records.contains_key(&requirement.id) {
+                    let is_free =
+                        free_placement_limit(&self.policy, requirement.id.as_str(), "").is_some();
+                    let allowed_values = if is_free {
+                        self.records
+                            .get(&requirement.id)
+                            .map(|r| vec![r.value.as_str().to_owned()])
+                            .unwrap_or_default()
+                    } else if is_dummy && self.records.contains_key(&requirement.id) {
                         Vec::new()
                     } else if is_dummy {
                         let mut values = Vec::new();
@@ -2136,11 +2154,20 @@ impl SessionState {
             scheduled_opening_arrivals,
             opening_rail_terminal: contract.opening_rail_terminal().cloned(),
             opening_harbor: contract.opening_harbor().cloned(),
+            axis_free_placements: contract.document().get("axis_free_placements").map(|pool| {
+                if viewer_side.as_str() == "axis" {
+                    pool.clone()
+                } else {
+                    Value::Null
+                }
+            }),
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract.opening_harbor().is_some() {
+                if contract.document().get("axis_free_placements").is_some() {
+                    "cna-local-hotseat-view/v19"
+                } else if contract.opening_harbor().is_some() {
                     "cna-local-hotseat-view/v18"
                 } else if has_retained_hq {
                     "cna-local-hotseat-view/v17"
@@ -2213,6 +2240,33 @@ pub fn apply_setup_record(
 ) -> Result<DurableTransactionReceipt, SessionCommandError> {
     ensure_policy(store.store().state(), policy)?;
     ensure_unused_request_id(store, request_id)?;
+    // Give the bridge an unambiguous domain rejection before constructing an event.
+    // The same domain and capacity remain checked in the reducer/state invariant.
+    if let Some(limit) = free_placement_limit(policy, requirement.as_str(), value.as_str()) {
+        if actor.as_str() != "axis"
+            || limit == 0
+            || store.store().state().records.contains_key(&requirement)
+        {
+            return Err(SessionCommandError::Rejected(
+                "free placement has wrong owner, invalid cell, or existing record".to_owned(),
+            ));
+        }
+        let used = store
+            .store()
+            .state()
+            .records
+            .iter()
+            .filter(|(id, record)| {
+                record.value == value
+                    && free_placement_limit(policy, id.as_str(), value.as_str()).is_some()
+            })
+            .count() as u64;
+        if used >= limit {
+            return Err(SessionCommandError::Rejected(
+                "free placement exceeds conservative cell ceiling".to_owned(),
+            ));
+        }
+    }
     let mut events = vec![setup_record_event(
         actor.clone(),
         requirement.clone(),
@@ -2397,6 +2451,40 @@ fn transact_session(
         .map_err(SessionCommandError::Durable)
 }
 
+fn free_placement_limit(policy: &SessionPolicy, id: &str, cell: &str) -> Option<u64> {
+    let pool = policy
+        .setup_contract
+        .as_ref()?
+        .get("axis_free_placements")?;
+    if !pool["requirements"]
+        .as_array()?
+        .iter()
+        .any(|r| r["id"] == id)
+    {
+        return None;
+    }
+    Some(
+        pool["cell_limits"]
+            .get(cell)
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+    )
+}
+
+fn validate_free_capacity(state: &SessionState, policy: &SessionPolicy) -> Result<(), String> {
+    let mut occupied = BTreeMap::<&str, u64>::new();
+    for (id, record) in &state.records {
+        if let Some(limit) = free_placement_limit(policy, id.as_str(), record.value.as_str()) {
+            let count = occupied.entry(record.value.as_str()).or_default();
+            *count += 1;
+            if *count > limit {
+                return Err("free placement exceeds conservative cell ceiling".to_owned());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn reduce_session_event(
     state: &mut SessionState,
     event: &LoggedEvent,
@@ -2437,7 +2525,15 @@ fn reduce_session_event(
                         payload.actor, requirement.id
                     ));
                 }
-                if !requirement.allowed_values.contains(&payload.value) {
+                if !free_placement_limit(
+                    policy,
+                    payload.requirement.as_str(),
+                    payload.value.as_str(),
+                )
+                .map_or_else(
+                    || requirement.allowed_values.contains(&payload.value),
+                    |n| n > 0,
+                ) {
                     return Err(format!(
                         "value {} is not allowed for setup requirement {}",
                         payload.value, requirement.id
@@ -2664,7 +2760,12 @@ fn validate_session_state(
             if record.actor != requirement.owner {
                 return Err(format!("record for {requirement_id} has the wrong owner"));
             }
-            if !requirement.allowed_values.contains(&record.value) {
+            if !free_placement_limit(policy, requirement_id.as_str(), record.value.as_str())
+                .map_or_else(
+                    || requirement.allowed_values.contains(&record.value),
+                    |n| n > 0,
+                )
+            {
                 return Err(format!(
                     "record for {requirement_id} has a disallowed value"
                 ));
@@ -2692,6 +2793,7 @@ fn validate_session_state(
         }
     }
 
+    validate_free_capacity(state, policy)?;
     for (requirement_id, promotion) in &state.promoted_player_supply_groups {
         let record = state.records.get(requirement_id).ok_or_else(|| {
             format!("opening supply promotion {requirement_id} has no setup record")
@@ -4232,6 +4334,9 @@ fn validate_hotseat_setup_contract(
     ];
     let mut harbor_keys = v12_keys.to_vec();
     harbor_keys.push("opening_harbor");
+    if object.contains_key("axis_free_placements") {
+        harbor_keys.push("axis_free_placements");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -4286,6 +4391,9 @@ fn validate_hotseat_setup_contract(
         .get("mode")
         .and_then(Value::as_str)
         .ok_or_else(|| "hotseat module mode is malformed".to_owned())?;
+    if !crate::source_setup_contract::valid_axis_free_placements(contract, scenario_id, mode) {
+        return Err("invalid source-bound free placement pool".to_owned());
+    }
     if !crate::source_setup_contract::valid_opening_harbor_extension(contract, scenario_id, mode) {
         return Err(
             "opening harbor and el Grein do not match the source-bound extension".to_owned(),
@@ -5344,6 +5452,21 @@ fn validate_hotseat_setup_contract(
         }
     }
 
+    if let Some(pool) = contract.get("axis_free_placements") {
+        let cells = vec!["source-free-pool".to_owned()];
+        for r in pool["requirements"].as_array().expect("verified roster") {
+            if !unit_ids.insert(r["unit_id"].as_str().unwrap().to_owned())
+                || expected_policy
+                    .insert(
+                        (r["id"].as_str().unwrap().to_owned(), "axis".to_owned()),
+                        cells.clone(),
+                    )
+                    .is_some()
+            {
+                return Err("duplicate free placement identity".to_owned());
+            }
+        }
+    }
     for requirement in policy_requirements {
         let key = (
             requirement.id.as_str().to_owned(),

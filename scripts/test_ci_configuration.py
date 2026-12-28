@@ -197,6 +197,11 @@ def test_P07_01_workflow_fetches_the_exact_historical_hotseat_producer() -> None
         "Test source-bound setup contract producer"
     )
 
+    assert (
+        "git fetch --no-tags --depth=1 origin 9213e59da90c4d371cfe3b534c27e0085381143e"
+        in content
+    )
+
 
 def test_P02_05_workflow_checks_the_locked_rust_clock_on_both_platforms() -> None:
     content = WORKFLOW.read_text(encoding="utf-8")

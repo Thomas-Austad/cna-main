@@ -925,6 +925,13 @@ impl VerifiedSetupHotseat {
         self.opening_initiative.as_ref()
     }
 
+    pub fn has_axis_free_requirement(&self, id: &str) -> bool {
+        self.document
+            .get("axis_free_placements")
+            .and_then(|p| p["requirements"].as_array())
+            .is_some_and(|rs| rs.iter().any(|r| r["id"] == id))
+    }
+
     pub(crate) fn document(&self) -> &Value {
         &self.document
     }
@@ -1294,6 +1301,8 @@ struct HotseatContractDocument {
     opening_rail_terminal: Option<HotseatOpeningRailTerminalDocument>,
     #[serde(default)]
     opening_harbor: Option<VerifiedOpeningHarbor>,
+    #[serde(default)]
+    axis_free_placements: Option<Value>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1329,6 +1338,21 @@ pub(crate) fn valid_opening_harbor(value: &Value, scenario_id: &str, mode: &str)
     scenario_id == "scenario:grazianis-offensive"
         && mode == "land-only"
         && *value == serde_json::from_str::<Value>(EXPECTED).expect("static source harbor")
+}
+
+pub(crate) fn valid_axis_free_placements(document: &Value, scenario: &str, mode: &str) -> bool {
+    match document.get("axis_free_placements") {
+        None => true,
+        Some(pool) => {
+            scenario == "scenario:grazianis-offensive"
+                && mode == "land-only"
+                && document.get("opening_harbor").is_some()
+                && canonical_state_hash(pool).ok().as_deref()
+                    == Some(
+                        "sha256:456ba01c84621a9fb86aec8aac2fb1295b548f7e65e641b06f691f59e2800274",
+                    )
+        }
+    }
 }
 
 pub(crate) fn valid_opening_harbor_extension(
@@ -3853,6 +3877,10 @@ fn validate_hotseat_contract_document(
         _ => return Err("opening rail terminal does not match the hotseat schema".to_owned()),
     };
 
+    if !valid_axis_free_placements(&document, scenario_id, mode) {
+        return Err("invalid source-bound free placement pool".to_owned());
+    }
+    let _free_pool = parsed.axis_free_placements;
     if !valid_opening_harbor_extension(&document, scenario_id, mode) {
         return Err(
             "opening harbor and el Grein do not match the source-bound extension".to_owned(),

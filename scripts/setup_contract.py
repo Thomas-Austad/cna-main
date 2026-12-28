@@ -3268,6 +3268,168 @@ def _derive_opening_dummy_supply_groups(
     }
 
 
+def _derive_axis_free_placements(selection, source, bundle, root):
+    """Conservative shared land-cell subset on maps A/B, not actual SP."""
+    if (
+        selection.scenario_id != "scenario:grazianis-offensive"
+        or selection.mode != "land-only"
+    ):
+        return None
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/oa/it.json",
+        "data/tables/unit-characteristics.json",
+        "data/tables/stacking-point-values.json",
+        "data/tables/terrain-effects.json",
+        "data/map/regions.json",
+        "data/map/sheets.json",
+        "data/map/seams.json",
+        "data/map/hexes.json",
+        "data/map/places.json",
+        "rules/50-stacking-and-zoc.md",
+        "rules/scenarios/00-reading-scenarios.md",
+        "rulings/R-189.md",
+    ]
+    verified = {
+        p: _verified_bundle_bytes(bundle, root, p, "free placement") for p in paths
+    }
+
+    def data(p):
+        return _strict_json_bytes(verified[p][0], p)
+
+    rows = source["sides"]["axis"]["deployments"]
+    oa = {u["id"]: u for f in data(paths[1])["formations"] for u in f["units"]}
+    chars = {r["id_code"]: r for r in data(paths[2])["rows"] if r["nation"] == "it"}
+    requirements = []
+    for row, count, loc in [
+        (21, 6, {"region": "libya"}),
+        (23, 11, {"sheets": ["A", "B"]}),
+    ]:
+        if rows[row]["placement"] != loc or len(rows[row]["units"]) != count:
+            raise SetupContractError("free placement source row differs")
+        for i, entry in enumerate(rows[row]["units"]):
+            uid = entry["unit"]
+            u = oa[uid]
+            if (
+                set(entry) != {"unit"}
+                or u["arrives"] != "deployed"
+                or u["parent"] is not None
+                or any(v.get("parent") == uid for v in oa.values())
+                or chars[u["id_code"]]["equivalent"] != "battalion"
+                or u["id_code"] not in {"x", "mm", "kk"}
+                or chars[u["id_code"]]["cpa"] not in {10, 15}
+            ):
+                raise SetupContractError(
+                    "free placement is not a verified direct battalion"
+                )
+            requirements.append(
+                {
+                    "id": f"setup.axis.deployment.{row}.unit.{i}.free-location",
+                    "unit_id": uid,
+                    "source_pointer": f"/sides/axis/deployments/{row}/units/{i}",
+                }
+            )
+    free_ids = {r["unit_id"] for r in requirements}
+    free_formations = {
+        f"it:{f['id']}"
+        for f in data(paths[1])["formations"]
+        if free_ids.intersection(u["id"] for u in f["units"])
+    }
+    for side, side_doc in source["sides"].items():
+        for i, row in enumerate(side_doc["deployments"]):
+            if side == "axis" and i in {21, 23}:
+                continue
+            if any(
+                uid in json.dumps(row["units"]) for uid in free_ids | free_formations
+            ):
+                raise SetupContractError(
+                    "free placement overlaps another opening roster"
+                )
+    if len(free_ids) != 17:
+        raise SetupContractError("duplicate free-placement counter")
+    regions = data(paths[5])
+    if any(regions["whole_sheets"].get(s) != "libya" for s in ["A", "B"]):
+        raise SetupContractError("free placement region differs")
+    if rows[22]["placement"] != {"within": {"of": "C0716", "hexes": 3}} or data(
+        paths[6]
+    )["sheets"]["B"]["cols"] != [1, 33]:
+        raise SetupContractError("unresolved range could overlap free placement")
+    if not any(
+        r["equivalent"] == "battalion" and r["sp"] == 1 for r in data(paths[3])["rows"]
+    ):
+        raise SetupContractError("battalion upper bound differs")
+    places = {p["id"]: p["hex"] for p in data(paths[9])["places"]}
+    blocked = set()
+    for side, side_doc in source["sides"].items():
+        for i, r in enumerate(side_doc["deployments"]):
+            if side == "axis" and i in {21, 22, 23}:
+                continue
+            loc = r["placement"]
+            if "hexes" in loc:
+                blocked.update(loc["hexes"])
+            elif isinstance(loc.get("place"), str):
+                if loc["place"] != "cairo":
+                    blocked.add(places[loc["place"]])
+            elif "box" in loc or (
+                side == "cw"
+                and (
+                    loc == {"place": ["cairo", "helwan"]}
+                    or loc == {"sheets": ["D", "E"]}
+                )
+            ):
+                pass
+            else:
+                raise SetupContractError("unresolved opening placement could overlap")
+    limits = {
+        r["terrain"]: r["stacking"]
+        for r in data(paths[4])["rows"]
+        if r["kind"] == "hex" and isinstance(r.get("stacking"), int)
+    }
+    for side_doc in source["sides"].values():
+        for r in side_doc["supply"] + source["abstractions"]["air_and_logistics"][
+            "replaces"
+        ].get("axis" if side_doc is source["sides"]["axis"] else "cw", {}).get(
+            "supply", []
+        ):
+            loc = r["placement"]
+            if "hexes" in loc:
+                blocked.update(loc["hexes"])
+            elif isinstance(loc.get("place"), str) and loc["place"] != "cairo":
+                blocked.add(places[loc["place"]])
+            elif (
+                "box" in loc
+                or loc.get("air_facility") is True
+                or loc.get("region") == "egypt"
+                or loc.get("sheets") in (["C"], ["D"], ["E"])
+                or loc.get("place") == "cairo"
+            ):
+                pass
+            else:
+                raise SetupContractError(
+                    "unresolved supply could overlap free placement"
+                )
+    sheets = data(paths[6])["sheets"]
+    cells = {
+        c["id"]: limits[c["terrain"]]
+        for c in data(paths[8])["hexes"]
+        if c["sheet"] in {"A", "B"}
+        and c["id"] not in blocked
+        and map_geom.country(c["id"], regions) == "libya"
+        and map_geom.distance(c["id"], "C0716", sheets) > 3
+        and c["settlement"] is None
+        and c["terrain"] != "sea"
+        and c["terrain"] in limits
+        and limits[c["terrain"]] > 0
+    }
+    return {
+        "schema_version": 1,
+        "kind": "conservative-axis-free-placement-ab",
+        "requirements": requirements,
+        "cell_limits": cells,
+        "sources": [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths],
+    }
+
+
 def _derive_opening_harbor(selection, source, bundle, root):
     """Initial harbor facts only; no throughput, combat, or removal semantics."""
     if (
@@ -4033,10 +4195,25 @@ def _derive_hotseat_contract(
     harbor = _derive_opening_harbor(selection, source_document, bundle_manifest, root)
     if harbor is not None:
         body["opening_harbor"] = harbor
+    free = _derive_axis_free_placements(
+        selection, source_document, bundle_manifest, root
+    )
+    if free is not None:
+        body["axis_free_placements"] = free
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
     return body
+
+
+def _legacy_hotseat_before_free(current):
+    if "axis_free_placements" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("axis_free_placements")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
 
 
 def verify_hotseat_contract(
@@ -4048,7 +4225,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    before_el_grein = _legacy_hotseat_before_el_grein(expected)
+    before_free = _legacy_hotseat_before_free(expected)
+    if contract == before_free:
+        return before_free["contract_sha256"]
+    before_el_grein = _legacy_hotseat_before_el_grein(before_free)
     if contract == before_el_grein:
         return before_el_grein["contract_sha256"]
     before_named = _legacy_hotseat_before_named_hq(before_el_grein)
@@ -4174,6 +4354,7 @@ def verify_hotseat_contract(
 
 
 def _legacy_hotseat_before_el_grein(current):
+    current = _legacy_hotseat_before_free(current)
     legacy = copy.deepcopy(current)
     legacy.pop("opening_harbor", None)
     axis = legacy["side_inputs"]["axis"]
@@ -8197,14 +8378,17 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
-            before_el_grein = _legacy_hotseat_before_el_grein(computed)
+            before_free = _legacy_hotseat_before_free(computed)
+            before_el_grein = _legacy_hotseat_before_el_grein(before_free)
             before_named = _legacy_hotseat_before_named_hq(before_el_grein)
             before_hq = _legacy_hotseat_before_retained_hq(before_named)
             before_garrisons = _legacy_hotseat_before_fixed_garrisons(before_hq)
             legacy_before_tripoli = _legacy_hotseat_before_tripoli_group(
                 before_garrisons
             )
-            if submitted == before_el_grein:
+            if submitted == before_free:
+                verified = before_free
+            elif submitted == before_el_grein:
                 verified = before_el_grein
             elif submitted == before_named:
                 verified = before_named

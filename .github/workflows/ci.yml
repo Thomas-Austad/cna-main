@@ -35,6 +35,9 @@ jobs:
       - name: Fetch exact pre-el-Grein producer for prior-save compatibility
         run: git fetch --no-tags --depth=1 origin 44eea92d1530a65008b5245bc04434acc8f7b4ea
 
+      - name: Fetch exact pre-free-placement producer for compatibility
+        run: git fetch --no-tags --depth=1 origin 9213e59da90c4d371cfe3b534c27e0085381143e
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

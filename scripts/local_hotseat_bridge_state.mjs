@@ -28,7 +28,7 @@ export function commandIsRecorded(view, command) {
     if (command.operation === "fixed-opening-group-confirmation") {
       return (command.schema === "cna-local-hotseat-command/v4" || command.schema === "cna-local-hotseat-command/v6") && Array.isArray(view.own.fixed_groups) && view.own.fixed_groups.some((group) =>
         group.id === command.requirement_id && group.location === command.location &&
-        (command.schema === "cna-local-hotseat-command/v6" ? (view.schema === "cna-local-hotseat-view/v16" || (view.schema === "cna-local-hotseat-view/v17" || view.schema === "cna-local-hotseat-view/v18")) && group.location_kind === command.location_kind : (group.location_kind ?? "fixed-hex") === "fixed-hex") &&
+        (command.schema === "cna-local-hotseat-command/v6" ? (view.schema === "cna-local-hotseat-view/v16" || (view.schema === "cna-local-hotseat-view/v17" || (view.schema === "cna-local-hotseat-view/v18" || view.schema === "cna-local-hotseat-view/v19"))) && group.location_kind === command.location_kind : (group.location_kind ?? "fixed-hex") === "fixed-hex") &&
         Array.isArray(group.unit_ids) && group.unit_ids.length === command.unit_ids.length &&
         group.unit_ids.every((unitId, index) => unitId === command.unit_ids[index]));
     }
@@ -37,7 +37,7 @@ export function commandIsRecorded(view, command) {
         unit.requirement_id === command.requirement_id && unit.unit_id === command.unit_ids[0] &&
         unit.location === command.location && unit.recorded_value === command.location &&
         (command.schema === "cna-local-hotseat-command/v5"
-          ? (view.schema === "cna-local-hotseat-view/v15" || (view.schema === "cna-local-hotseat-view/v16" || (view.schema === "cna-local-hotseat-view/v17" || view.schema === "cna-local-hotseat-view/v18"))) && (unit.location_kind ?? "fixed-hex") === command.location_kind
+          ? (view.schema === "cna-local-hotseat-view/v15" || (view.schema === "cna-local-hotseat-view/v16" || (view.schema === "cna-local-hotseat-view/v17" || (view.schema === "cna-local-hotseat-view/v18" || view.schema === "cna-local-hotseat-view/v19")))) && (unit.location_kind ?? "fixed-hex") === command.location_kind
           : (unit.location_kind ?? "fixed-hex") === "fixed-hex"));
   }
   return false;

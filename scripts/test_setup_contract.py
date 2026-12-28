@@ -3522,3 +3522,40 @@ def test_retained_hq_rosters_and_legacy():
         == 13
     )
     assert not contract["coverage"]["start_eligible"]
+
+
+def test_axis_free_placement_pool_and_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    pool = current["axis_free_placements"]
+    assert len(pool["requirements"]) == 17
+    assert len({r["unit_id"] for r in pool["requirements"]}) == 17
+    assert len(pool["cell_limits"]) == 2751
+    assert pool["cell_limits"]["A0721"] == 3
+    assert pool["cell_limits"]["A0101"] == 6
+    assert all(c[0] in "AB" and cap in {3, 6} for c, cap in pool["cell_limits"].items())
+    for blocked in ["A4827", "A4829", "A4130", "B4921", "B5504", "B5925", "C0716"]:
+        assert blocked not in pool["cell_limits"]
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "9213e59da90c4d371cfe3b534c27e0085381143e"
+    )
+    assert setup_contract._legacy_hotseat_before_free(current) == prior
+    path = tmp_path / "pre-free.json"
+    path.write_text(json.dumps(prior), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(path),
+                "--resolve-map-cells",
+            ]
+        )
+        == 0
+    )

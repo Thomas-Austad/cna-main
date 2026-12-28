@@ -166,3 +166,14 @@ test("v18 classifies exact typed fixed unit and group records without losing ear
     assert.equal(bridgeResponseStatus("/api/apply",stale),503);
   }
 });
+
+test("verified free placement rejection is definite only with unchanged binding", async () => {
+  const free={...command,schema:"cna-local-hotseat-command/v1",operation:"axis-free-opening-placement",value:"A0721"};
+  const before=view(null,binding);
+  const error=Object.assign(new Error("command rejected: free placement exceeds conservative cell ceiling"),{authoritativeRejection:true});
+  const rejection=await applyAndRefresh({beforeView:before,command:free,apply:async()=>{throw error},refresh:async()=>before});
+  assert.equal(bridgeResponseStatus("/api/apply",rejection),409);
+  const changed=view(null,{...binding,store_version:5});
+  const uncertain=await applyAndRefresh({beforeView:before,command:free,apply:async()=>{throw error},refresh:async()=>changed});
+  assert.equal(bridgeResponseStatus("/api/apply",uncertain),503);
+});

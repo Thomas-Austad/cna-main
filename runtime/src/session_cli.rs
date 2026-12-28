@@ -1258,6 +1258,7 @@ fn hotseat_apply_command(
             "first-line-truck-split"
                 | "conditional-opening-reserve-choice"
                 | "opening-dummy-supply-group-location"
+                | "axis-free-opening-placement"
         )
     {
         return Err(invalid_input("prepared command schema or operation is unsupported").into());
@@ -1305,6 +1306,11 @@ fn hotseat_apply_command(
             "prepared command is not an offered opening dummy group location for its owner",
         )
         .into());
+    }
+    if command.operation == "axis-free-opening-placement"
+        && (command.actor != "axis" || !contract.has_axis_free_requirement(&command.requirement_id))
+    {
+        return Err(invalid_input("not a verified free placement requirement").into());
     }
     if command.actor != "axis" && command.actor != "cw" {
         return Err(invalid_input("prepared command actor must be axis or cw").into());
@@ -1665,7 +1671,9 @@ fn hotseat_record(
         contract.has_player_supply_group_requirement(requirement_id);
     let opening_dummy_group_requirement =
         contract.has_opening_dummy_supply_group_requirement(requirement_id);
-    if !selection_requirement
+    let free_requirement = contract.has_axis_free_requirement(requirement_id);
+    if !free_requirement
+        && !selection_requirement
         && !fixed_group_requirement
         && !truck_split_requirement
         && !player_supply_group_requirement
