@@ -3821,3 +3821,65 @@ def test_opening_toe_and_actual_predecessor(tmp_path):
         )
         == 0
     )
+
+
+def test_toe_refinements_and_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    pool = current["opening_toe_refinements"]["by_side"]
+    for side, count, total in [("axis", 43, 211), ("cw", 10, 42)]:
+        assert len(pool[side]) == count
+        assert sum(r["current_toe_points"] for r in pool[side]) == total
+    by_id = {r["unit_id"]: r for rows in pool.values() for r in rows}
+    assert by_id["unit:it:201st-artillery-regt"]["component_limits"] == [
+        {"role": "artillery-toe", "current": 9, "maximum": 9},
+        {"role": "aa-toe", "current": 2, "maximum": 3},
+    ]
+    assert by_id["unit:it:2nd-tobruk-cd-arty-group"]["component_limits"] == [
+        {"role": "artillery-toe", "current": 6, "maximum": None},
+        {"role": "aa-toe", "current": 6, "maximum": 8},
+    ]
+    for uid in [
+        "unit:it:2nd-tobruk-cd-arty-group",
+        "unit:it:4th-tobruk-cd-arty-group",
+        "unit:it:5th-tobruk-cd-arty-group",
+    ]:
+        record = by_id[uid]
+        assert record["basis"] == "italian-coastal-artillery-aa"
+        assert record["component_limits"][0] == {
+            "role": "artillery-toe",
+            "current": 6,
+            "maximum": None,
+        }
+    assert by_id["unit:it:saharan-artillery-battery"]["current_toe_points"] == 5
+    assert (
+        by_id["unit:it:libyan-tank-command-hq"]["scope"] == "headquarters-own-component"
+    )
+    assert by_id["unit:cw:1-rtr"]["component_limits"] == [
+        {"role": "tank-toe", "current": 7, "maximum": 10}
+    ]
+    assert by_id["unit:cw:1-fr-mtr-marine"]["current_toe_points"] == 1
+    assert "unit:it:1st-libyan-infantry-hq" not in by_id
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "f8530fed0ba5575ec78ff17df61011397c98d982"
+    )
+    assert setup_contract._legacy_hotseat_before_toe_refinements(current) == prior
+    path = tmp_path / "pre-refinements.json"
+    path.write_text(json.dumps(prior), encoding="utf-8")
+    assert (
+        setup_contract.main(
+            [
+                "verify-hotseat",
+                "--scenario",
+                selection.scenario_id,
+                "--mode",
+                selection.mode,
+                "--contract",
+                str(path),
+                "--resolve-map-cells",
+            ]
+        )
+        == 0
+    )

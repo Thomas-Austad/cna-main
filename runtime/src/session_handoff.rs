@@ -23,10 +23,11 @@ use crate::phase_command::{
     reduce_phase_transition_event,
 };
 use crate::source_setup_contract::{
-    OpeningToeEvidence, PrintedCell, VerifiedConditionalOpeningReserveCandidate,
-    VerifiedInitialSupply, VerifiedInitialUnit, VerifiedOpeningHarbor, VerifiedOpeningRailTerminal,
-    VerifiedSetupContract, VerifiedSetupHotseat, VerifiedSetupSelection,
-    alexandria_supply_distribution_options, cairo_supply_distribution_options,
+    OpeningToeEvidence, OpeningToeRefinement, PrintedCell,
+    VerifiedConditionalOpeningReserveCandidate, VerifiedInitialSupply, VerifiedInitialUnit,
+    VerifiedOpeningHarbor, VerifiedOpeningRailTerminal, VerifiedSetupContract,
+    VerifiedSetupHotseat, VerifiedSetupSelection, alexandria_supply_distribution_options,
+    cairo_supply_distribution_options,
 };
 use crate::{DurableCommandError, DurableEventStore, DurableTransactionReceipt};
 
@@ -1123,6 +1124,8 @@ pub struct LocalHotseatOwnState {
     pub supplemental_fixed_rosters: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opening_toe: Option<Vec<LocalHotseatOpeningToe>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opening_toe_refinements: Option<Vec<LocalHotseatOpeningToeRefinement>>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -1144,6 +1147,22 @@ pub struct ConfirmedOpeningToe {
     pub location_id: String,
     pub current_toe_points: u64,
     pub evidence: OpeningToeEvidence,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalHotseatOpeningToeRefinement {
+    #[serde(flatten)]
+    pub evidence: OpeningToeRefinement,
+    pub recorded_location: Option<String>,
+    pub confirmed_current_toe_points: Option<u64>,
+}
+
+/// A separate source refinement, never aggregate HQ formation strength.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmedOpeningToeRefinement {
+    pub side: String,
+    pub location_id: String,
+    pub evidence: OpeningToeRefinement,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1545,6 +1564,37 @@ impl SessionState {
                     side: side.to_owned(),
                     location_id: record.value.as_str().to_owned(),
                     current_toe_points,
+                    evidence,
+                });
+            }
+        }
+        None
+    }
+
+    pub fn confirmed_opening_toe_refinement(
+        &self,
+        unit_id: &str,
+    ) -> Option<ConfirmedOpeningToeRefinement> {
+        let pool = self
+            .policy
+            .setup_contract
+            .as_ref()?
+            .get("opening_toe_refinements")?;
+        for side in ["axis", "cw"] {
+            if let Some(row) = pool["by_side"][side]
+                .as_array()?
+                .iter()
+                .find(|r| r["unit_id"] == unit_id)
+            {
+                let evidence: OpeningToeRefinement = serde_json::from_value(row.clone()).ok()?;
+                let requirement = SessionToken::new(evidence.requirement_id.clone()).ok()?;
+                let record = self.records.get(&requirement)?;
+                if record.actor.as_str() != side {
+                    return None;
+                }
+                return Some(ConfirmedOpeningToeRefinement {
+                    side: side.to_owned(),
+                    location_id: record.value.as_str().to_owned(),
                     evidence,
                 });
             }
@@ -2343,11 +2393,41 @@ impl SessionState {
                     })
                     .collect()
             }),
+            opening_toe_refinements: contract.document().get("opening_toe_refinements").map(
+                |pool| {
+                    pool["by_side"][viewer_side.as_str()]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|row| {
+                            let evidence: OpeningToeRefinement =
+                                serde_json::from_value(row.clone())
+                                    .expect("verified TOE refinement");
+                            let requirement = SessionToken::new(evidence.requirement_id.clone())
+                                .expect("verified TOE requirement");
+                            let recorded_location = self
+                                .records
+                                .get(&requirement)
+                                .map(|r| r.value.as_str().to_owned());
+                            let confirmed_current_toe_points = self
+                                .confirmed_opening_toe_refinement(&evidence.unit_id)
+                                .map(|r| r.evidence.current_toe_points);
+                            LocalHotseatOpeningToeRefinement {
+                                evidence,
+                                recorded_location,
+                                confirmed_current_toe_points,
+                            }
+                        })
+                        .collect()
+                },
+            ),
         };
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract.document().get("opening_toe").is_some() {
+                if contract.document().get("opening_toe_refinements").is_some() {
+                    "cna-local-hotseat-view/v26"
+                } else if contract.document().get("opening_toe").is_some() {
                     "cna-local-hotseat-view/v25"
                 } else if contract
                     .document()
@@ -4748,6 +4828,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("opening_toe") {
         harbor_keys.push("opening_toe");
     }
+    if object.contains_key("opening_toe_refinements") {
+        harbor_keys.push("opening_toe_refinements");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -4825,6 +4908,7 @@ fn validate_hotseat_setup_contract(
             mode,
         )
         || !crate::source_setup_contract::valid_opening_toe(contract, scenario_id, mode)
+        || !crate::source_setup_contract::valid_opening_toe_refinements(contract, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -6026,6 +6110,33 @@ fn validate_hotseat_setup_contract(
         }
         if toe_ids.len() != 285 {
             return Err("opening TOE roster differs".to_owned());
+        }
+    }
+    if let Some(pool) = contract.get("opening_toe_refinements") {
+        let mut ids = BTreeSet::new();
+        for side in ["axis", "cw"] {
+            for row in pool["by_side"][side].as_array().unwrap() {
+                let id = row["unit_id"].as_str().unwrap();
+                let req = row["requirement_id"].as_str().unwrap();
+                let prior = contract["opening_toe"]["by_side"][side]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["unit_id"] == id);
+                if !ids.insert(id.to_owned())
+                    || !expected_policy.contains_key(&(req.to_owned(), side.to_owned()))
+                    || !prior.is_some_and(|p| {
+                        p["requirement_id"] == req
+                            && p["current_toe_points"].is_null()
+                            && p["printed_maximum_toe"] == row["printed_maximum_toe"]
+                    })
+                {
+                    return Err(
+                        "TOE refinement does not match prior unresolved placement evidence"
+                            .to_owned(),
+                    );
+                }
+            }
         }
     }
     for requirement in policy_requirements {

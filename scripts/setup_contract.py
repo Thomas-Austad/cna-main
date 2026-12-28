@@ -4478,6 +4478,246 @@ def _derive_opening_toe(selection, bundle, root, body, oa_records):
     }
 
 
+def _derive_opening_toe_refinements(selection, bundle, root, body, oa_records):
+    """Resolve only source-proved special bounds, keeping v25 evidence intact."""
+    if (
+        selection.scenario_id != "scenario:grazianis-offensive"
+        or selection.mode != "land-only"
+    ):
+        return None
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/oa/it.json",
+        "data/oa/cw.json",
+        "data/tables/unit-characteristics.json",
+        "data/tables/weapon-systems.json",
+        "rules/10-units-and-state.md",
+        "rules/scenarios/00-reading-scenarios.md",
+        "rulings/R-096.md",
+    ]
+    verified = {
+        p: _verified_bundle_bytes(bundle, root, p, "opening TOE refinement")
+        for p in paths
+    }
+    chars = _strict_json_bytes(verified[paths[3]][0], paths[3])
+    weapons = _strict_json_bytes(verified[paths[4]][0], paths[4])
+    weapon_rows = {w["id"]: w for w in weapons["rows"]}
+    expected_notes = [
+        "'†' on CW max TOE 10 (code g): if the unit is all US tank TOE Strength Points, its maximum is nine.",
+        "Max TOE may be exceeded only by the unit's arrival/deployment TOE strength.",
+        "Italian kk max TOE printed as '9' over '+3' (nine artillery plus three AA); recorded as '9+3'. Italian pp max TOE printed '8AA'.",
+    ]
+    if not all(n in chars["notes"] for n in expected_notes) or not any(
+        "a US tank" in n for n in weapons["notes"]
+    ):
+        raise SetupContractError("TOE refinement chart conventions differ")
+    scenario = _strict_json_bytes(verified[paths[0]][0], paths[0])
+    by_side = {"axis": [], "cw": []}
+    for side in ("axis", "cw"):
+        for prior in body["opening_toe"]["by_side"][side]:
+            if prior["current_toe_points"] is not None:
+                continue
+            uid = prior["unit_id"]
+            record = oa_records[uid]
+            payload = record["payload"]
+            char = record.get("characteristics") or {}
+            mark = payload.get("toe_mark")
+            maximum = char.get("max_toe")
+            code = payload.get("id_code")
+            lines = payload.get("toe")
+            refs = record.get("weapon_refs")
+            if record.get("special_kind") is not None or any(
+                "uncertain" in note.lower()
+                and any(
+                    word in note.lower()
+                    for word in ("id code", "toe", "strength", "arrives")
+                )
+                for note in payload.get("notes", [])
+            ):
+                continue
+            # Exact lines may only be used when independently resolved.
+            explicit = (
+                mark is None
+                and isinstance(lines, list)
+                and bool(lines)
+                and isinstance(refs, list)
+                and len(lines) == len(refs)
+                and all(
+                    isinstance(line, dict)
+                    and set(line) == {"weapon", "points"}
+                    and isinstance(line["points"], int)
+                    and not isinstance(line["points"], bool)
+                    and line["points"] > 0
+                    and isinstance(ref, dict)
+                    and ref.get("source_name") == line["weapon"]
+                    and ref.get("points") == line["points"]
+                    and ref.get("disposition") == "resolved"
+                    and isinstance(ref.get("weapon_id"), str)
+                    and ref["weapon_id"] in weapon_rows
+                    for line, ref in zip(lines or [], refs or [], strict=True)
+                )
+            )
+            points = (
+                [{"weapon_id": r["weapon_id"], "points": r["points"]} for r in refs]
+                if explicit
+                else []
+            )
+            if explicit and len({p["weapon_id"] for p in points}) != len(points):
+                continue
+            roles = {
+                role: sum(
+                    p["points"]
+                    for p in points
+                    if weapon_rows[p["weapon_id"]]["class"] == role
+                )
+                for role in ("tank", "artillery", "anti-air")
+            }
+            total = sum(p["points"] for p in points)
+            basis = None
+            scope = "counter-strength"
+            limits = []
+
+            def limit(role, current, bound):
+                return {"role": role, "current": current, "maximum": bound}
+
+            if uid == "unit:cw:1-fr-mtr-marine":
+                row = scenario["sides"]["cw"]["deployments"][1]
+                if (
+                    prior["requirement_id"] != "setup.cw.deployment.1.unit.0.location"
+                    or row["placement"] != {"hexes": ["C3926"]}
+                    or row["units"][0]["unit"] != uid
+                    or payload["arrives"] != {"game_turn": 65, "opstage": 3}
+                    or mark != "N"
+                    or lines != []
+                    or maximum != 1
+                ):
+                    raise SetupContractError("R-096 own TOE evidence differs")
+                basis = "r096-normal-mark"
+                total = 1
+                limits = [limit("counter-toe", total, maximum)]
+            elif payload.get("arrives") != "deployed":
+                continue
+            elif char.get("equivalent") == "hq":
+                scope = "headquarters-own-component"
+                if explicit and (
+                    (
+                        isinstance(maximum, int)
+                        and not isinstance(maximum, bool)
+                        and 0 < total <= maximum
+                    )
+                    or (maximum == "(1)" and total == 1)
+                ):
+                    basis = "hq-own-explicit-lines"
+                    limits = [
+                        limit(
+                            "hq-own-toe",
+                            total,
+                            maximum if isinstance(maximum, int) else None,
+                        )
+                    ]
+                elif (
+                    mark == "N"
+                    and lines == []
+                    and isinstance(maximum, int)
+                    and not isinstance(maximum, bool)
+                    and maximum > 0
+                ):
+                    basis = "hq-own-numeric-normal-mark"
+                    total = maximum
+                    limits = [limit("hq-own-toe", total, maximum)]
+            elif (
+                record["nation"] == "cw"
+                and code == "g"
+                and char.get("assign_note") == "may assign up to ten tank SP"
+                and maximum == "10†"
+                and explicit
+                and roles["tank"] == total
+            ):
+                all_us = all(
+                    weapon_rows[p["weapon_id"]].get("marks") == "*" for p in points
+                )
+                bound = 9 if all_us else 10
+                if total <= bound:
+                    basis = "cw-tank-footnoted-maximum"
+                    limits = [limit("tank-toe", total, bound)]
+            elif (
+                record["nation"] == "it"
+                and code == "kk"
+                and char.get("assign_note")
+                == "may assign up to nine artillery SP plus up to three heavy AA or up to three light AA SP"
+                and maximum == "9+3"
+                and explicit
+                and roles["artillery"] + roles["anti-air"] == total
+                and roles["artillery"] <= 9
+                and roles["anti-air"] <= 3
+            ):
+                aa = {
+                    p["weapon_id"]
+                    for p in points
+                    if weapon_rows[p["weapon_id"]]["class"] == "anti-air"
+                }
+                if aa in (
+                    set(),
+                    {"weapon:it:heavy-75-46-mod-34"},
+                    {"weapon:it:light-20mm-m-35-breda"},
+                ):
+                    basis = "italian-artillery-aa-compound"
+                    limits = [
+                        limit("artillery-toe", roles["artillery"], 9),
+                        limit("aa-toe", roles["anti-air"], 3),
+                    ]
+            elif (
+                record["nation"] == "it"
+                and code == "pp"
+                and char.get("assign_note")
+                == "may assign the emplaced guns, and up to eight anti-air SP"
+                and maximum == "8AA"
+                and char.get("cpa") == 0
+                and explicit
+                and roles["artillery"] + roles["anti-air"] == total
+                and roles["anti-air"] <= 8
+            ):
+                basis = "italian-coastal-artillery-aa"
+                limits = [
+                    limit("artillery-toe", roles["artillery"], None),
+                    limit("aa-toe", roles["anti-air"], 8),
+                ]
+            elif (
+                uid == "unit:it:saharan-artillery-battery"
+                and explicit
+                and maximum == 4
+                and total == 5
+                and prior["requirement_id"]
+                == "setup.axis.deployment.22.saharan-location"
+            ):
+                basis = "explicit-deployed-toe-exception"
+                limits = [limit("deployment-toe", total, maximum)]
+            if basis is not None:
+                by_side[side].append(
+                    {
+                        "unit_id": uid,
+                        "requirement_id": prior["requirement_id"],
+                        "scope": scope,
+                        "basis": basis,
+                        "current_toe_points": total,
+                        "printed_maximum_toe": maximum,
+                        "component_limits": limits,
+                        "weapon_system_points": points,
+                        "weapon_system_points_status": "verified"
+                        if points
+                        else "not-derived",
+                    }
+                )
+    if not by_side["axis"] or not by_side["cw"]:
+        raise SetupContractError("TOE refinement roster absent")
+    return {
+        "schema_version": 1,
+        "kind": "source-verified-opening-toe-refinements",
+        "by_side": by_side,
+        "sources": [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths],
+    }
+
+
 def _derive_opening_harbor(selection, source, bundle, root):
     """Initial harbor facts only; no throughput, combat, or removal semantics."""
     if (
@@ -5276,13 +5516,29 @@ def _derive_hotseat_contract(
     toe = _derive_opening_toe(selection, bundle_manifest, root, body, oa_records or {})
     if toe is not None:
         body["opening_toe"] = toe
+    refinements = _derive_opening_toe_refinements(
+        selection, bundle_manifest, root, body, oa_records or {}
+    )
+    if refinements is not None:
+        body["opening_toe_refinements"] = refinements
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
     return body
 
 
+def _legacy_hotseat_before_toe_refinements(current):
+    if "opening_toe_refinements" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("opening_toe_refinements")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_opening_toe(current):
+    current = _legacy_hotseat_before_toe_refinements(current)
     if "opening_toe" not in current:
         return current
     old = copy.deepcopy(current)
@@ -5367,7 +5623,10 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
-    before_toe = _legacy_hotseat_before_opening_toe(expected)
+    before_refinements = _legacy_hotseat_before_toe_refinements(expected)
+    if contract == before_refinements:
+        return before_refinements["contract_sha256"]
+    before_toe = _legacy_hotseat_before_opening_toe(before_refinements)
     if contract == before_toe:
         return before_toe["contract_sha256"]
     before_rosters = _legacy_hotseat_before_supplemental_rosters(before_toe)
@@ -9538,7 +9797,8 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             verified = computed
-            before_toe = _legacy_hotseat_before_opening_toe(computed)
+            before_refinements = _legacy_hotseat_before_toe_refinements(computed)
+            before_toe = _legacy_hotseat_before_opening_toe(before_refinements)
             before_rosters = _legacy_hotseat_before_supplemental_rosters(before_toe)
             before_alexandria = _legacy_hotseat_before_alexandria(before_rosters)
             before_cairo = _legacy_hotseat_before_cairo(before_alexandria)
@@ -9552,7 +9812,9 @@ def main(argv: list[str] | None = None) -> int:
             legacy_before_tripoli = _legacy_hotseat_before_tripoli_group(
                 before_garrisons
             )
-            if submitted == before_toe:
+            if submitted == before_refinements:
+                verified = before_refinements
+            elif submitted == before_toe:
                 verified = before_toe
             elif submitted == before_rosters:
                 verified = before_rosters
