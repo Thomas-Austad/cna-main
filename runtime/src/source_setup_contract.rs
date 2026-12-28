@@ -958,6 +958,20 @@ impl VerifiedSetupHotseat {
             .is_some_and(|p| ["group", "marker"].iter().any(|k| p[*k]["id"] == id))
     }
 
+    pub fn has_motorisation_distribution(&self, id: &str) -> bool {
+        self.document
+            .get("opening_motorisation_distributions")
+            .is_some_and(|p| {
+                ["axis", "cw"].iter().any(|side| {
+                    p["by_side"][*side]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r["id"] == id)
+                })
+            })
+    }
+
     pub fn has_motorisation_requirement(&self, id: &str) -> bool {
         self.document.get("opening_motorisation").is_some_and(|p| {
             p["by_side"]["cw"]
@@ -1367,6 +1381,8 @@ struct HotseatContractDocument {
     opening_toe_refinements: Option<Value>,
     #[serde(default)]
     opening_motorisation: Option<Value>,
+    #[serde(default)]
+    opening_motorisation_distributions: Option<Value>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1657,6 +1673,24 @@ struct OpeningToeRefinementPool {
     by_side: BTreeMap<String, Vec<OpeningToeRefinement>>,
     sources: Vec<OpeningToeSource>,
 }
+pub(crate) fn valid_motorisation_distributions(
+    document: &Value,
+    scenario: &str,
+    mode: &str,
+) -> bool {
+    document
+        .get("opening_motorisation_distributions")
+        .is_none_or(|pool| {
+            scenario == "scenario:grazianis-offensive"
+                && mode == "land-only"
+                && document.get("opening_motorisation").is_some()
+                && canonical_state_hash(pool).ok().as_deref()
+                    == Some(
+                        "sha256:ba7d7af1805977fff579363d850fb27e14d773b5cf1ea5a4173bb1d738395312",
+                    )
+        })
+}
+
 pub(crate) fn valid_opening_motorisation(document: &Value, scenario: &str, mode: &str) -> bool {
     document.get("opening_motorisation").is_none_or(|pool| {
         scenario == "scenario:grazianis-offensive"
@@ -4224,6 +4258,7 @@ fn validate_hotseat_contract_document(
         || !valid_opening_toe(&document, scenario_id, mode)
         || !valid_opening_toe_refinements(&document, scenario_id, mode)
         || !valid_opening_motorisation(&document, scenario_id, mode)
+        || !valid_motorisation_distributions(&document, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -4236,6 +4271,7 @@ fn validate_hotseat_contract_document(
     let _toe = parsed.opening_toe;
     let _refinements = parsed.opening_toe_refinements;
     let _motorisation = parsed.opening_motorisation;
+    let _distributions = parsed.opening_motorisation_distributions;
     if !valid_opening_harbor_extension(&document, scenario_id, mode) {
         return Err(
             "opening harbor and el Grein do not match the source-bound extension".to_owned(),

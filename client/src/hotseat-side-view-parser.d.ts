@@ -12,6 +12,7 @@ type HotseatSideViewBase = {
   start_eligible: false;
   own: {
     axis_free_placements?: {schema_version: number; kind: string; requirements: Array<{id:string;unit_id:string;source_pointer:string}>; cell_limits: Record<string,number>; sources: Array<{path:string;sha256:string}>} | null;
+    opening_motorisation_distributions?: Array<{id:string;location:string;pool_points:number;previously_attached_points:number;distribution_points:number;prerequisites:Array<{id:string;value:string}>;recipients:Array<{unit_id:string;minimum_points:number;transport_toe_points:number;printed_cpa:number|string}>;allocations:null|Array<{unit_id:string;attached_points:number;transport_points:number;nontransport_attached_points:number}>}>;
     opening_motorisation?: Array<{id:string;base_requirement_id:string;location:string;unit_id:string;truck_counts:Record<string,number>;pool_points:number;current_toe_points:number;printed_cpa:string|number;historical_battalion_priority:boolean;attached_points:number;transport_points:number;nontransport_attached_points:number;pending_points:number;confirmed:boolean}>;
     opening_toe_refinements?: Array<{unit_id:string;requirement_id:string;scope:string;basis:string;current_toe_points:number;printed_maximum_toe:number|string|null;component_limits:Array<{role:string;current:number;maximum:number|null}>;weapon_system_points:Array<{weapon_id:string;points:number}>;weapon_system_points_status:string;recorded_location:string|null;confirmed_current_toe_points:number|null}>;
     opening_toe?: Array<{unit_id:string;requirement_id:string;oa_pointer:string;id_code:string|null;printed_maximum_toe:number|string|null;printed_toe_mark:string|null;current_toe_points:number|null;basis:string;unresolved_reason:string|null;weapon_system_points:Array<{weapon_id:string;points:number}>;weapon_system_points_status:string;recorded_location:string|null;confirmed_current_toe_points:number|null}>;
@@ -444,7 +445,7 @@ export type HotseatSideView =
       };
     })
   | (HotseatSideViewBase & {
-      schema: "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15" | "cna-local-hotseat-view/v16" | "cna-local-hotseat-view/v17" | "cna-local-hotseat-view/v18" | "cna-local-hotseat-view/v19" | "cna-local-hotseat-view/v20" | "cna-local-hotseat-view/v21" | "cna-local-hotseat-view/v22" | "cna-local-hotseat-view/v23" | "cna-local-hotseat-view/v24" | "cna-local-hotseat-view/v25" | "cna-local-hotseat-view/v26" | "cna-local-hotseat-view/v27";
+      schema: "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15" | "cna-local-hotseat-view/v16" | "cna-local-hotseat-view/v17" | "cna-local-hotseat-view/v18" | "cna-local-hotseat-view/v19" | "cna-local-hotseat-view/v20" | "cna-local-hotseat-view/v21" | "cna-local-hotseat-view/v22" | "cna-local-hotseat-view/v23" | "cna-local-hotseat-view/v24" | "cna-local-hotseat-view/v25" | "cna-local-hotseat-view/v26" | "cna-local-hotseat-view/v27" | "cna-local-hotseat-view/v28";
       session_binding: HotseatSessionBinding;
       own: HotseatSideViewBase["own"] & {
         fixed_groups: Array<{
@@ -612,3 +613,5 @@ export function prepareAlexandriaOpeningPlacementCommand(snapshot: HotseatSideVi
 export function prepareSupplementalFixedRosterCommand(snapshot: HotseatSideView, side:HotseatSide, requirementId:string, requestId:string): Omit<ReturnType<typeof prepareFirstLineTruckCommand>,"operation"> & {operation:"supplemental-fixed-roster-confirmation"};
 
 export function prepareOpeningMotorisationCommand(snapshot:HotseatSideView, requirementId:string, requestId:string): Omit<ReturnType<typeof prepareFirstLineTruckCommand>,"operation"> & {operation:"opening-motorisation-confirmation"};
+
+export function prepareMotorisationDistributionCommand(snapshot:HotseatSideView,side:HotseatSide,id:string,points:number[],requestId:string): Omit<ReturnType<typeof prepareFirstLineTruckCommand>,"operation"> & {operation:"opening-motorisation-distribution"};

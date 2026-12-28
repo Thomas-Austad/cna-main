@@ -3904,3 +3904,27 @@ def test_opening_motorisation_actual_predecessor(tmp_path):
         tmp_path, "09db4004314858494ecbbd226037f7eb9690765d"
     )
     assert setup_contract._legacy_hotseat_before_motorisation(current) == prior
+
+
+def test_motorisation_distributions_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    rows = current["opening_motorisation_distributions"]["by_side"]
+    assert [r["distribution_points"] for r in rows["axis"]] == [35, 50, 45, 35, 35, 35]
+    assert rows["cw"][0]["distribution_points"] == 14
+    assert [r["minimum_points"] for r in rows["axis"][3]["recipients"]] == [
+        5,
+        5,
+        5,
+        0,
+        0,
+    ]
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "87e59af2bb69481d6335fd71c06e29e874c8e6bd"
+    )
+    assert (
+        setup_contract._legacy_hotseat_before_motorisation_distributions(current)
+        == prior
+    )

@@ -5525,6 +5525,10 @@ def _derive_hotseat_contract(
         body["opening_motorisation"] = _derive_opening_motorisation(
             source_document, bundle_manifest, root, body, oa_records or {}
         )
+    if "opening_motorisation" in body:
+        body["opening_motorisation_distributions"] = _derive_motorisation_distributions(
+            source_document, bundle_manifest, root, body, oa_records or {}
+        )
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
@@ -5606,7 +5610,216 @@ def _derive_opening_motorisation(source, bundle, root, body, oa_records):
     }
 
 
+def _derive_motorisation_distributions(source, bundle, root, body, oa_records):
+    """Conserved, same-hex allocation subsets, with historic priority minima."""
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/oa/it.json",
+        "data/oa/cw.json",
+        "data/tables/unit-characteristics.json",
+        "rules/scenarios/00-reading-scenarios.md",
+        "rules/95-abstract-logistics-and-air.md",
+        "rulings/R-123.md",
+    ]
+    verified = {
+        p: _verified_bundle_bytes(bundle, root, p, "opening motorisation distributions")
+        for p in paths
+    }
+    pins = [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths]
+    chart = {
+        (r["nation"], r["id_code"]): r
+        for r in _strict_json_bytes(verified[paths[3]][0], paths[3])["rows"]
+    }
+    by_side = {"axis": [], "cw": []}
+    historic = {
+        "axis": {
+            "unit:it:i-libyan-mtr-bn",
+            "unit:it:iii-libyan-mtr-bn",
+            "unit:it:v-libyan-mtr-bn",
+        },
+        "cw": {"unit:cw:1-krrc", "unit:cw:2-rflbde"},
+    }
+    for side, nation in [("axis", "it"), ("cw", "cw")]:
+        oa = {
+            u["id"]: u
+            for f in _strict_json_bytes(
+                verified[f"data/oa/{nation}.json"][0], f"data/oa/{nation}.json"
+            )["formations"]
+            for u in f["units"]
+        }
+        toe = {
+            r["unit_id"]: r
+            for key in ("opening_toe", "opening_toe_refinements")
+            for r in body[key]["by_side"][side]
+        }
+
+        def priority(uid, oa=oa, nation=nation):
+            rec = oa[uid]
+            c = chart.get((nation, rec.get("id_code")), {})
+            return c.get("equivalent") == "battalion" and c.get("cpa") in ("8+", "10+")
+
+        if {
+            uid
+            for uid in oa
+            if priority(uid) and (oa[uid]["arrives"] == "deployed" or uid in toe)
+        } != historic[side]:
+            raise SetupContractError("historical motorisation priority census differs")
+        if not historic[side].issubset(toe):
+            raise SetupContractError("historical priority unit not placeable")
+        if side == "axis":
+            scopes = [
+                (
+                    0,
+                    35,
+                    [
+                        "201st-artillery-regt",
+                        "201st-engineer-bn",
+                        "201st-bersaglieri-mitrg-coy",
+                    ],
+                ),
+                (
+                    1,
+                    50,
+                    [
+                        "63-anti-tank-coy",
+                        "45th-artillery-regt",
+                        "63-engineer-bn",
+                        "63-bersaglieri-mitrg-coy",
+                    ],
+                ),
+                (5, 45, ["62-anti-tank-coy", "44th-artillery-regt", "62-engineer-bn"]),
+                (
+                    6,
+                    35,
+                    [
+                        "i-libyan-mtr-bn",
+                        "iii-libyan-mtr-bn",
+                        "v-libyan-mtr-bn",
+                        "1st-maletti-artillery-bn",
+                        "2nd-maletti-artillery-bn",
+                    ],
+                ),
+                (
+                    7,
+                    35,
+                    ["64th-anti-tank-coy", "203rd-artillery-regt", "64th-engineer-bn"],
+                ),
+                (8, 35, ["204th-artillery-regt", "204th-engineer-bn"]),
+            ]
+        else:
+            scopes = [(2, 14, ["1-krrc", "3-cldgds", "4-rha", "7-med"])]
+        for index, points, names in scopes:
+            prefix = f"setup.{side}.deployment.{index}"
+            row = source["sides"][side]["deployments"][index]
+            cell = row["placement"]["hexes"][0]
+            pool_points = row["trucks"].get("medium", 0) + row["trucks"].get("heavy", 0)
+            existing = 6 if side == "cw" else 0
+            if len(row["placement"]["hexes"]) != 1 or pool_points != existing + points:
+                raise SetupContractError("motorisation distribution pool differs")
+            if side == "axis":
+                roster = next(
+                    g
+                    for g in body["supplemental_fixed_rosters"]["by_side"][side]
+                    if g["id"] == prefix + ".supplemental-roster"
+                )
+                requirements = [
+                    {"id": roster["base_requirement_id"], "value": cell},
+                    {"id": roster["id"], "value": cell},
+                ]
+                eligible = {m["unit_id"] for m in roster["members"]}
+            else:
+                group = next(
+                    g
+                    for g in body["fixed_groups"]["by_side"][side]
+                    if g["id"] == prefix + ".group.location"
+                )
+                eligible = set(group["unit_ids"])
+                requirements = [
+                    {"id": group["id"], "value": cell},
+                    {"id": prefix + ".motorisation-confirmation", "value": cell},
+                    {
+                        "id": "setup.cw.deployment.5.motorisation-confirmation",
+                        "value": "C3320",
+                    },
+                ]
+            recipients = []
+            for name in names:
+                uid = f"unit:{nation}:{name}"
+                c = chart[(nation, oa[uid]["id_code"])]
+                if (
+                    uid not in eligible
+                    or oa[uid]["arrives"] != "deployed"
+                    or uid not in toe
+                    or oa_records[uid]["characteristics"]["cpa"] != c["cpa"]
+                ):
+                    raise SetupContractError(
+                        "distribution recipient is not a confirmed-roster counter"
+                    )
+                minimum = 0
+                transport = 0
+                if side == "axis" and priority(uid):
+                    minimum = transport = toe[uid]["current_toe_points"]
+                    if minimum != 5:
+                        raise SetupContractError("historical minimum differs")
+                elif side == "cw" and name == "3-cldgds":
+                    transport = toe[uid]["current_toe_points"]
+                    if transport != 6 or c["cpa"] != 10:
+                        raise SetupContractError("foot transport differs")
+                elif side == "cw" and name == "1-krrc":
+                    if c["cpa"] != "10+" or toe[uid]["current_toe_points"] != 6:
+                        raise SetupContractError("historical prior differs")
+                elif not (
+                    isinstance(c["cpa"], int)
+                    and c["cpa"] >= 15
+                    and not c["unit_type"].startswith("Infantry")
+                ):
+                    raise SetupContractError("recipient built-in transport not proven")
+                recipients.append(
+                    {
+                        "unit_id": uid,
+                        "minimum_points": minimum,
+                        "transport_toe_points": transport,
+                        "printed_cpa": c["cpa"],
+                    }
+                )
+            if (
+                side == "axis"
+                and index == 6
+                and {r["unit_id"] for r in recipients if r["minimum_points"]}
+                != historic[side]
+            ):
+                raise SetupContractError("Maletti priority recipients differ")
+            by_side[side].append(
+                {
+                    "id": prefix + ".motorisation-distribution",
+                    "location": cell,
+                    "pool_points": pool_points,
+                    "previously_attached_points": existing,
+                    "distribution_points": points,
+                    "prerequisites": requirements,
+                    "recipients": recipients,
+                }
+            )
+    return {
+        "schema_version": 1,
+        "kind": "source-verified-opening-motorisation-distributions",
+        "by_side": by_side,
+        "sources": pins,
+    }
+
+
+def _legacy_hotseat_before_motorisation_distributions(current):
+    if "opening_motorisation_distributions" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("opening_motorisation_distributions")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_motorisation(current):
+    current = _legacy_hotseat_before_motorisation_distributions(current)
     if "opening_motorisation" not in current:
         return current
     old = copy.deepcopy(current)
@@ -5713,6 +5926,9 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    before_distributions = _legacy_hotseat_before_motorisation_distributions(expected)
+    if contract == before_distributions:
+        return before_distributions["contract_sha256"]
     before_motorisation = _legacy_hotseat_before_motorisation(expected)
     if contract == before_motorisation:
         return before_motorisation["contract_sha256"]
@@ -9906,7 +10122,12 @@ def main(argv: list[str] | None = None) -> int:
                 before_garrisons
             )
             before_motorisation = _legacy_hotseat_before_motorisation(computed)
-            if submitted == before_motorisation:
+            before_distributions = _legacy_hotseat_before_motorisation_distributions(
+                computed
+            )
+            if submitted == before_distributions:
+                verified = before_distributions
+            elif submitted == before_motorisation:
                 verified = before_motorisation
             elif submitted == before_refinements:
                 verified = before_refinements

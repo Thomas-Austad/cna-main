@@ -346,6 +346,20 @@ impl SessionPolicy {
                 ));
             }
         }
+        if let Some(pool) = contract
+            .document()
+            .get("opening_motorisation_distributions")
+        {
+            for side in ["axis", "cw"] {
+                for row in pool["by_side"][side].as_array().unwrap() {
+                    requirements.push(SetupRequirement::new(
+                        SessionToken::new(row["id"].as_str().unwrap())?,
+                        SessionToken::new(side)?,
+                        vec![SessionToken::new("source-allocation-pool")?],
+                    ));
+                }
+            }
+        }
         let first_choice_side = contract
             .opening_initiative()
             .map(|initiative| SessionToken::new(initiative.holder_side.clone()))
@@ -1137,6 +1151,8 @@ pub struct LocalHotseatOwnState {
     pub opening_toe_refinements: Option<Vec<LocalHotseatOpeningToeRefinement>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opening_motorisation: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opening_motorisation_distributions: Option<Value>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -1583,6 +1599,17 @@ impl SessionState {
     }
 
     /// Only returns a source-bound attachment after a durable confirmation.
+    pub fn confirmed_opening_motorisation_distribution(&self, id: &str) -> Option<Value> {
+        let (_, row) = motorisation_distribution(&self.policy, id)?;
+        let record = self.records.get(&SessionToken::new(id).ok()?)?;
+        let points = motorisation_points(row, record.value.as_str())?;
+        Some(Value::Array(row["recipients"].as_array()?.iter().zip(points).map(|(r,n)|{
+            let needed=r["transport_toe_points"].as_u64().unwrap();
+            let transport=if needed>0 && n>=needed { needed } else {0};
+            serde_json::json!({"unit_id":r["unit_id"],"attached_points":n,"transport_points":transport,"nontransport_attached_points":n-transport})
+        }).collect()))
+    }
+
     pub fn confirmed_opening_motorisation(&self, unit: &str) -> Option<&Value> {
         let pool = self
             .policy
@@ -2070,7 +2097,10 @@ impl SessionState {
                         .any(|group| group.requirement_id == requirement.id.as_str());
                     let is_free =
                         free_placement_limit(&self.policy, requirement.id.as_str(), "").is_some();
-                    let allowed_values = if is_free {
+                    let allowed_values = if is_free
+                        || motorisation_distribution(&self.policy, requirement.id.as_str())
+                            .is_some()
+                    {
                         self.records
                             .get(&requirement.id)
                             .map(|r| vec![r.value.as_str().to_owned()])
@@ -2420,6 +2450,27 @@ impl SessionState {
                     })
                     .collect()
             }),
+            opening_motorisation_distributions: contract
+                .document()
+                .get("opening_motorisation_distributions")
+                .map(|pool| {
+                    Value::Array(
+                        pool["by_side"][viewer_side.as_str()]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|row| {
+                                let mut row = row.clone();
+                                row["allocations"] = self
+                                    .confirmed_opening_motorisation_distribution(
+                                        row["id"].as_str().unwrap(),
+                                    )
+                                    .unwrap_or(Value::Null);
+                                row
+                            })
+                            .collect(),
+                    )
+                }),
             opening_motorisation: contract.document().get("opening_motorisation").map(|pool| {
                 Value::Array(
                     pool["by_side"][viewer_side.as_str()]
@@ -2469,7 +2520,13 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract.document().get("opening_motorisation").is_some() {
+                if contract
+                    .document()
+                    .get("opening_motorisation_distributions")
+                    .is_some()
+                {
+                    "cna-local-hotseat-view/v28"
+                } else if contract.document().get("opening_motorisation").is_some() {
                     "cna-local-hotseat-view/v27"
                 } else if contract.document().get("opening_toe_refinements").is_some() {
                     "cna-local-hotseat-view/v26"
@@ -2670,6 +2727,16 @@ pub fn apply_setup_record(
     {
         return Err(SessionCommandError::Rejected("Supplemental fixed roster requires its confirmed same-hex base and correct owner, and may only be recorded once".to_owned()));
     }
+    if let Some(ready) = motorisation_distribution_ready(
+        store.store().state(),
+        policy,
+        requirement.as_str(),
+        actor.as_str(),
+        value.as_str(),
+    ) && (!ready || store.store().state().records.contains_key(&requirement))
+    {
+        return Err(SessionCommandError::Rejected("motorisation distribution requires confirmed prerequisites, exact conserved points, owner and priority minima".to_owned()));
+    }
     let mut events = vec![setup_record_event(
         actor.clone(),
         requirement.clone(),
@@ -2854,6 +2921,63 @@ fn transact_session(
         .map_err(SessionCommandError::Durable)
 }
 
+fn motorisation_distribution<'a>(
+    policy: &'a SessionPolicy,
+    id: &str,
+) -> Option<(&'static str, &'a Value)> {
+    let pool = policy
+        .setup_contract
+        .as_ref()?
+        .get("opening_motorisation_distributions")?;
+    ["axis", "cw"].into_iter().find_map(|side| {
+        pool["by_side"][side]
+            .as_array()?
+            .iter()
+            .find(|r| r["id"] == id)
+            .map(|r| (side, r))
+    })
+}
+
+fn motorisation_points(row: &Value, value: &str) -> Option<Vec<u64>> {
+    let values = value
+        .strip_prefix("alloc-")?
+        .split('-')
+        .map(|s| {
+            let n = s.parse::<u64>().ok()?;
+            (s == n.to_string() && n <= row["distribution_points"].as_u64()?).then_some(n)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let recipients = row["recipients"].as_array()?;
+    (values.len() == recipients.len()
+        && values.iter().sum::<u64>() == row["distribution_points"].as_u64()?
+        && values
+            .iter()
+            .zip(recipients)
+            .all(|(n, r)| *n >= r["minimum_points"].as_u64().unwrap()))
+    .then_some(values)
+}
+
+fn motorisation_distribution_ready(
+    state: &SessionState,
+    policy: &SessionPolicy,
+    id: &str,
+    actor: &str,
+    value: &str,
+) -> Option<bool> {
+    let (side, row) = motorisation_distribution(policy, id)?;
+    Some(
+        actor == side
+            && motorisation_points(row, value).is_some()
+            && row["prerequisites"].as_array().unwrap().iter().all(|p| {
+                state.records.iter().any(|(id, record)| {
+                    p["id"] == id.as_str()
+                        && p["value"] == record.value.as_str()
+                        && record.actor.as_str() == side
+                })
+            }),
+    )
+}
+
 fn free_placement_limit(policy: &SessionPolicy, id: &str, cell: &str) -> Option<u64> {
     let contract = policy.setup_contract.as_ref()?;
     let pool = ["axis_free_placements", "cw_free_placements"]
@@ -3012,7 +3136,12 @@ fn reduce_session_event(
                     payload.value.as_str(),
                 )
                 .map_or_else(
-                    || requirement.allowed_values.contains(&payload.value),
+                    || {
+                        motorisation_distribution(policy, payload.requirement.as_str()).map_or_else(
+                            || requirement.allowed_values.contains(&payload.value),
+                            |(_, row)| motorisation_points(row, payload.value.as_str()).is_some(),
+                        )
+                    },
                     |n| n > 0,
                 ) {
                     return Err(format!(
@@ -3055,6 +3184,18 @@ fn reduce_session_event(
             {
                 return Err(
                     "Supplemental fixed roster requires its confirmed same-hex base".to_owned(),
+                );
+            }
+            if motorisation_distribution_ready(
+                state,
+                policy,
+                payload.requirement.as_str(),
+                payload.actor.as_str(),
+                payload.value.as_str(),
+            ) == Some(false)
+            {
+                return Err(
+                    "motorisation distribution violates prerequisites or priority".to_owned(),
                 );
             }
             if let Some((group_requirement_id, group_location)) =
@@ -3266,7 +3407,12 @@ fn validate_session_state(
             }
             if !free_placement_limit(policy, requirement_id.as_str(), record.value.as_str())
                 .map_or_else(
-                    || requirement.allowed_values.contains(&record.value),
+                    || {
+                        motorisation_distribution(policy, requirement_id.as_str()).map_or_else(
+                            || requirement.allowed_values.contains(&record.value),
+                            |(_, row)| motorisation_points(row, record.value.as_str()).is_some(),
+                        )
+                    },
                     |n| n > 0,
                 )
             {
@@ -3297,6 +3443,18 @@ fn validate_session_state(
         }
     }
 
+    for (id, record) in &state.records {
+        if motorisation_distribution_ready(
+            state,
+            policy,
+            id.as_str(),
+            record.actor.as_str(),
+            record.value.as_str(),
+        ) == Some(false)
+        {
+            return Err("motorisation distribution violates prerequisites or priority".to_owned());
+        }
+    }
     validate_free_capacity(state, policy)?;
     for (id, record) in &state.records {
         if supplemental_roster(policy, id.as_str()).is_some()
@@ -4887,6 +5045,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("opening_motorisation") {
         harbor_keys.push("opening_motorisation");
     }
+    if object.contains_key("opening_motorisation_distributions") {
+        harbor_keys.push("opening_motorisation_distributions");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -4966,6 +5127,11 @@ fn validate_hotseat_setup_contract(
         || !crate::source_setup_contract::valid_opening_toe(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_toe_refinements(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_motorisation(contract, scenario_id, mode)
+        || !crate::source_setup_contract::valid_motorisation_distributions(
+            contract,
+            scenario_id,
+            mode,
+        )
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -6212,6 +6378,28 @@ fn validate_hotseat_setup_contract(
                     .is_some()
             {
                 return Err("motorisation placement prerequisite differs".to_owned());
+            }
+        }
+    }
+    if let Some(pool) = contract.get("opening_motorisation_distributions") {
+        for side in ["axis", "cw"] {
+            for row in pool["by_side"][side].as_array().unwrap() {
+                for p in row["prerequisites"].as_array().unwrap() {
+                    if expected_policy.get(&(p["id"].as_str().unwrap().to_owned(), side.to_owned()))
+                        != Some(&vec![p["value"].as_str().unwrap().to_owned()])
+                    {
+                        return Err("motorisation distribution prerequisite differs".to_owned());
+                    }
+                }
+                if expected_policy
+                    .insert(
+                        (row["id"].as_str().unwrap().to_owned(), side.to_owned()),
+                        vec!["source-allocation-pool".to_owned()],
+                    )
+                    .is_some()
+                {
+                    return Err("duplicate motorisation distribution".to_owned());
+                }
             }
         }
     }
