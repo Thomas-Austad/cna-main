@@ -257,3 +257,78 @@ def test_stale_correction_fails_without_replacing_existing_map_outputs(
     assert "M-001" in result.stderr
     assert "'before' does not match raw" in result.stderr
     assert {path: path.read_bytes() for path in generated} == before
+
+
+def test_runtime_adjacency_oracle():
+    """Independent upstream geometry oracle, with clipped Malta col-zero boundary."""
+    import importlib.util
+
+    path = VENDOR / "tools/map_geom.py"
+    spec = importlib.util.spec_from_file_location("source_map_geom", path)
+    assert spec and spec.loader
+    geom = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(geom)
+    map_dir = VENDOR / "data/map"
+
+    def read(name):
+        return json.loads((map_dir / f"{name}.json").read_text(encoding="utf-8"))
+
+    cells = {row["id"] for row in read("hexes")["hexes"]}
+    sheets = read("sheets")["sheets"]
+
+    def neighbors(hid):
+        sheet, row, col = geom.parse_hex_id(hid, sheets)
+        lo, hi = (
+            (col, col + 1)
+            if geom.row_shifted_east(row, sheets[sheet])
+            else (col - 1, col)
+        )
+        coords = [
+            (row, col - 1),
+            (row, col + 1),
+            (row - 1, lo),
+            (row - 1, hi),
+            (row + 1, lo),
+            (row + 1, hi),
+        ]
+        result = {
+            geom.format_hex_id(sheet, r, c, sheets)
+            for r, c in coords
+            if 0 <= r < 100 and 0 <= c < 100
+        }
+        if col > 0 and row > 0:
+            assert result == geom.neighbours(hid, sheets)
+        return result
+
+    pairs = {tuple(sorted((a, b))) for a in cells for b in neighbors(a) if b in cells}
+    assert len(pairs) == 20365
+    assert sum(a.startswith("M") for a, _ in pairs) == 158
+    side_rows = read("hexsides")["hexsides"]
+    features = {
+        tuple(sorted((e["a"], e["b"]))): (e["features"], e["up"])
+        for e in side_rows
+        if e["b"] is not None
+    }
+    assert set(features) <= pairs
+    assert sum(e["b"] is None for e in side_rows) == 139
+    for seam in read("seams")["seams"]:
+        for e in seam["pairs"]:
+            pair = tuple(sorted((e["west"], e["east"])))
+            assert pair not in pairs
+            pairs.add(pair)
+            features[pair] = (e["features"], e.get("up"))
+    assert len(pairs) == 20724
+    assert all(a.startswith("M") == b.startswith("M") for a, b in pairs)
+    rows = [
+        [
+            a,
+            b,
+            sorted(features.get((a, b), ([], None))[0]),
+            features.get((a, b), ([], None))[1],
+        ]
+        for a, b in sorted(pairs)
+    ]
+    digest = hashlib.sha256(
+        json.dumps(rows, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
+    assert digest == "1b0ccfe32569269a21e2450636239272f9850c7138a276aa5c9b7ecd6aff21e0"

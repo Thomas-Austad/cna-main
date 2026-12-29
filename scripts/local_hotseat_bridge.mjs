@@ -134,6 +134,19 @@ async function main() {
           const result = await runFile(binary, ["session", "source-hotseat-view", "--save-dir", saveDir, "--contract", contract, "--scenario", args["--scenario"], "--mode", args["--mode"], "--viewer-side", body.side], { maxBuffer: MAX_OUTPUT_BYTES, windowsHide: true });
           return { view: JSON.parse(result.stdout) };
         }
+        if (path === "/api/nearby") {
+          if (!exactKeys(body,["side","unit","session","target"]) || !["axis","cw"].includes(body.side) ||
+              typeof body.unit!=="string" || !/^unit:(?:it|cw):[a-z0-9-]+$/.test(body.unit) ||
+              !body.session || !Number.isSafeInteger(body.session.store_version) || body.session.store_version<0 ||
+              typeof body.session.snapshot_digest!=="string" || !/^sha256:[0-9a-f]{64}$/.test(body.session.snapshot_digest) ||
+              (body.target!==null && (typeof body.target!=="string" || !/^[ABCDEM][0-9]{4}$/.test(body.target)))) fail("Invalid read-only nearby request.");
+          const queryArgs=["session","source-hotseat-nearby","--save-dir",saveDir,"--contract",contract,"--scenario",args["--scenario"],"--mode",args["--mode"],"--viewer-side",body.side,"--preview-unit",body.unit,"--expected-version",String(body.session.store_version),"--preview-digest",body.session.snapshot_digest];
+          if(body.target!==null)queryArgs.push("--preview-target",body.target);
+          const result=await runFile(binary,queryArgs,{maxBuffer:MAX_OUTPUT_BYTES,windowsHide:true});
+          const preview=JSON.parse(result.stdout);
+          if(preview.viewer_side!==body.side||preview.unit_id!==body.unit||!sameHotseatBinding(preview.session_binding,body.session)||preview.execution_permitted!==false)fail("Nearby result binding differs.");
+          return {preview};
+        }
         if (path !== "/api/apply" || !exactKeys(body, ["side", "command"]) || !["axis", "cw"].includes(body.side)) fail("Unsupported local action.");
         const command = body.command;
         if (!command || typeof command !== "object" || command.actor !== body.side || !allowedOperations.has(command.operation) || !["cna-local-hotseat-command/v1", "cna-local-hotseat-command/v2", "cna-local-hotseat-command/v3", "cna-local-hotseat-command/v4", "cna-local-hotseat-command/v5", "cna-local-hotseat-command/v6"].includes(command.schema)) fail("Command does not match the explicit side handoff.");

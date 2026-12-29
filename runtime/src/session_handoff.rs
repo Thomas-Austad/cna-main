@@ -2334,6 +2334,86 @@ impl SessionState {
     /// A conservative arithmetic preview of a caller-supplied CP expenditure.
     /// No action cost or legal target is invented. The opening phase has
     /// spent no CP and cannot execute this preview.
+    /// Read-only source geography from one confirmed, physically independent
+    /// on-map counter. No opponent state, total crossing cost or move authority.
+    pub fn opening_map_preview(
+        &self,
+        side: &str,
+        id: &RuntimeUnitId,
+        target: Option<&HexId>,
+    ) -> Result<crate::map_geometry::OpeningMapPreview, String> {
+        use crate::map_geometry::{MapGraph, OpeningMapPreview, PreviewMode};
+        if self.started || !matches!(side, "axis" | "cw") {
+            return Err("preview requires an opening owner".to_owned());
+        }
+        let identity = self.policy.bundle_identity().map_err(|e| e.to_string())?;
+        if identity.source_commit() != "c8769224721feb252cef530a2099cb44efbd6f28"
+            || identity.source_tree() != "56bfb4f6a5a89e1452e89a640347029765749c4a"
+        {
+            return Err("unverified map source bundle".to_owned());
+        }
+        let caps = self
+            .opening_capabilities(side)?
+            .ok_or("source capability registry unavailable")?;
+        let cap = caps.get(id).ok_or("counter not confirmed by owner")?;
+        let reg = self
+            .opening_unit_registry()?
+            .ok_or("source registry unavailable")?;
+        let (unit, meta) = reg.get(id).ok_or("counter not confirmed by owner")?;
+        if unit.side().as_str() != side
+            || !meta
+                .organisation
+                .as_ref()
+                .is_some_and(|o| o.physical_attachment_resolved() && o.attached_to.is_none())
+        {
+            return Err("counter not independently confirmed".to_owned());
+        }
+        let UnitLocation::At(LocationNode::Hex(origin)) = unit.location() else {
+            return Err("counter is not on a source map hex".to_owned());
+        };
+        let has_children = caps.keys().any(|child| {
+            reg.get(child)
+                .and_then(|(_, m)| m.organisation.as_ref())
+                .is_some_and(|o| o.attached_to.as_ref() == Some(id))
+        });
+        let source =
+            self.policy.setup_contract.as_ref().unwrap()["opening_capabilities"]["by_side"][side]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["unit_id"] == id.as_str())
+                .ok_or("source capability metadata absent")?;
+        let mode = if has_children
+            || cap.flags
+                & (OpeningCapability::FORMATION_UNRESOLVED
+                    | OpeningCapability::UNKNOWN_STRENGTH
+                    | OpeningCapability::IMMOBILE
+                    | OpeningCapability::CPA_UNRESOLVED)
+                != 0
+        {
+            PreviewMode::Unresolved
+        } else if cap.flags & OpeningCapability::MOTORISED != 0 {
+            PreviewMode::Motorised
+        } else if source["transport_kind"] == 1 {
+            PreviewMode::Foot
+        } else {
+            PreviewMode::Unresolved
+        };
+        let graph = MapGraph::load_checkout()?;
+        let neighbors = graph.nearby(origin, target, mode)?;
+        Ok(OpeningMapPreview {
+            schema: "cna-opening-map-preview/v1",
+            viewer_side: side.to_owned(),
+            unit_id: id.as_str().to_owned(),
+            origin: graph.hex(origin).ok_or("source origin absent")?.clone(),
+            mode,
+            movement_allowance: cap.formation_movement_cpa,
+            capability_flags: cap.flags,
+            neighbors,
+            execution_permitted: false,
+        })
+    }
+
     pub fn preview_opening_capability(
         &self,
         side: &str,

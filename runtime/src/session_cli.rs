@@ -507,6 +507,9 @@ struct HotseatSessionArguments {
     actor: Option<SessionToken>,
     order: Option<FirstOrderChoice>,
     value: Option<SessionToken>,
+    preview_unit: Option<String>,
+    preview_target: Option<String>,
+    preview_digest: Option<String>,
     command_file: Option<PathBuf>,
 }
 
@@ -621,6 +624,7 @@ fn run_source_hotseat_bound(arguments: &[String]) -> Result<(), Box<dyn std::err
         "source-hotseat-init" => hotseat_initialize(&options, &policy, &contract),
         "source-hotseat-open" => hotseat_open(&options, &policy, &contract),
         "source-hotseat-view" => hotseat_view(&options, &policy, &contract),
+        "source-hotseat-nearby" => hotseat_nearby(&options, &policy, &contract),
         "source-hotseat-record" => hotseat_record(&options, &policy, &contract),
         "source-hotseat-apply-command" => hotseat_apply_command(&options, &policy, &contract),
         "source-hotseat-start" => hotseat_start(&options, &policy),
@@ -645,6 +649,9 @@ fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArgumen
     let mut actor = None;
     let mut order = None;
     let mut value = None;
+    let mut preview_unit = None;
+    let mut preview_target = None;
+    let mut preview_digest = None;
     let mut command_file = None;
     let mut index = 1;
     while index < arguments.len() {
@@ -710,6 +717,21 @@ fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArgumen
                 parse_token(next_value(arguments, &mut index, flag)?)?,
                 flag,
             )?,
+            "--preview-unit" => set_once(
+                &mut preview_unit,
+                next_value(arguments, &mut index, flag)?,
+                flag,
+            )?,
+            "--preview-target" => set_once(
+                &mut preview_target,
+                next_value(arguments, &mut index, flag)?,
+                flag,
+            )?,
+            "--preview-digest" => set_once(
+                &mut preview_digest,
+                next_value(arguments, &mut index, flag)?,
+                flag,
+            )?,
             "--command-file" => set_once(
                 &mut command_file,
                 PathBuf::from(next_value(arguments, &mut index, flag)?),
@@ -735,11 +757,40 @@ fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArgumen
         actor,
         order,
         value,
+        preview_unit,
+        preview_target,
+        preview_digest,
         command_file,
     })
 }
 
 fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::Error> {
+    if options.action == "source-hotseat-nearby" {
+        if options.viewer_side.is_none()
+            || options.preview_unit.is_none()
+            || options.preview_digest.is_none()
+            || options.expected_version.is_none()
+            || options.requirement_id.is_some()
+            || options.request_id.is_some()
+            || options.actor.is_some()
+            || options.order.is_some()
+            || options.value.is_some()
+            || options.command_file.is_some()
+        {
+            return Err(invalid_input(
+                "source-hotseat-nearby requires viewer, preview-unit, preview-digest and expected-version; optional preview-target",
+            ));
+        }
+        return Ok(());
+    }
+    if options.preview_unit.is_some()
+        || options.preview_target.is_some()
+        || options.preview_digest.is_some()
+    {
+        return Err(invalid_input(
+            "preview options only allowed for source-hotseat-nearby",
+        ));
+    }
     let has_command_args = options.requirement_id.is_some()
         || options.request_id.is_some()
         || options.expected_version.is_some()
@@ -1156,6 +1207,39 @@ fn hotseat_view(
         serde_json::Value::String(view_schema.to_owned()),
     );
     object.insert("session_binding".to_owned(), serde_json::to_value(binding)?);
+    println!("{}", serde_json::to_string(&output)?);
+    Ok(())
+}
+
+fn hotseat_nearby(
+    options: &HotseatSessionArguments,
+    policy: &SessionPolicy,
+    contract: &VerifiedSetupHotseat,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use cna_clock::entities::{HexId, RuntimeUnitId};
+    let repository = FileSaveRepository::new(options.save_dir.clone())?;
+    let (store, snapshot) = load_session_store(&repository, policy)?;
+    ensure_snapshot_matches(&store, snapshot.json())?;
+    if options.expected_version != Some(snapshot.version())
+        || options.preview_digest.as_deref() != Some(snapshot.digest())
+    {
+        return Err(invalid_input("stale map preview session").into());
+    }
+    let side = options.viewer_side.unwrap().as_str();
+    let unit = RuntimeUnitId::new(options.preview_unit.as_ref().unwrap().clone())?;
+    let target = options
+        .preview_target
+        .as_ref()
+        .map(|v| HexId::new(v.clone()))
+        .transpose()?;
+    let preview = store
+        .store()
+        .state()
+        .opening_map_preview(side, &unit, target.as_ref())
+        .map_err(invalid_input)?;
+    let binding = hotseat_session_binding(policy, contract, snapshot.digest(), snapshot.version())?;
+    let mut output = serde_json::to_value(preview)?;
+    output["session_binding"] = serde_json::to_value(binding)?;
     println!("{}", serde_json::to_string(&output)?);
     Ok(())
 }

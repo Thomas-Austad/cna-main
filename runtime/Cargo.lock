@@ -33,6 +33,7 @@ dependencies = [
  "cna-clock",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

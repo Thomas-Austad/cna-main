@@ -76,5 +76,6 @@ export async function applyAndRefresh({ apply, refresh, beforeView, command }) {
 /** Map a successful view or verified apply outcome onto its HTTP response. */
 export function bridgeResponseStatus(path, result) {
   if (path === "/api/view") return result?.view ? 200 : 503;
+  if (path === "/api/nearby") return result?.preview ? 200 : 503;
   return result?.outcome === "recorded" ? 200 : result?.outcome === "rejected" ? 409 : result?.outcome === "committed-needs-refresh" ? 202 : 503;
 }

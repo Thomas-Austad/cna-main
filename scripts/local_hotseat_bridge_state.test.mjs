@@ -177,3 +177,8 @@ test("verified free placement rejection is definite only with unchanged binding"
   const uncertain=await applyAndRefresh({beforeView:before,command:free,apply:async()=>{throw error},refresh:async()=>changed});
   assert.equal(bridgeResponseStatus("/api/apply",uncertain),503);
 });
+
+test("read-only nearby response is not classified as a recorded command",()=>{
+  assert.equal(bridgeResponseStatus("/api/nearby",{preview:{execution_permitted:false}}),200);
+  assert.equal(bridgeResponseStatus("/api/nearby",{outcome:"recorded"}),503);
+});

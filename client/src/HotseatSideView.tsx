@@ -1,3 +1,4 @@
+import {parseOpeningMapPreview,type OpeningMapPreview} from "./opening-map-preview";
 import { useRef, useState, type ChangeEvent, type Dispatch, type SetStateAction } from "react";
 import {
   MAX_HOTSEAT_VIEW_BYTES,
@@ -60,6 +61,11 @@ export function HotseatSideView() {
   const [error, setError] = useState<string | null>(null);
   const [freeUnit,setFreeUnit]=useState("");
   const [capabilityUnit,setCapabilityUnit]=useState("");
+  const [nearby,setNearby]=useState<OpeningMapPreview|null>(null);
+  const [nearbyTarget,setNearbyTarget]=useState("");
+  const [nearbyError,setNearbyError]=useState("");
+  const [nearbyBusy,setNearbyBusy]=useState(false);
+  const nearbyTicket=useRef(0);
   const [capabilityMotion,setCapabilityMotion]=useState("movement");
   const [capabilitySpend,setCapabilitySpend]=useState("0");
   const [freeCell,setFreeCell]=useState("");
@@ -86,6 +92,7 @@ export function HotseatSideView() {
     const nextSide = event.currentTarget.value as HotseatSide | "";
     readGate.current.selectSide(nextSide);
     setSnapshot(null);
+    nearbyTicket.current++;setNearby(null);setNearbyBusy(false);setNearbyError("");setNearbyTarget("");
     setError(null);
     setFreeUnit(""); setFreeCell(""); setSaharanCell(""); setCairoCells({}); setAlexandriaCells({});
     setSelectedSplits({});
@@ -100,6 +107,20 @@ export function HotseatSideView() {
     setNeedsRefresh(false);
     setBridgeBusy(false);
     setRequestedSide(nextSide);
+  }
+
+  async function loadNearby(unit:string){
+    if(!bridgeNonce||!snapshot||!("session_binding" in snapshot)||!snapshot.session_binding)return;
+    const ticket=++nearbyTicket.current;
+    setNearby(null);setNearbyTarget("");setNearbyError("");setNearbyBusy(true);
+    try{
+      const response=await fetch("/api/nearby",{method:"POST",headers:{"Content-Type":"application/json","X-CNA-Session":bridgeNonce},body:JSON.stringify({side:snapshot.viewer_side,unit,session:snapshot.session_binding,target:null})});
+      const result=await response.json();
+      if(!response.ok||!result.preview)throw new Error(result.error??"Nearby map preview unavailable");
+      const parsed=parseOpeningMapPreview(result.preview,snapshot,unit);
+      if(nearbyTicket.current===ticket)setNearby(parsed);
+    }catch(cause){if(nearbyTicket.current===ticket)setNearbyError(cause instanceof Error?cause.message:"Nearby map preview failed");}
+    finally{if(nearbyTicket.current===ticket)setNearbyBusy(false);}
   }
 
   async function loadLiveView(side: HotseatSide | "") {
@@ -783,12 +804,21 @@ export function HotseatSideView() {
                     const cp=/^[0-9]+$/.test(capabilitySpend)?Number(capabilitySpend):NaN;
                     return <details><summary>Opening capability points (confirmed counters)</summary>
                       <p>Allowance before disorganisation, not a legal action guarantee. An opening budget cannot be spent until play begins. Formation pace follows resolved physical attachments, not paper assignments.</p>
-                      <label>Capability counter <select aria-label="Capability counter" value={selected?capabilityUnit:""} onChange={e=>setCapabilityUnit(e.target.value)}><option value="">Select confirmed counter</option>{units.map((u,i)=>rows[i]&&<option key={u.unit_id} value={u.unit_id}>{u.unit_id}</option>)}</select></label>
+                      <label>Capability counter <select aria-label="Capability counter" value={selected?capabilityUnit:""} onChange={e=>{nearbyTicket.current++;setNearby(null);setNearbyTarget("");setNearbyError("");setNearbyBusy(false);setCapabilityUnit(e.target.value)}}><option value="">Select confirmed counter</option>{units.map((u,i)=>rows[i]&&<option key={u.unit_id} value={u.unit_id}>{u.unit_id}</option>)}</select></label>
                       {selected&&<div aria-label="Selected counter capability"><p>Printed CPA {selected[0]}; own movement {selected[1]??"unavailable"}, other {selected[2]??"unavailable"}; formation movement {selected[3]??"unavailable"}, other {selected[4]??"unavailable"}.</p>
                       <p>{[[1,"strength unknown"],[2,"organisation unresolved"],[4,"attached"],[8,"holding box"],[16,"training"],[32,"CPA unresolved"],[64,"immobile"],[128,"motorised"],[256,"formation unresolved"]].filter(([bit])=>selected[5]&Number(bit)).map(([,label])=>label).join(", ")||"allowance resolved"}</p>
                       <label>Expenditure type <select aria-label="Capability expenditure type" value={capabilityMotion} onChange={e=>setCapabilityMotion(e.target.value)}><option value="movement">Movement</option><option value="other">Other</option></select></label>
                       <label>Hypothetical CP <input aria-label="Hypothetical CP" inputMode="numeric" value={capabilitySpend} onChange={e=>setCapabilitySpend(e.target.value)}/></label>
-                      <p aria-label="Capability preview">{allowance===null||allowance===undefined?"Preview unavailable: independent formation allowance not resolved.":!Number.isSafeInteger(cp)||cp<0?"Enter a nonnegative whole number.":`Hypothetical allowance ${allowance}; ${Math.max(0,cp-allowance)} disorganisation points. Not executable during opening setup.${cp>0&&(selected[5]&16)?" Expenditure interrupts training.":""}`}</p></div>}
+                      <p aria-label="Capability preview">{allowance===null||allowance===undefined?"Preview unavailable: independent formation allowance not resolved.":!Number.isSafeInteger(cp)||cp<0?"Enter a nonnegative whole number.":`Hypothetical allowance ${allowance}; ${Math.max(0,cp-allowance)} disorganisation points. Not executable during opening setup.${cp>0&&(selected[5]&16)?" Expenditure interrupts training.":""}`}</p><div aria-label="Nearby map geography">
+                        <p>Source-verified one-hex geometry, not movement permission or total crossing cost. Occupancy, weather, routes, mines and other rules remain unresolved.</p>
+                        {bridgeNonce?<button type="button" disabled={nearbyBusy||!!(selected[5]&(2|4|8))||needsRefresh||bridgeBusy} onClick={()=>void loadNearby(capabilityUnit)}>{nearbyBusy?"Loading nearby hexes…":"Inspect nearby hexes"}</button>:<p>Nearby geography requires a verified live session; imported snapshots do not contain map data.</p>}
+                        {nearbyError&&<p role="alert">{nearbyError}</p>}
+                        {nearby&&nearby.unit_id===capabilityUnit&&nearby.viewer_side===snapshot.viewer_side&&"session_binding" in snapshot&&nearby.session_binding.snapshot_digest===snapshot.session_binding?.snapshot_digest&&<div>
+                          <p>Origin {nearby.origin.id}, {nearby.origin.terrain}; mode {nearby.mode}; movement allowance {nearby.movement_allowance??"unresolved"}.</p>
+                          <label>Nearby hex <select aria-label="Nearby hex" value={nearbyTarget} onChange={e=>setNearbyTarget(e.target.value)}><option value="">Select adjacent hex</option>{nearby.neighbors.map(r=><option key={r.destination.id} value={r.destination.id}>{r.direction} · {r.destination.id} · {r.destination.terrain}</option>)}</select></label>
+                          {nearby.neighbors.filter(r=>r.destination.id===nearbyTarget).map(r=><div aria-label="Selected nearby hex" key={r.destination.id}><p>{r.destination.id} · {r.direction} · {r.destination.terrain}{r.seam?" · sheet seam":""}; elevation {r.elevation}{r.higher_hex?" (higher: "+r.higher_hex+")":""}.</p><p>Source edge: {r.features.join(", ")||"no recorded feature"}.</p><p>Terrain-only CP: {r.base_terrain_cp??"conditional or unresolved"} ({r.cost_status}). Not executable.</p></div>)}
+                        </div>}
+                      </div></div>}
                     </details>;})()}
                   {snapshot.own.opening_logistics&&(()=>{const l=snapshot.own.opening_logistics;return <div aria-label="Opening logistics ledger">
                     <h3>Confirmed opening logistics ledger</h3>

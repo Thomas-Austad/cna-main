@@ -15805,7 +15805,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
     let (mut store, _) = load_session_store(&repo, &policy).unwrap();
     let token = |s: &str| SessionToken::new(s).unwrap();
     let mut version = 0;
-    use cna_clock::entities::{LocationNode, RuntimeUnitId, UnitLocation};
+    use cna_clock::entities::{HexId, LocationNode, RuntimeUnitId, UnitLocation};
     use cna_runtime::session_handoff::{
         OpeningPaperAssignment, OpeningPhysicalBasis, PromotedOpeningActiveParent,
         PromotedOpeningStrength,
@@ -16280,6 +16280,56 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
             fs::write(target, bytes).unwrap();
         }
     }
+    use cna_runtime::map_geometry::{Direction, PreviewMode};
+    let french = RuntimeUnitId::new("unit:cw:1-fr-mtr-marine").unwrap();
+    let scots = RuntimeUnitId::new("unit:cw:2-sctgds").unwrap();
+    let before_map = capture_tree(&save).unwrap();
+    let geo = store
+        .store()
+        .state()
+        .opening_map_preview("cw", &french, None)
+        .unwrap();
+    assert_eq!(geo.origin.id.as_str(), "C3926");
+    assert_eq!(geo.mode, PreviewMode::Motorised);
+    assert_eq!(geo.movement_allowance, Some(20));
+    assert_eq!(geo.neighbors.len(), 6);
+    assert!(!geo.execution_permitted);
+    let target = HexId::new("C3925").unwrap();
+    let one = store
+        .store()
+        .state()
+        .opening_map_preview("cw", &french, Some(&target))
+        .unwrap();
+    assert_eq!(one.neighbors[0].direction, Direction::W);
+    assert_eq!(one.neighbors[0].base_terrain_cp, Some(2.0));
+    let foot = store
+        .store()
+        .state()
+        .opening_map_preview("cw", &scots, None)
+        .unwrap();
+    assert_eq!(foot.mode, PreviewMode::Foot);
+    assert!(
+        store
+            .store()
+            .state()
+            .opening_map_preview("axis", &french, None)
+            .is_err()
+    );
+    assert!(
+        store
+            .store()
+            .state()
+            .opening_map_preview("cw", &french, Some(&HexId::new("A0101").unwrap()))
+            .is_err()
+    );
+    assert!(
+        store
+            .store()
+            .state()
+            .opening_map_preview("cw", &RuntimeUnitId::new("unit:cw:2-1-aus").unwrap(), None)
+            .is_err()
+    );
+    assert_eq!(capture_tree(&save).unwrap(), before_map);
     let cw = store
         .store()
         .state()
@@ -16370,6 +16420,30 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
                 .status
                 .success()
         );
+        if side == "cw" {
+            let args = vec![
+                "--viewer-side".to_owned(),
+                "cw".to_owned(),
+                "--preview-unit".to_owned(),
+                french.as_str().to_owned(),
+                "--preview-target".to_owned(),
+                "C3925".to_owned(),
+                "--expected-version".to_owned(),
+                version.to_string(),
+                "--preview-digest".to_owned(),
+                view["session_binding"]["snapshot_digest"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            ];
+            let out = invoke_hotseat(&save, &path, &selection, "source-hotseat-nearby", &args);
+            assert_success(&out, "read-only source nearby");
+            let query: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(query["session_binding"], view["session_binding"]);
+            assert_eq!(query["neighbors"][0]["destination"]["id"], "C3925");
+            assert_eq!(query["execution_permitted"], false);
+            assert_eq!(capture_tree(&save).unwrap(), before);
+        }
         let capabilities = view["own"]["opening_capabilities"].as_array().unwrap();
         assert_eq!(capabilities.len(), if side == "axis" { 217 } else { 68 });
         assert!(capabilities.iter().all(|r| r.is_array()));
