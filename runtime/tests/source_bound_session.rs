@@ -16302,12 +16302,73 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         .unwrap();
     assert_eq!(one.neighbors[0].direction, Direction::W);
     assert_eq!(one.neighbors[0].base_terrain_cp, Some(2.0));
+    use cna_runtime::map_geometry::{CrossingStatus, RouteKind};
+    let track = geo
+        .neighbors
+        .iter()
+        .find(|r| r.destination.id.as_str() == "C3826")
+        .unwrap();
+    assert_eq!(
+        track
+            .route_options
+            .iter()
+            .find(|r| r.route == RouteKind::Track)
+            .unwrap()
+            .normal
+            .cp_quarters,
+        Some(4)
+    );
+    assert_eq!(
+        one.neighbors[0].route_options[0].normal.cp_quarters,
+        Some(8)
+    );
+    let krrc = RuntimeUnitId::new("unit:cw:1-krrc").unwrap();
+    let uphill = store
+        .store()
+        .state()
+        .opening_map_preview("cw", &krrc, Some(&HexId::new("C4021").unwrap()))
+        .unwrap();
+    assert_eq!(uphill.movement_allowance, Some(20));
+    assert!(
+        uphill.neighbors[0]
+            .route_options
+            .iter()
+            .all(|r| r.normal.status == CrossingStatus::Prohibited)
+    );
     let foot = store
         .store()
         .state()
         .opening_map_preview("cw", &scots, None)
         .unwrap();
     assert_eq!(foot.mode, PreviewMode::Foot);
+    assert_eq!(foot.route_mode, "unresolved-partial-attachment");
+    assert!(
+        foot.neighbors
+            .iter()
+            .flat_map(|r| &r.route_options)
+            .all(|r| r.normal.status != CrossingStatus::Hypothetical)
+    );
+    assert!(
+        foot.neighbors
+            .iter()
+            .flat_map(|r| &r.route_options)
+            .any(|r| r.normal.reason == "partial-motorisation-mixed-mode")
+    );
+    let ches = RuntimeUnitId::new("unit:cw:1-ches").unwrap();
+    let independent = store
+        .store()
+        .state()
+        .opening_map_preview("cw", &ches, None)
+        .unwrap();
+    assert_eq!(independent.route_mode, "foot");
+    assert!(
+        independent
+            .neighbors
+            .iter()
+            .flat_map(|r| &r.route_options)
+            .any(|r| r.normal.status == CrossingStatus::Hypothetical)
+    );
+
     assert!(
         store
             .store()

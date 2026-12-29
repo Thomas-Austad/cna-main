@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-const PINS: [(&str, &str); 6] = [
+const PINS: [(&str, &str); 15] = [
     (
         "data/map/hexes.json",
         "ea99a78ccbee220bf318c9fd6ccab631fa96c118df7d9d0b9e94904e0978a568",
@@ -31,6 +31,42 @@ const PINS: [(&str, &str); 6] = [
     (
         "data/tables/terrain-effects.json",
         "854cbd7b73a3001be1baa0cfb0bcdcdb749898f5bfd1cfee02803307f68e9a25",
+    ),
+    (
+        "rules/40-movement.md",
+        "214655c60a6510292e465d884c5a0714c85b8061a836792788103f7d983becd3",
+    ),
+    (
+        "rulings/R-002.md",
+        "b03dd4c35872a9729068fea616a145bc8be1ab70376f5f0a9e357f4d3a246829",
+    ),
+    (
+        "rulings/R-004.md",
+        "c7e5b8002996aa38d4bdc3e929a9e3a12140bd221a7355e03f7a7bed87ab8ad8",
+    ),
+    (
+        "rulings/R-117.md",
+        "43826b11158e6a443da637e135376fb42fce32db2f969d4a5d87340877ede143",
+    ),
+    (
+        "rulings/R-123.md",
+        "d0e38f8e0f980d4de5920cbce00a7fc1d1c89a174ac9cfe422908db95999c74e",
+    ),
+    (
+        "data/errata/E-031.json",
+        "dfa1c988f93dbd45bcaef84ca57ed0ab1b8e2ef07a71ae0256336402c00d56d0",
+    ),
+    (
+        "data/scenarios/grazianis-offensive.json",
+        "2058f8b5bb6aa007439648704dce54737519ccf6e2f1ece2613ef762835271b7",
+    ),
+    (
+        "rules/90-special.md",
+        "0c466a3b064d9d66b98c2880000b1161916b6b3510baadd9165e42651d4bf322",
+    ),
+    (
+        "rules/95-abstract-logistics-and-air.md",
+        "a104df36c5bff48b653b73d59fab58a201e4b089f2729ff252db6983e0d7daea",
     ),
 ];
 const GRAPH_HASH: &str = "sha256:1b0ccfe32569269a21e2450636239272f9850c7138a276aa5c9b7ecd6aff21e0";
@@ -145,6 +181,58 @@ pub enum Elevation {
     Down,
     None,
 }
+/// Exact integer quarter-CP estimates with explicit weather assumptions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RouteKind {
+    OffRoute,
+    Road,
+    Track,
+    Railroad,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CrossingStatus {
+    Hypothetical,
+    Prohibited,
+    Unresolved,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CrossingCost {
+    pub status: CrossingStatus,
+    pub cp_quarters: Option<u32>,
+    pub reason: &'static str,
+}
+impl CrossingCost {
+    fn hypothetical(n: u32) -> Self {
+        Self {
+            status: CrossingStatus::Hypothetical,
+            cp_quarters: Some(n),
+            reason: "terrain-and-edge-only",
+        }
+    }
+    fn prohibited(reason: &'static str) -> Self {
+        Self {
+            status: CrossingStatus::Prohibited,
+            cp_quarters: None,
+            reason,
+        }
+    }
+    fn unknown(reason: &'static str) -> Self {
+        Self {
+            status: CrossingStatus::Unresolved,
+            cp_quarters: None,
+            reason,
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RouteOption {
+    pub route: RouteKind,
+    pub normal: CrossingCost,
+    pub rainstorm: CrossingCost,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NearbyHex {
     pub destination: MapHex,
@@ -156,6 +244,7 @@ pub struct NearbyHex {
     /// Printed terrain CP only, not total crossing cost or movement permission.
     pub base_terrain_cp: Option<f64>,
     pub cost_status: &'static str,
+    pub route_options: Vec<RouteOption>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -168,7 +257,8 @@ pub struct MapGraph {
     hexes: BTreeMap<HexId, MapHex>,
     edges: BTreeMap<HexId, BTreeMap<Direction, MapEdge>>,
     boundaries: Vec<MapBoundary>,
-    terrain_table: BTreeMap<String, Value>,
+    terrain_table: BTreeMap<(String, String), Value>,
+    constructed_rail: BTreeSet<HexId>,
 }
 fn parse_id(id: &HexId) -> Result<(char, i32, i32), String> {
     let s = id.as_str();
@@ -222,14 +312,23 @@ impl MapGraph {
             .as_array()
             .ok_or("invalid terrain source")?
             .iter()
-            .filter(|r| r["kind"] == "hex")
-            .map(|r| (r["terrain"].as_str().unwrap().to_owned(), r["cp"].clone()))
+            .filter(|r| r["kind"] == "hex" || r["kind"] == "hexside")
+            .map(|r| {
+                (
+                    (
+                        r["kind"].as_str().unwrap().to_owned(),
+                        r["terrain"].as_str().unwrap().to_owned(),
+                    ),
+                    r["cp"].clone(),
+                )
+            })
             .collect();
         let mut graph = Self {
             hexes: BTreeMap::new(),
             edges: BTreeMap::new(),
             boundaries: Vec::new(),
             terrain_table,
+            constructed_rail: BTreeSet::new(),
         };
         for n in nodes {
             let (s, r, c) = parse_id(&n.id)?;
@@ -315,6 +414,30 @@ impl MapGraph {
         if graph.hexes.len() != 7073 || graph.boundaries.len() != 139 || hash != GRAPH_HASH {
             return Err("source geometry graph census or digest differs".to_owned());
         }
+        let scenario = read(12)?;
+        if scenario["construction"]["railroad_ends"] != "D3714"
+            || read(11)?["patches"][2]["value"] != "halves-hex-terrain"
+        {
+            return Err("opening route source differs".to_owned());
+        }
+        // The Matruh-connected printed railroad component to the east is
+        // the verified opening constructed railway. Other isolated lines
+        // are not silently accepted as part of that entitlement.
+        let terminal = HexId::new("D3714").unwrap();
+        let mut queue = vec![terminal.clone()];
+        graph.constructed_rail.insert(terminal);
+        while let Some(a) = queue.pop() {
+            for e in graph.edges.get(&a).into_iter().flat_map(|v| v.values()) {
+                let (sheet, _, col) = parse_id(&e.destination)?;
+                if e.features.contains(&Feature::Railroad)
+                    && !e.features.contains(&Feature::UnfinishedRailroad)
+                    && (sheet == 'E' || sheet == 'D' && col >= 14)
+                    && graph.constructed_rail.insert(e.destination.clone())
+                {
+                    queue.push(e.destination.clone());
+                }
+            }
+        }
         Ok(graph)
     }
     fn add_pair(
@@ -381,11 +504,297 @@ impl MapGraph {
     pub fn edge(&self, a: &HexId, b: &HexId) -> Option<&MapEdge> {
         self.edges.get(a)?.values().find(|e| &e.destination == b)
     }
+    fn quarter_cost(&self, kind: &str, terrain: &str, mode: PreviewMode) -> Option<u32> {
+        let key = match mode {
+            PreviewMode::Foot => "non_mot",
+            PreviewMode::Motorised => "mot",
+            PreviewMode::Unresolved => return None,
+        };
+        let cp = &self
+            .terrain_table
+            .get(&(kind.to_owned(), terrain.to_owned()))?[key];
+        if let Some(n) = cp.as_u64() {
+            return u32::try_from(n.checked_mul(4)?).ok();
+        }
+        if cp.as_f64() == Some(0.5) {
+            return Some(2);
+        }
+        None
+    }
+    fn has_route(e: &MapEdge, route: RouteKind) -> bool {
+        match route {
+            RouteKind::OffRoute => true,
+            RouteKind::Road => e.features.contains(&Feature::Road),
+            RouteKind::Track => {
+                e.features.contains(&Feature::Track)
+                    || e.features.contains(&Feature::UnfinishedRoad)
+            }
+            RouteKind::Railroad => e.features.contains(&Feature::Railroad),
+        }
+    }
+    fn endpoint_qualified(&self, id: &HexId, route: RouteKind) -> bool {
+        // More than one distinct incident crossing proves the line continues.
+        // Major-city is a marked terminus; no merely inferred village/fort/
+        // airfield, or sheet-border stub is granted the discount.
+        let edges = self.edges.get(id);
+        edges
+            .into_iter()
+            .flat_map(|v| v.values())
+            .filter(|e| Self::has_route(e, route))
+            .count()
+            >= 2
+            || self
+                .hex(id)
+                .is_some_and(|h| h.terrain == Terrain::MajorCity)
+            || self.boundaries.iter().any(|b| {
+                &b.hex == id
+                    && edges.is_none_or(|v| !v.contains_key(&b.direction))
+                    && match route {
+                        RouteKind::Road => b.features.contains(&Feature::Road),
+                        RouteKind::Track => {
+                            b.features.contains(&Feature::Track)
+                                || b.features.contains(&Feature::UnfinishedRoad)
+                        }
+                        RouteKind::Railroad => b.features.contains(&Feature::Railroad),
+                        RouteKind::OffRoute => false,
+                    }
+            })
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn route_options(
+        &self,
+        origin: &MapHex,
+        dest: &MapHex,
+        e: &MapEdge,
+        elevation: Elevation,
+        mode: PreviewMode,
+        partial: bool,
+        immobile: bool,
+        verified_medium: bool,
+    ) -> Vec<RouteOption> {
+        let mut out = Vec::new();
+        for route in [
+            RouteKind::OffRoute,
+            RouteKind::Road,
+            RouteKind::Track,
+            RouteKind::Railroad,
+        ] {
+            if !Self::has_route(e, route) {
+                continue;
+            }
+            let normal = self.crossing_cost(
+                origin,
+                dest,
+                e,
+                elevation,
+                mode,
+                partial,
+                immobile,
+                verified_medium,
+                route,
+                false,
+            );
+            let rainstorm = self.crossing_cost(
+                origin,
+                dest,
+                e,
+                elevation,
+                mode,
+                partial,
+                immobile,
+                verified_medium,
+                route,
+                true,
+            );
+            out.push(RouteOption {
+                route,
+                normal,
+                rainstorm,
+            });
+        }
+        out
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn crossing_cost(
+        &self,
+        origin: &MapHex,
+        dest: &MapHex,
+        e: &MapEdge,
+        elevation: Elevation,
+        mode: PreviewMode,
+        partial: bool,
+        immobile: bool,
+        verified_medium: bool,
+        route: RouteKind,
+        rain: bool,
+    ) -> CrossingCost {
+        let unknown = CrossingCost::unknown;
+        let prohibited = CrossingCost::prohibited;
+        let f = &e.features;
+        let motor = mode == PreviewMode::Motorised;
+        let road = route == RouteKind::Road;
+        let track = route == RouteKind::Track;
+        let rail = route == RouteKind::Railroad;
+        if rain && (origin.sheet == "M" || dest.sheet == "M") {
+            return unknown("rainstorm-not-applicable-malta");
+        }
+        if origin.terrain == Terrain::Sea || dest.terrain == Terrain::Sea {
+            return prohibited("sea-not-land");
+        }
+        if immobile {
+            return prohibited("immobile-counter");
+        }
+        if partial {
+            return unknown("partial-motorisation-mixed-mode");
+        }
+        if mode == PreviewMode::Unresolved {
+            return unknown("unit-mode-unresolved");
+        }
+        if motor && f.contains(&Feature::Escarpment) && elevation == Elevation::Up {
+            return prohibited("motorised-up-escarpment");
+        }
+        if route != RouteKind::OffRoute
+            && (!self.endpoint_qualified(&origin.id, route)
+                || !self.endpoint_qualified(&dest.id, route))
+        {
+            return unknown("route-endpoint-unverified");
+        }
+        if rail
+            && (!self.constructed_rail.contains(&origin.id)
+                || !self.constructed_rail.contains(&dest.id))
+        {
+            return unknown("rail-construction-unverified");
+        }
+        if f.contains(&Feature::Coast) {
+            return unknown("coastal-edge-rule-unresolved");
+        }
+        if motor
+            && !verified_medium
+            && (origin.terrain == Terrain::SaltMarsh
+                || dest.terrain == Terrain::SaltMarsh
+                || dest.terrain == Terrain::Desert)
+        {
+            return unknown("motorised-vehicle-class-unverified");
+        }
+        if motor && (origin.terrain == Terrain::SaltMarsh || dest.terrain == Terrain::SaltMarsh) {
+            return if road || track {
+                unknown("salt-marsh-vehicle-route-conflict")
+            } else {
+                prohibited("salt-marsh-off-route-vehicle")
+            };
+        }
+        if (dest.terrain == Terrain::Swamp || origin.terrain == Terrain::Swamp) && !road && !rail {
+            return prohibited("swamp-road-or-rail-only");
+        }
+        if rain
+            && (f.contains(&Feature::MajorRiver) || f.contains(&Feature::MinorRiver))
+            && !road
+            && !rail
+        {
+            return prohibited("rainstorm-river-needs-road-or-rail");
+        }
+        if rain
+            && motor
+            && (origin.terrain == Terrain::Delta || dest.terrain == Terrain::Delta)
+            && !road
+            && !rail
+        {
+            return prohibited("rainstorm-delta-vehicle-needs-road-or-rail");
+        }
+        let flooded = rain && f.contains(&Feature::Wadi);
+        if flooded && !road && !rail {
+            return prohibited("rainstorm-wadi-needs-road-or-rail");
+        }
+        if f.contains(&Feature::MajorRiver) && !road && !rail {
+            return if motor {
+                prohibited("motorised-major-river-needs-road-or-rail")
+            } else {
+                unknown("foot-major-river-source-conflict")
+            };
+        }
+        let terrain = serde_json::to_value(dest.terrain).unwrap();
+        let effective_track = track || road && rain;
+        let base = if (road && !rain) || (rail && dest.terrain == Terrain::Swamp) {
+            self.quarter_cost("hex", "road", mode)
+        } else {
+            self.quarter_cost("hex", terrain.as_str().unwrap(), mode)
+        };
+        let Some(mut cost) = base else {
+            return unknown("terrain-cost-unresolved");
+        };
+        if effective_track {
+            cost /= 2;
+        }
+        // A road cancels other terrain and edge costs except special motor
+        // escarpments and flooded wadi. Road-down handling is not explicit.
+        if road && motor && f.contains(&Feature::Escarpment) {
+            return unknown("motorised-road-down-escarpment-unresolved");
+        }
+        if road && !rain {
+            if flooded {
+                cost += 8;
+            }
+            return CrossingCost::hypothetical(cost);
+        }
+        for feature in f {
+            let key = match feature {
+                Feature::Ridge => "ridge",
+                Feature::Slope => match elevation {
+                    Elevation::Up => "up-slope",
+                    Elevation::Down => "down-slope",
+                    Elevation::None => return unknown("elevation-unresolved"),
+                },
+                Feature::Escarpment => {
+                    if motor && !track {
+                        return prohibited("motorised-down-escarpment-needs-track");
+                    }
+                    match elevation {
+                        Elevation::Up => "up-escarpment",
+                        Elevation::Down => "down-escarpment",
+                        Elevation::None => return unknown("elevation-unresolved"),
+                    }
+                }
+                Feature::Wadi if flooded => {
+                    cost += 8;
+                    continue;
+                }
+                Feature::Wadi => "wadi",
+                Feature::MajorRiver if (rail || road) && motor => continue,
+                Feature::MajorRiver if rail || road => {
+                    return unknown("foot-major-river-rail-cost-unresolved");
+                }
+                Feature::MajorRiver => "major-river",
+                Feature::MinorRiver => "minor-river",
+                _ => continue,
+            };
+            let Some(mut extra) = self.quarter_cost("hexside", key, mode) else {
+                return unknown("edge-cost-unresolved");
+            };
+            if effective_track
+                && !(motor && *feature == Feature::Escarpment && elevation == Elevation::Down)
+            {
+                extra /= 2;
+            }
+            cost += extra;
+        }
+        CrossingCost::hypothetical(cost)
+    }
     pub fn nearby(
         &self,
         a: &HexId,
         target: Option<&HexId>,
         mode: PreviewMode,
+    ) -> Result<Vec<NearbyHex>, String> {
+        self.nearby_with_context(a, target, mode, false, false, false)
+    }
+    pub fn nearby_with_context(
+        &self,
+        a: &HexId,
+        target: Option<&HexId>,
+        mode: PreviewMode,
+        partial: bool,
+        immobile: bool,
+        verified_medium: bool,
     ) -> Result<Vec<NearbyHex>, String> {
         if !self.hexes.contains_key(a) {
             return Err("unknown source hex".to_owned());
@@ -426,13 +835,23 @@ impl MapGraph {
                 (None, "edge-or-route-conditional")
             } else if let Some(cp) = self
                 .terrain_table
-                .get(terrain.as_str().unwrap())
+                .get(&("hex".to_owned(), terrain.as_str().unwrap().to_owned()))
                 .and_then(|v| v[key].as_f64())
             {
                 (Some(cp), "terrain-only")
             } else {
                 (None, "source-cost-unresolved")
             };
+            let route_options = self.route_options(
+                self.hex(a).unwrap(),
+                &h,
+                e,
+                elevation,
+                mode,
+                partial,
+                immobile,
+                verified_medium,
+            );
             out.push(NearbyHex {
                 destination: h,
                 direction: e.direction,
@@ -442,6 +861,7 @@ impl MapGraph {
                 seam: e.seam,
                 base_terrain_cp: base,
                 cost_status: status,
+                route_options,
             });
         }
         Ok(out)
@@ -456,6 +876,7 @@ pub struct OpeningMapPreview {
     pub origin: MapHex,
     pub mode: PreviewMode,
     pub movement_allowance: Option<u64>,
+    pub route_mode: &'static str,
     pub capability_flags: u16,
     pub neighbors: Vec<NearbyHex>,
     pub execution_permitted: bool,
@@ -512,6 +933,138 @@ mod tests {
                 .unwrap()[0]
                 .elevation,
             Elevation::Up
+        );
+    }
+    #[test]
+    fn source_crossing_options_exact_quarters_and_conditions() {
+        let g = MapGraph::load_checkout().unwrap();
+        let options = |a: &str, b: &str, mode| {
+            g.nearby(&id(a), Some(&id(b)), mode)
+                .unwrap()
+                .remove(0)
+                .route_options
+        };
+        let cost =
+            |rows: &[RouteOption], route| rows.iter().find(|r| r.route == route).unwrap().clone();
+        let french = options("C3926", "C3826", PreviewMode::Motorised);
+        assert_eq!(
+            cost(&french, RouteKind::OffRoute).normal.cp_quarters,
+            Some(8)
+        );
+        assert_eq!(cost(&french, RouteKind::Track).normal.cp_quarters, Some(4));
+        let unfinished = options("C3926", "C3825", PreviewMode::Motorised);
+        assert_eq!(
+            cost(&unfinished, RouteKind::Track).normal.cp_quarters,
+            Some(4)
+        );
+        assert!(!unfinished.iter().any(|r| r.route == RouteKind::Road));
+        let up = options("C3922", "C4021", PreviewMode::Motorised);
+        assert!(
+            up.iter()
+                .all(|r| r.normal.status == CrossingStatus::Prohibited
+                    && r.rainstorm.status == CrossingStatus::Prohibited)
+        );
+        let down = options("A4133", "A4132", PreviewMode::Motorised);
+        assert_eq!(cost(&down, RouteKind::Track).normal.cp_quarters, Some(36));
+        assert_eq!(
+            cost(&down, RouteKind::OffRoute).normal.status,
+            CrossingStatus::Prohibited
+        );
+        let wadi = options("A1320", "A1321", PreviewMode::Motorised);
+        assert_eq!(
+            cost(&wadi, RouteKind::OffRoute).normal.cp_quarters,
+            Some(24)
+        );
+        assert_eq!(
+            cost(&wadi, RouteKind::OffRoute).rainstorm.status,
+            CrossingStatus::Prohibited
+        );
+        let flooded = options("A2307", "A2406", PreviewMode::Motorised);
+        assert_eq!(cost(&flooded, RouteKind::Road).normal.cp_quarters, Some(2));
+        assert_eq!(
+            cost(&flooded, RouteKind::Road).rainstorm.cp_quarters,
+            Some(12)
+        );
+        let rail = options("E3211", "E3312", PreviewMode::Motorised);
+        assert_eq!(cost(&rail, RouteKind::Railroad).normal.cp_quarters, Some(2));
+        assert_eq!(
+            cost(&rail, RouteKind::OffRoute).normal.status,
+            CrossingStatus::Prohibited
+        );
+        let river = options("E0127", "E0128", PreviewMode::Foot);
+        assert_eq!(
+            cost(&river, RouteKind::OffRoute).normal.status,
+            CrossingStatus::Unresolved
+        );
+        let quarter_city = options("C4707", "C4807", PreviewMode::Motorised);
+        assert_eq!(
+            cost(&quarter_city, RouteKind::Track).normal.cp_quarters,
+            Some(5)
+        ); // 1/4 city + 1 down-slope
+        let stub = options("A2022", "A2123", PreviewMode::Foot);
+        assert_eq!(
+            cost(&stub, RouteKind::Road).normal.reason,
+            "route-endpoint-unverified"
+        );
+        assert_eq!(cost(&stub, RouteKind::OffRoute).normal.cp_quarters, Some(8));
+        let delta = options("E1730", "E1629", PreviewMode::Motorised);
+        assert_eq!(
+            cost(&delta, RouteKind::OffRoute).rainstorm.status,
+            CrossingStatus::Prohibited
+        );
+        let generic_desert = options("A0127", "A0128", PreviewMode::Motorised);
+        assert_eq!(
+            cost(&generic_desert, RouteKind::OffRoute).normal.reason,
+            "motorised-vehicle-class-unverified"
+        );
+        let known_desert = g
+            .nearby_with_context(
+                &id("A0127"),
+                Some(&id("A0128")),
+                PreviewMode::Motorised,
+                false,
+                false,
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            known_desert[0].route_options[0].normal.cp_quarters,
+            Some(16)
+        );
+        let generic_marsh = options("A0119", "A0118", PreviewMode::Motorised);
+        assert_eq!(
+            generic_marsh[0].normal.reason,
+            "motorised-vehicle-class-unverified"
+        );
+        let known_marsh = g
+            .nearby_with_context(
+                &id("A0119"),
+                Some(&id("A0118")),
+                PreviewMode::Motorised,
+                false,
+                false,
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            known_marsh[0].route_options[0].normal.status,
+            CrossingStatus::Prohibited
+        );
+        let partial = g
+            .nearby_with_context(
+                &id("C4131"),
+                Some(&id("C4132")),
+                PreviewMode::Foot,
+                true,
+                false,
+                false,
+            )
+            .unwrap();
+        assert!(
+            partial[0]
+                .route_options
+                .iter()
+                .all(|r| r.normal.reason == "partial-motorisation-mixed-mode")
         );
     }
     #[test]

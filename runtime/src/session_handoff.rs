@@ -2400,14 +2400,49 @@ impl SessionState {
             PreviewMode::Unresolved
         };
         let graph = MapGraph::load_checkout()?;
-        let neighbors = graph.nearby(origin, target, mode)?;
+        let ledger = self
+            .opening_logistics_ledger(side)?
+            .ok_or("opening transport ledger unavailable")?;
+        let partial = mode == PreviewMode::Foot
+            && ledger
+                .attached
+                .iter()
+                .any(|a| &a.unit == id && a.attached_points > 0);
+        let immobile = cap.flags & OpeningCapability::IMMOBILE != 0;
+        // §32.51: actual abstract motorisation points are medium trucks.
+        // Reconfirm full source TOE transport independently of the flag.
+        let verified_medium = mode == PreviewMode::Motorised
+            && meta.strength.counter_points().is_some_and(|n| {
+                n > 0
+                    && ledger
+                        .attached
+                        .iter()
+                        .filter(|a| &a.unit == id)
+                        .map(|a| a.transport_points)
+                        .sum::<u64>()
+                        == n
+            });
+        let neighbors =
+            graph.nearby_with_context(origin, target, mode, partial, immobile, verified_medium)?;
+        let route_mode = if immobile {
+            "immobile"
+        } else if partial {
+            "unresolved-partial-attachment"
+        } else {
+            match mode {
+                PreviewMode::Foot => "foot",
+                PreviewMode::Motorised => "motorised",
+                PreviewMode::Unresolved => "unresolved",
+            }
+        };
         Ok(OpeningMapPreview {
-            schema: "cna-opening-map-preview/v1",
+            schema: "cna-opening-map-preview/v2",
             viewer_side: side.to_owned(),
             unit_id: id.as_str().to_owned(),
             origin: graph.hex(origin).ok_or("source origin absent")?.clone(),
             mode,
             movement_allowance: cap.formation_movement_cpa,
+            route_mode,
             capability_flags: cap.flags,
             neighbors,
             execution_permitted: false,
