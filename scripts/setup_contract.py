@@ -5543,6 +5543,10 @@ def _derive_hotseat_contract(
         body["opening_completion"] = _derive_opening_completion(
             source_document, bundle_manifest, root, body
         )
+    if "opening_completion" in body:
+        body["opening_unit_registry"] = _derive_opening_unit_registry(
+            bundle_manifest, root, body, oa_records or {}
+        )
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
@@ -6352,7 +6356,134 @@ def _derive_opening_completion(source, bundle, root, body):
     }
 
 
+def _derive_opening_unit_registry(bundle, root, body, oa_records):
+    """Exact source-bound identities, locations through saved placement, nominal vs explicit active relation."""
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/oa/it.json",
+        "data/oa/cw.json",
+        "data/tables/unit-characteristics.json",
+        "data/map/hexes.json",
+        "data/map/regions.json",
+        "rules/70-organisation.md",
+        "rules/10-units-and-state.md",
+    ]
+    verified = {
+        p: _verified_bundle_bytes(bundle, root, p, "opening unit registry")
+        for p in paths
+    }
+    pins = [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths]
+    by_side = {}
+    for side, nation, count in [("axis", "it", 217), ("cw", "cw", 68)]:
+        path = f"data/oa/{nation}.json"
+        oa = {
+            u["id"]: (u, f"/formations/{fi}/units/{ui}")
+            for fi, f in enumerate(
+                _strict_json_bytes(verified[path][0], path)["formations"]
+            )
+            for ui, u in enumerate(f["units"])
+        }
+        fixed = {}
+        explicit = {}
+        for r in body["side_inputs"][side]["requirements"]:
+            fixed[r["id"]] = r["location"]["kind"]
+        for g in body["fixed_groups"]["by_side"][side]:
+            fixed[g["id"]] = g["location"]["kind"]
+            for a in g.get("attachments", []):
+                if (
+                    a["unit_id"] not in g["unit_ids"]
+                    or a["attached_to"] not in g["unit_ids"]
+                    or a["unit_id"] in explicit
+                ):
+                    raise SetupContractError("invalid explicit opening attachment")
+                explicit[a["unit_id"]] = (
+                    a["assigned_parent"],
+                    {
+                        "parent": a["attached_to"],
+                        "relation": "attached",
+                        "source_pointer": a["scenario_source_pointer"],
+                    },
+                )
+            for a in g.get("opening_relationships", []):
+                if (
+                    a["unit_id"] not in g["unit_ids"]
+                    or a["active_parent"] not in g["unit_ids"]
+                    or a["unit_id"] in explicit
+                ):
+                    raise SetupContractError("invalid explicit opening relation")
+                explicit[a["unit_id"]] = (
+                    a["oa_assigned_parent"],
+                    {
+                        "parent": a["active_parent"],
+                        "relation": a["scenario_relation"],
+                        "source_pointer": a["scenario_source_pointer"],
+                    },
+                )
+        rows = []
+        for r in body["opening_toe"]["by_side"][side]:
+            uid = r["unit_id"]
+            unit, pointer = oa[uid]
+            record = oa_records[uid]
+            if (
+                record["payload"] != unit
+                or pointer != r["oa_pointer"]
+                or record["nation"] != nation
+            ):
+                raise SetupContractError(
+                    "authoritative opening identity source differs"
+                )
+            parent = unit["parent"]
+            if parent is not None and parent not in oa:
+                raise SetupContractError("nominal OA parent unknown")
+            active = None
+            if uid in explicit:
+                nominal, active = explicit[uid]
+                if nominal != parent:
+                    raise SetupContractError("explicit relation nominal parent differs")
+            kind = fixed.get(r["requirement_id"], "fixed-hex")
+            if kind not in {"fixed-hex", "holding-box"}:
+                raise SetupContractError("unknown opening location kind")
+            headquarters = (record.get("characteristics") or {}).get(
+                "equivalent"
+            ) == "hq"
+            rows.append(
+                {
+                    "unit_id": uid,
+                    "requirement_id": r["requirement_id"],
+                    "nation": nation,
+                    "location_kind": "holding-box" if kind == "holding-box" else "hex",
+                    "headquarters": headquarters,
+                    "nominal_parent": parent,
+                    "explicit_active_relation": active,
+                }
+            )
+        if (
+            len(rows) != count
+            or len({r["unit_id"] for r in rows}) != count
+            or len(explicit) != 5
+        ):
+            raise SetupContractError("opening registry census differs")
+        by_side[side] = rows
+    return {
+        "schema_version": 1,
+        "kind": "source-bound-opening-unit-registry",
+        "by_side": by_side,
+        "sources": pins,
+    }
+
+
+def _legacy_hotseat_before_opening_unit_registry(current):
+    if "opening_unit_registry" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("opening_unit_registry")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_opening_completion(current):
+    current = _legacy_hotseat_before_opening_unit_registry(current)
     if "opening_completion" not in current:
         return current
     old = copy.deepcopy(current)
@@ -6503,6 +6634,9 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    before_registry = _legacy_hotseat_before_opening_unit_registry(expected)
+    if contract == before_registry:
+        return before_registry["contract_sha256"]
     before_completion = _legacy_hotseat_before_opening_completion(expected)
     if contract == before_completion:
         return before_completion["contract_sha256"]
@@ -10714,7 +10848,10 @@ def main(argv: list[str] | None = None) -> int:
             before_remaining = _legacy_hotseat_before_remaining_distributions(computed)
             before_unattached = _legacy_hotseat_before_unattached_motorisation(computed)
             before_completion = _legacy_hotseat_before_opening_completion(computed)
-            if submitted == before_completion:
+            before_registry = _legacy_hotseat_before_opening_unit_registry(computed)
+            if submitted == before_registry:
+                verified = before_registry
+            elif submitted == before_completion:
                 verified = before_completion
             elif submitted == before_unattached:
                 verified = before_unattached

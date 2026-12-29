@@ -3979,3 +3979,21 @@ def test_opening_completion_actual_predecessor(tmp_path):
         tmp_path, "5f7363786353354687c4f4c649c43a45e054484d"
     )
     assert setup_contract._legacy_hotseat_before_opening_completion(current) == prior
+
+
+def test_opening_unit_registry_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    rows = current["opening_unit_registry"]["by_side"]
+    assert [len(rows[s]) for s in ("axis", "cw")] == [217, 68]
+    assert [
+        sum(r["explicit_active_relation"] is not None for r in rows[s])
+        for s in ("axis", "cw")
+    ] == [5, 5]
+    assert sum(r["location_kind"] == "holding-box" for r in rows["axis"]) == 23
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "d524f94843cf9cc61554e3202b4f8c98acba213d"
+    )
+    assert setup_contract._legacy_hotseat_before_opening_unit_registry(current) == prior

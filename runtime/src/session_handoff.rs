@@ -10,7 +10,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 
-use cna_clock::entities::{LocationNode, UnitLocation};
+use cna_clock::entities::{
+    HexId, LocationNode, LocationNodeId, NationId, RuntimeUnitId, SideId, UnitDefinitionId,
+    UnitLocation, UnitRegistry, UnitState,
+};
 use cna_clock::event_log::{
     BundleIdentity, EventLogError, EventStore, GameEvent, LoggedEvent, MigrationRegistry,
     canonical_state_hash,
@@ -23,7 +26,8 @@ use crate::phase_command::{
     reduce_phase_transition_event,
 };
 use crate::source_setup_contract::{
-    OpeningToeEvidence, OpeningToeRefinement, PrintedCell,
+    ExplicitOpeningRelation, OpeningRegistryLocationKind, OpeningToeEvidence, OpeningToeRefinement,
+    OpeningToeRefinementScope, OpeningUnitRosterRow, PrintedCell,
     VerifiedConditionalOpeningReserveCandidate, VerifiedInitialSupply, VerifiedInitialUnit,
     VerifiedOpeningHarbor, VerifiedOpeningRailTerminal, VerifiedSetupContract,
     VerifiedSetupHotseat, VerifiedSetupSelection, alexandria_supply_distribution_options,
@@ -1185,6 +1189,8 @@ pub struct LocalHotseatOwnState {
     pub unattached_motorisation_pools: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opening_completion: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opening_unit_registry: Option<OpeningUnitRegistrySummary>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -1197,6 +1203,71 @@ pub struct LocalHotseatOpeningToe {
     pub confirmed_current_toe_points: Option<u64>,
 }
 
+/// The strength of a promoted counter is never silently inferred from its maximum.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromotedOpeningStrength {
+    Counter(OpeningToeEvidence),
+    RefinedCounter(OpeningToeRefinement),
+    HeadquartersOwnComponent(OpeningToeRefinement),
+    Unknown(OpeningToeEvidence),
+}
+
+impl PromotedOpeningStrength {
+    /// Only a verified whole-counter strength is usable by a strength-dependent action.
+    /// In particular a headquarters' own component is not a formation's aggregate.
+    pub fn counter_points(&self) -> Option<u64> {
+        match self {
+            Self::Counter(e) => e.current_toe_points,
+            Self::RefinedCounter(e) => Some(e.current_toe_points),
+            Self::HeadquartersOwnComponent(_) | Self::Unknown(_) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromotedOpeningActiveParent {
+    Explicit(ExplicitOpeningRelation),
+    Unresolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromotedOpeningUnitMetadata {
+    pub requirement_id: String,
+    pub nominal_parent: Option<UnitDefinitionId>,
+    pub active_parent: PromotedOpeningActiveParent,
+    pub strength: PromotedOpeningStrength,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpeningUnitRegistry {
+    units: UnitRegistry,
+    metadata: BTreeMap<RuntimeUnitId, PromotedOpeningUnitMetadata>,
+}
+
+impl OpeningUnitRegistry {
+    pub fn units(&self) -> &UnitRegistry {
+        &self.units
+    }
+    pub fn get(&self, id: &RuntimeUnitId) -> Option<(&UnitState, &PromotedOpeningUnitMetadata)> {
+        Some((self.units.get(id)?, self.metadata.get(id)?))
+    }
+    pub fn counter_strength_for_action(&self, id: &RuntimeUnitId) -> Option<u64> {
+        self.get(id)?.1.strength.counter_points()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct OpeningUnitRegistrySummary {
+    pub expected_units: usize,
+    pub confirmed_units: usize,
+    pub counter_strength: usize,
+    pub headquarters_own_component: usize,
+    pub unknown_strength: usize,
+    pub explicit_active_relations: usize,
+    pub unresolved_active_relations: usize,
+    pub holding_box_units: usize,
+    pub legacy_seed_overlap: usize,
+}
 /// Verified opening strength bound to a confirmed saved placement.
 /// No active formation, weapon types for abstract N/U counts, or readiness
 /// is implied. Unresolved and unconfirmed records are never returned.
@@ -1602,6 +1673,184 @@ impl SessionState {
 
     pub fn recorded_value(&self, requirement: &SessionToken) -> Option<&SessionToken> {
         self.records.get(requirement).map(|record| &record.value)
+    }
+
+    /// Authoritative identity/location registry of confirmed source placements.
+    /// Derived from the durable records on every replay; historical policies
+    /// without the additive registry extension retain their original state.
+    pub fn opening_unit_registry(&self) -> Result<Option<OpeningUnitRegistry>, String> {
+        let Some(contract) = self.policy.setup_contract.as_ref() else {
+            return Ok(None);
+        };
+        let Some(pool) = contract.get("opening_unit_registry") else {
+            return Ok(None);
+        };
+        let mut registry = OpeningUnitRegistry::default();
+        for side in ["axis", "cw"] {
+            let rows: Vec<OpeningUnitRosterRow> =
+                serde_json::from_value(pool["by_side"][side].clone()).map_err(|e| e.to_string())?;
+            let base = contract["opening_toe"]["by_side"][side]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| (r["unit_id"].as_str().unwrap(), r))
+                .collect::<BTreeMap<_, _>>();
+            let refined = contract["opening_toe_refinements"]["by_side"][side]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| (r["unit_id"].as_str().unwrap(), r))
+                .collect::<BTreeMap<_, _>>();
+            for row in rows {
+                let requirement =
+                    SessionToken::new(row.requirement_id.clone()).map_err(|e| e.to_string())?;
+                let Some(record) = self.records.get(&requirement) else {
+                    continue;
+                };
+                if record.actor.as_str() != side {
+                    return Err("opening registry record owner differs".to_owned());
+                }
+                let id = RuntimeUnitId::new(row.unit_id.clone()).map_err(|e| e.to_string())?;
+                let definition =
+                    UnitDefinitionId::new(row.unit_id.clone()).map_err(|e| e.to_string())?;
+                let nation = NationId::new(row.nation).map_err(|e| e.to_string())?;
+                let node = match row.location_kind {
+                    OpeningRegistryLocationKind::Hex => LocationNode::Hex(
+                        HexId::new(record.value.as_str()).map_err(|e| e.to_string())?,
+                    ),
+                    OpeningRegistryLocationKind::HoldingBox => LocationNode::HoldingBox(
+                        LocationNodeId::new(record.value.as_str()).map_err(|e| e.to_string())?,
+                    ),
+                };
+                let unit = UnitState::new(
+                    id.clone(),
+                    definition,
+                    SideId::new(side).map_err(|e| e.to_string())?,
+                    nation,
+                    UnitLocation::at(node),
+                );
+                let prior: OpeningToeEvidence = serde_json::from_value(
+                    (*base
+                        .get(row.unit_id.as_str())
+                        .ok_or("missing opening TOE evidence")?)
+                    .clone(),
+                )
+                .map_err(|e| e.to_string())?;
+                if prior.requirement_id != row.requirement_id {
+                    return Err("opening strength placement differs".to_owned());
+                }
+                let strength = if let Some(e) = refined.get(row.unit_id.as_str()) {
+                    let e: OpeningToeRefinement =
+                        serde_json::from_value((*e).clone()).map_err(|e| e.to_string())?;
+                    if e.requirement_id != row.requirement_id
+                        || row.headquarters
+                            != (e.scope == OpeningToeRefinementScope::HeadquartersOwnComponent)
+                    {
+                        return Err("opening refinement scope differs".to_owned());
+                    }
+                    if row.headquarters {
+                        PromotedOpeningStrength::HeadquartersOwnComponent(e)
+                    } else {
+                        PromotedOpeningStrength::RefinedCounter(e)
+                    }
+                } else if prior.current_toe_points.is_some() {
+                    if row.headquarters {
+                        return Err("headquarters counter strength is not verified".to_owned());
+                    }
+                    PromotedOpeningStrength::Counter(prior)
+                } else {
+                    PromotedOpeningStrength::Unknown(prior)
+                };
+                let metadata = PromotedOpeningUnitMetadata {
+                    requirement_id: row.requirement_id,
+                    nominal_parent: row
+                        .nominal_parent
+                        .map(UnitDefinitionId::new)
+                        .transpose()
+                        .map_err(|e| e.to_string())?,
+                    active_parent: row.explicit_active_relation.map_or(
+                        PromotedOpeningActiveParent::Unresolved,
+                        PromotedOpeningActiveParent::Explicit,
+                    ),
+                    strength,
+                };
+                registry.units.insert(unit).map_err(|e| e.to_string())?;
+                if registry.metadata.insert(id, metadata).is_some() {
+                    return Err("duplicate promoted opening identity".to_owned());
+                }
+            }
+        }
+        for (id, m) in &registry.metadata {
+            if let PromotedOpeningActiveParent::Explicit(a) = &m.active_parent {
+                let (child, _) = registry.get(id).ok_or("opening registry child absent")?;
+                let parent_id = RuntimeUnitId::new(a.parent.clone()).map_err(|e| e.to_string())?;
+                let (parent, _) = registry
+                    .get(&parent_id)
+                    .ok_or("source explicit active parent not registered")?;
+                if child.side() != parent.side() || child.location() != parent.location() {
+                    return Err("source explicit active relation not co-located".to_owned());
+                }
+            }
+        }
+        for seed in &self.policy.initial_units {
+            if let Some((unit, m)) = registry.get(seed.state().runtime_id())
+                && (unit != seed.state()
+                    || m.strength.counter_points() != Some(u64::from(seed.current_toe_points())))
+            {
+                return Err("promoted unit differs from historical initial seed".to_owned());
+            }
+        }
+        Ok(Some(registry))
+    }
+
+    pub fn opening_unit_registry_summary(
+        &self,
+        side: &str,
+    ) -> Result<Option<OpeningUnitRegistrySummary>, String> {
+        let Some(registry) = self.opening_unit_registry()? else {
+            return Ok(None);
+        };
+        let pool =
+            &self.policy.setup_contract.as_ref().unwrap()["opening_unit_registry"]["by_side"][side];
+        let mut summary = OpeningUnitRegistrySummary {
+            expected_units: pool.as_array().ok_or("unknown side")?.len(),
+            ..Default::default()
+        };
+        for (id, m) in &registry.metadata {
+            let unit = registry.units.get(id).expect("validated registry");
+            if unit.side().as_str() != side {
+                continue;
+            }
+            summary.confirmed_units += 1;
+            match &m.strength {
+                PromotedOpeningStrength::Counter(_)
+                | PromotedOpeningStrength::RefinedCounter(_) => summary.counter_strength += 1,
+                PromotedOpeningStrength::HeadquartersOwnComponent(_) => {
+                    summary.headquarters_own_component += 1
+                }
+                PromotedOpeningStrength::Unknown(_) => summary.unknown_strength += 1,
+            }
+            match &m.active_parent {
+                PromotedOpeningActiveParent::Explicit(_) => summary.explicit_active_relations += 1,
+                PromotedOpeningActiveParent::Unresolved => summary.unresolved_active_relations += 1,
+            }
+            if matches!(
+                unit.location(),
+                UnitLocation::At(LocationNode::HoldingBox(_))
+            ) {
+                summary.holding_box_units += 1;
+            }
+        }
+        summary.legacy_seed_overlap = self
+            .policy
+            .initial_units
+            .iter()
+            .filter(|u| {
+                u.state().side().as_str() == side
+                    && registry.units.get(u.state().runtime_id()).is_some()
+            })
+            .count();
+        Ok(Some(summary))
     }
 
     pub fn confirmed_opening_toe(&self, unit_id: &str) -> Option<ConfirmedOpeningToe> {
@@ -2123,7 +2372,10 @@ impl SessionState {
             .groups()
             .iter()
             .any(|group| group.location_kind() == "holding-box");
-        let authoritative_unit_count = initial_units.len();
+        let opening_unit_registry = self.opening_unit_registry_summary(viewer_side.as_str())?;
+        let authoritative_unit_count = opening_unit_registry
+            .as_ref()
+            .map_or(initial_units.len(), |s| s.confirmed_units);
         let regular_supply_count = initial_supplies
             .iter()
             .filter(|r| r.kind == "regular-supply-unit")
@@ -2528,6 +2780,7 @@ impl SessionState {
                     })
                     .collect()
             }),
+            opening_unit_registry,
             opening_completion: contract.document().get("opening_completion").map(|pool|{
                 let mut row=pool["by_side"][viewer_side.as_str()].clone();
                 row["cargo"]["confirmed"]=serde_json::json!(self.confirmed_no_extra_opening_cargo(viewer_side.as_str()));
@@ -2659,7 +2912,9 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract.document().get("opening_completion").is_some() {
+                if contract.document().get("opening_unit_registry").is_some() {
+                    "cna-local-hotseat-view/v32"
+                } else if contract.document().get("opening_completion").is_some() {
                     "cna-local-hotseat-view/v31"
                 } else if contract
                     .document()
@@ -3761,6 +4016,7 @@ fn validate_session_state(
             return Err("opening completion choice is not ready".to_owned());
         }
     }
+    state.opening_unit_registry()?;
     validate_free_capacity(state, policy)?;
     for (id, record) in &state.records {
         if supplemental_roster(policy, id.as_str()).is_some()
@@ -5363,6 +5619,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("opening_completion") {
         harbor_keys.push("opening_completion");
     }
+    if object.contains_key("opening_unit_registry") {
+        harbor_keys.push("opening_unit_registry");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -5454,6 +5713,7 @@ fn validate_hotseat_setup_contract(
         )
         || !crate::source_setup_contract::valid_unattached_motorisation(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_completion(contract, scenario_id, mode)
+        || !crate::source_setup_contract::valid_opening_unit_registry(contract, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -6800,6 +7060,29 @@ fn validate_hotseat_setup_contract(
                     .is_some()
                 {
                     return Err("duplicate completion requirement".to_owned());
+                }
+            }
+        }
+    }
+    if let Some(pool) = contract.get("opening_unit_registry") {
+        for side in ["axis", "cw"] {
+            let base = contract["opening_toe"]["by_side"][side].as_array().unwrap();
+            let rows: Vec<OpeningUnitRosterRow> =
+                serde_json::from_value(pool["by_side"][side].clone()).map_err(|e| e.to_string())?;
+            if rows.len() != base.len() {
+                return Err("opening registry roster differs".to_owned());
+            }
+            for (row, prior) in rows.iter().zip(base) {
+                let values = expected_policy
+                    .get(&(row.requirement_id.clone(), side.to_owned()))
+                    .ok_or("opening registry placement not verified")?;
+                if prior["unit_id"] != row.unit_id
+                    || prior["requirement_id"] != row.requirement_id
+                    || row.nation != if side == "axis" { "it" } else { "cw" }
+                    || (matches!(row.location_kind, OpeningRegistryLocationKind::HoldingBox)
+                        != values.iter().any(|v| v == "tripoli" || v == "tripolitania"))
+                {
+                    return Err("opening registry identity or location kind differs".to_owned());
                 }
             }
         }
