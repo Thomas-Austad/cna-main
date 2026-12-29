@@ -214,11 +214,13 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     opening_initiative_cases = {"7.11", "60.6"}
     opening_rail_terminal_cases = {"60.7"}
     opening_axis_attachment_cases = {"60.31"}
+    opening_direct_supply_cases = {"32.16", "32.21", "32.24"}
     partially_implemented = (
         clock_cases
         | opening_initiative_cases
         | opening_rail_terminal_cases
         | opening_axis_attachment_cases
+        | opening_direct_supply_cases
         | {"32.11", "32.18", "59.2", "59.65", "60.92"}
     )
     assert {
@@ -302,6 +304,32 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         assert row["review_evidence"] == (
             "docs/evidence/P07-01-axis-fixed-opening-attachments-2026-12-27.md; "
             "docs/evidence/P07-01-legacy-v10-five-axis-attachment-reopen-2026-12-27.md"
+        )
+    for case in opening_direct_supply_cases:
+        row = by_case[case]
+        assert row["owner_or_issue"] == (
+            "P04-22 (#58; direct opening candidate and conditional tariff inspection only)"
+        )
+        assert row["code_path"] == (
+            "runtime/src/opening_supply.rs; "
+            "runtime/src/session_handoff.rs::opening_map_preview"
+        )
+        assert row["tests"] == (
+            "runtime/src/opening_supply.rs::tests; "
+            "runtime/tests/source_bound_session.rs::"
+            "compiled_opening_completion_all_modeled_records_and_source_blockers; "
+            "client/test/openingMapPreview.test.mjs"
+        )
+        assert (
+            row["ruling_or_errata"]
+            == {
+                "32.16": "R-119",
+                "32.21": "R-013; R-121",
+                "32.24": "R-121; 9.28",
+            }[case]
+        )
+        assert row["review_evidence"] == (
+            "docs/evidence/P04-22-opening-direct-supply-affordability-2026-12-29.md"
         )
     assert len(references) == 119
     overlay_cases = {
