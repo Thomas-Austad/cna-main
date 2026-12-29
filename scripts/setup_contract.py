@@ -5555,6 +5555,10 @@ def _derive_hotseat_contract(
         body["opening_logistics"] = _derive_opening_logistics(
             source_document, bundle_manifest, root, body
         )
+    if "opening_logistics" in body:
+        body["opening_capabilities"] = _derive_opening_capabilities(
+            bundle_manifest, root, body
+        )
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
@@ -6761,7 +6765,85 @@ def _derive_opening_logistics(source, bundle, root, body):
     }
 
 
+def _derive_opening_capabilities(bundle, root, body):
+    """Verify exact printed CPA and conservative independent allowance basis."""
+    paths = [
+        "data/oa/it.json",
+        "data/oa/cw.json",
+        "data/tables/unit-characteristics.json",
+        "data/tables/weapon-systems.json",
+        "rules/30-capability-points.md",
+        "rules/10-units-and-state.md",
+        "rules/95-abstract-logistics-and-air.md",
+        "rulings/R-123.md",
+        "rules/40-movement.md",
+    ]
+    files = {p: _verified_bundle_bytes(bundle, root, p, "opening CPA") for p in paths}
+
+    def read(p):
+        return _strict_json_bytes(files[p][0], p)
+
+    units = {
+        u["id"]: u for p in paths[:2] for f in read(p)["formations"] for u in f["units"]
+    }
+    chars = {(r["nation"], r["id_code"]): r for r in read(paths[2])["rows"]}
+    weapons = {r["id"]: r for r in read(paths[3])["rows"]}
+    by_side = {}
+    for side in ("axis", "cw"):
+        refined = {
+            r["unit_id"]: r for r in body["opening_toe_refinements"]["by_side"][side]
+        }
+        rows = []
+        for r in body["opening_toe"]["by_side"][side]:
+            uid = r["unit_id"]
+            unit = units[uid]
+            if unit["id_code"] != r["id_code"]:
+                raise SetupContractError("opening capability OA identity differs")
+            char = chars[(uid.split(":")[1], r["id_code"])]
+            printed = char["cpa"]
+            raw = str(printed)
+            if not re.fullmatch(r"[0-9]+[+*]?", raw):
+                raise SetupContractError("unverified CPA mark")
+            base = int(raw.rstrip("+*"))
+            e = refined.get(uid, r)
+            wp = [weapons[w["weapon_id"]]["cpa"] for w in e["weapon_system_points"]]
+            # Asterisk explicitly fixes the counter's own printed CPA; zero
+            # coastal-defence counters cannot move. Otherwise differing weapon
+            # and chart allowance is not silently reconciled by assuming a min.
+            known = raw.endswith("*") or base == 0 or all(cpa == base for cpa in wp)
+            transport = (
+                1 if base in (8, 10) and char["unit_type"].startswith("Infantry") else 0
+            )
+            rows.append(
+                {
+                    "unit_id": uid,
+                    "printed_cpa": printed,
+                    "base_cpa": base if known else None,
+                    "transport_kind": transport,
+                    "weapon_cpa_disagrees": not known,
+                }
+            )
+        by_side[side] = rows
+    return {
+        "schema_version": 1,
+        "kind": "source-bound-opening-capabilities",
+        "by_side": by_side,
+        "sources": [{"path": p, "sha256": files[p][1]["sha256"]} for p in paths],
+    }
+
+
+def _legacy_hotseat_before_opening_capabilities(current):
+    if "opening_capabilities" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("opening_capabilities")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_opening_logistics(current):
+    current = _legacy_hotseat_before_opening_capabilities(current)
     if "opening_logistics" not in current:
         return current
     old = copy.deepcopy(current)
@@ -6945,6 +7027,9 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    before_capabilities = _legacy_hotseat_before_opening_capabilities(expected)
+    if contract == before_capabilities:
+        return before_capabilities["contract_sha256"]
     before_logistics = _legacy_hotseat_before_opening_logistics(expected)
     if contract == before_logistics:
         return before_logistics["contract_sha256"]
@@ -11168,7 +11253,10 @@ def main(argv: list[str] | None = None) -> int:
             before_registry = _legacy_hotseat_before_opening_unit_registry(computed)
             before_organisation = _legacy_hotseat_before_opening_organisation(computed)
             before_logistics = _legacy_hotseat_before_opening_logistics(computed)
-            if submitted == before_logistics:
+            before_capabilities = _legacy_hotseat_before_opening_capabilities(computed)
+            if submitted == before_capabilities:
+                verified = before_capabilities
+            elif submitted == before_logistics:
                 verified = before_logistics
             elif submitted == before_organisation:
                 verified = before_organisation

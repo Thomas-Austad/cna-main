@@ -4027,3 +4027,20 @@ def test_opening_logistics_actual_predecessor(tmp_path):
         tmp_path, "22eb6991afa9530079916b07f6a55385743deb89"
     )
     assert setup_contract._legacy_hotseat_before_opening_logistics(current) == prior
+
+
+def test_opening_capabilities_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    rows = current["opening_capabilities"]["by_side"]
+    assert [len(rows[s]) for s in ("axis", "cw")] == [217, 68]
+    assert sum(r["base_cpa"] == 0 for r in rows["axis"]) == 8
+    assert any(
+        r["weapon_cpa_disagrees"] and r["base_cpa"] is None for r in rows["axis"]
+    )
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "81f85d45d814c1296470b6a2b410a16afb32334d"
+    )
+    assert setup_contract._legacy_hotseat_before_opening_capabilities(current) == prior

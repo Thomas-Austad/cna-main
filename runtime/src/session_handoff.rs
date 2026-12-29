@@ -1205,6 +1205,8 @@ pub struct LocalHotseatOwnState {
     pub opening_organisation: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opening_logistics: Option<OpeningLogisticsSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opening_capabilities: Option<Value>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -1318,6 +1320,41 @@ pub struct OpeningUnitRegistrySummary {
     pub holding_box_units: usize,
     pub legacy_seed_overlap: usize,
 }
+/// Opening allowance, not a legality or readiness guarantee.  CP above the
+/// allowance earn DP; they are not in themselves forbidden (§6.21).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpeningCapability {
+    pub printed_cpa: Value,
+    pub movement_cpa: Option<u64>,
+    pub nonmovement_cpa: Option<u64>,
+    pub formation_movement_cpa: Option<u64>,
+    pub formation_nonmovement_cpa: Option<u64>,
+    pub flags: u16,
+}
+impl OpeningCapability {
+    pub const UNKNOWN_STRENGTH: u16 = 1;
+    pub const ORGANISATION_UNRESOLVED: u16 = 2;
+    pub const ATTACHED: u16 = 4;
+    pub const HOLDING_BOX: u16 = 8;
+    pub const TRAINING: u16 = 16;
+    pub const CPA_UNRESOLVED: u16 = 32;
+    pub const IMMOBILE: u16 = 64;
+    pub const MOTORISED: u16 = 128;
+    pub const FORMATION_UNRESOLVED: u16 = 256;
+    pub fn readiness_flags(&self) -> u16 {
+        self.flags
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpeningCapabilityPreview {
+    pub allowance: u64,
+    pub hypothetical_cp: u64,
+    pub disorganisation_points: u64,
+    /// Opening projection is never permission to execute an action.
+    pub execution_permitted: bool,
+    pub interrupts_training: bool,
+}
+
 /// Operational opening stock, not a claim that the scenario can Start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpeningAttachedMotorisation {
@@ -2129,6 +2166,231 @@ impl SessionState {
             })
             .count();
         Ok(Some(summary))
+    }
+
+    /// Actual allowance for each confirmed counter.  Own and collective
+    /// allowances are distinct; the latter follows the physical attachment
+    /// tree, never the OA paper hierarchy.
+    pub fn opening_capabilities(
+        &self,
+        side: &str,
+    ) -> Result<Option<BTreeMap<RuntimeUnitId, OpeningCapability>>, String> {
+        let Some(contract) = self.policy.setup_contract.as_ref() else {
+            return Ok(None);
+        };
+        let Some(pool) = contract.get("opening_capabilities") else {
+            return Ok(None);
+        };
+        if !matches!(side, "axis" | "cw") {
+            return Err("invalid capability owner".to_owned());
+        }
+        let reg = self
+            .opening_unit_registry()?
+            .ok_or("opening capabilities require confirmed units")?;
+        let ledger = self
+            .opening_logistics_with_registry(side, &reg)?
+            .ok_or("opening capabilities require typed logistics")?;
+        let mut transport = BTreeMap::<RuntimeUnitId, u64>::new();
+        for a in &ledger.attached {
+            *transport.entry(a.unit.clone()).or_default() += a.transport_points;
+        }
+        let mut result = BTreeMap::new();
+        let mut children = BTreeMap::<RuntimeUnitId, Vec<RuntimeUnitId>>::new();
+        let mut uncertain_parents = BTreeSet::new();
+        for row in pool["by_side"][side].as_array().unwrap() {
+            let id =
+                RuntimeUnitId::new(row["unit_id"].as_str().unwrap()).map_err(|e| e.to_string())?;
+            let Some((unit, m)) = reg.get(&id) else {
+                continue;
+            };
+            let mut flags = 0;
+            if matches!(m.strength, PromotedOpeningStrength::Unknown(_)) {
+                flags |= OpeningCapability::UNKNOWN_STRENGTH;
+            }
+            if !matches!(unit.location(), UnitLocation::At(LocationNode::Hex(_))) {
+                flags |= OpeningCapability::HOLDING_BOX;
+            }
+            if let Some(o) = &m.organisation {
+                if o.formation_in_training {
+                    flags |= OpeningCapability::TRAINING;
+                }
+                if let Some(parent) = &o.attached_to {
+                    children.entry(parent.clone()).or_default().push(id.clone());
+                    flags |= OpeningCapability::ATTACHED;
+                }
+                if !o.physical_attachment_resolved() {
+                    flags |= OpeningCapability::ORGANISATION_UNRESOLVED;
+                    if let OpeningPaperAssignment::Assigned(parent) = &o.assigned_to {
+                        uncertain_parents.insert(
+                            RuntimeUnitId::new(parent.as_str()).map_err(|e| e.to_string())?,
+                        );
+                    }
+                }
+            } else {
+                flags |= OpeningCapability::ORGANISATION_UNRESOLVED;
+            }
+            let base = row["base_cpa"].as_u64();
+            let (movement, nonmovement) = if base == Some(0) {
+                flags |= OpeningCapability::IMMOBILE;
+                (None, Some(10))
+            } else if let Some(base) = base {
+                let points = transport.get(&id).copied().unwrap_or(0);
+                let is_motorised = row["transport_kind"] == 1
+                    && points > 0
+                    && m.strength.counter_points() == Some(points);
+                if is_motorised {
+                    flags |= OpeningCapability::MOTORISED;
+                    (Some(20), Some(20))
+                } else {
+                    (Some(base), Some(base))
+                }
+            } else {
+                flags |= OpeningCapability::CPA_UNRESOLVED;
+                (None, None)
+            };
+            result.insert(
+                id,
+                OpeningCapability {
+                    printed_cpa: row["printed_cpa"].clone(),
+                    movement_cpa: movement,
+                    nonmovement_cpa: nonmovement,
+                    formation_movement_cpa: None,
+                    formation_nonmovement_cpa: None,
+                    flags,
+                },
+            );
+        }
+        fn solve(
+            id: &RuntimeUnitId,
+            rows: &mut BTreeMap<RuntimeUnitId, OpeningCapability>,
+            children: &BTreeMap<RuntimeUnitId, Vec<RuntimeUnitId>>,
+            uncertain: &BTreeSet<RuntimeUnitId>,
+            visiting: &mut BTreeSet<RuntimeUnitId>,
+            done: &mut BTreeSet<RuntimeUnitId>,
+        ) -> Result<(), String> {
+            if done.contains(id) {
+                return Ok(());
+            }
+            if !visiting.insert(id.clone()) {
+                return Err("physical attachment cycle".to_owned());
+            }
+            let row = rows
+                .get(id)
+                .ok_or("physical attachment outside owner registry")?;
+            let mut movement = row.movement_cpa;
+            let mut nonmovement = row.nonmovement_cpa;
+            let mut blocked = row.flags
+                & (OpeningCapability::ORGANISATION_UNRESOLVED
+                    | OpeningCapability::UNKNOWN_STRENGTH
+                    | OpeningCapability::HOLDING_BOX
+                    | OpeningCapability::CPA_UNRESOLVED)
+                != 0
+                || uncertain.contains(id);
+            let mut training = row.flags & OpeningCapability::TRAINING != 0;
+            if let Some(kids) = children.get(id) {
+                for child in kids {
+                    solve(child, rows, children, uncertain, visiting, done)?;
+                    let c = &rows[child];
+                    blocked |= c.flags & OpeningCapability::FORMATION_UNRESOLVED != 0;
+                    training |= c.flags & OpeningCapability::TRAINING != 0;
+                    movement = movement
+                        .zip(c.formation_movement_cpa)
+                        .map(|(a, b)| a.min(b));
+                    nonmovement = nonmovement
+                        .zip(c.formation_nonmovement_cpa)
+                        .map(|(a, b)| a.min(b));
+                }
+            }
+            let row = rows.get_mut(id).unwrap();
+            if blocked {
+                row.flags |= OpeningCapability::FORMATION_UNRESOLVED;
+            } else {
+                row.formation_movement_cpa = movement;
+                row.formation_nonmovement_cpa = nonmovement;
+            }
+            if training {
+                row.flags |= OpeningCapability::TRAINING;
+            }
+            visiting.remove(id);
+            done.insert(id.clone());
+            Ok(())
+        }
+        let mut visiting = BTreeSet::new();
+        let mut done = BTreeSet::new();
+        let ids = result.keys().cloned().collect::<Vec<_>>();
+        for id in ids {
+            solve(
+                &id,
+                &mut result,
+                &children,
+                &uncertain_parents,
+                &mut visiting,
+                &mut done,
+            )?;
+        }
+        Ok(Some(result))
+    }
+
+    /// A conservative arithmetic preview of a caller-supplied CP expenditure.
+    /// No action cost or legal target is invented. The opening phase has
+    /// spent no CP and cannot execute this preview.
+    pub fn preview_opening_capability(
+        &self,
+        side: &str,
+        id: &RuntimeUnitId,
+        movement: bool,
+        hypothetical_cp: u64,
+    ) -> Result<OpeningCapabilityPreview, String> {
+        if self.started {
+            return Err("opening preview is not an active stage budget".to_owned());
+        }
+        let rows = self
+            .opening_capabilities(side)?
+            .ok_or("opening capabilities not enabled")?;
+        let c = rows.get(id).ok_or("counter not confirmed by owner")?;
+        if c.flags & (OpeningCapability::ATTACHED | OpeningCapability::FORMATION_UNRESOLVED) != 0 {
+            return Err("counter/formation capability not independently resolved".to_owned());
+        }
+        let allowance = if movement {
+            c.formation_movement_cpa
+        } else {
+            c.formation_nonmovement_cpa
+        }
+        .ok_or("requested allowance unavailable")?;
+        Ok(OpeningCapabilityPreview {
+            allowance,
+            hypothetical_cp,
+            disorganisation_points: hypothetical_cp.saturating_sub(allowance),
+            execution_permitted: false,
+            interrupts_training: hypothetical_cp > 0 && c.flags & OpeningCapability::TRAINING != 0,
+        })
+    }
+
+    fn opening_capability_view(&self, side: &str) -> Result<Option<Value>, String> {
+        let Some(rows) = self.opening_capabilities(side)? else {
+            return Ok(None);
+        };
+        let contract = self.policy.setup_contract.as_ref().unwrap();
+        Ok(Some(Value::Array(
+            contract["opening_capabilities"]["by_side"][side]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| {
+                    let id = RuntimeUnitId::new(r["unit_id"].as_str().unwrap()).unwrap();
+                    rows.get(&id).map_or(Value::Null, |c| {
+                        serde_json::json!([
+                            c.printed_cpa,
+                            c.movement_cpa,
+                            c.nonmovement_cpa,
+                            c.formation_movement_cpa,
+                            c.formation_nonmovement_cpa,
+                            c.flags
+                        ])
+                    })
+                })
+                .collect(),
+        )))
     }
 
     /// Reconstruct the typed ledger from durable placement/allocation records.
@@ -3340,6 +3602,7 @@ impl SessionState {
             }),
             opening_organisation:self.opening_organisation_view(viewer_side.as_str())?,
             opening_logistics:self.opening_logistics_ledger(viewer_side.as_str())?.map(|l|l.summary()),
+            opening_capabilities:self.opening_capability_view(viewer_side.as_str())?,
             opening_unit_registry,
             opening_completion: contract.document().get("opening_completion").map(|pool|{
                 let mut row=pool["by_side"][viewer_side.as_str()].clone();
@@ -3472,7 +3735,9 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract.document().get("opening_logistics").is_some() {
+                if contract.document().get("opening_capabilities").is_some() {
+                    "cna-local-hotseat-view/v35"
+                } else if contract.document().get("opening_logistics").is_some() {
                     "cna-local-hotseat-view/v34"
                 } else if contract.document().get("opening_organisation").is_some() {
                     "cna-local-hotseat-view/v33"
@@ -6205,6 +6470,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("opening_logistics") {
         harbor_keys.push("opening_logistics");
     }
+    if object.contains_key("opening_capabilities") {
+        harbor_keys.push("opening_capabilities");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -6299,6 +6567,7 @@ fn validate_hotseat_setup_contract(
         || !crate::source_setup_contract::valid_opening_unit_registry(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_organisation(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_logistics(contract, scenario_id, mode)
+        || !crate::source_setup_contract::valid_opening_capabilities(contract, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
