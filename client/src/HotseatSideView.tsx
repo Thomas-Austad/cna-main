@@ -1,4 +1,4 @@
-import {parseOpeningMapPreview,type OpeningMapPreview} from "./opening-map-preview";
+import {parseOpeningMapPreview,type OpeningMapPreview,type StackReport} from "./opening-map-preview";
 import { useRef, useState, type ChangeEvent, type Dispatch, type SetStateAction } from "react";
 import {
   MAX_HOTSEAT_VIEW_BYTES,
@@ -53,6 +53,14 @@ declare global {
 
 function printedCell(cell: { kind: "numeric" | "printed" | "blank"; value?: number | string }) {
   return cell.kind === "blank" ? "—" : String(cell.value);
+}
+
+function OwnStack({stack,label}:{stack:StackReport;label:string}){
+  return <section aria-label={label}><h5>{label}</h5><p>Own stacking points {stack.sp_lower===stack.sp_upper?stack.sp_lower:stack.sp_lower+"–"+stack.sp_upper} / {stack.terrain_ceiling??"no land ceiling"}; {stack.status}. {stack.confirmed_counters} confirmed counters, {stack.counted_roots} independent roots, {stack.attached_counters} attached counters counted through their parents.</p>
+    <p>{stack.discretionary_counters} discretionary counters; {stack.unknown_roots} SP bounds unresolved. Possible tiny-company markers {stack.possible_tiny} / {stack.tiny_ceiling??"no city limit"} ({stack.tiny_status}).</p>
+    <p>{stack.unattached_motorisation_points} unattached motorisation points; actual road-space occupancy unknown (road limit {stack.road_space_limit} SP). No opponent units or movement legality inferred.</p>
+    <details><summary>Own stack contributions</summary><ul>{stack.roots.map(r=><li key={r.unit_id}>{r.unit_id}: {r.sp_lower===r.sp_upper?r.sp_lower:r.sp_lower+"–"+r.sp_upper} SP ({r.reason}){r.quota?"; shell slots "+r.quota.matched_lower+"–"+r.quota.matched_upper+" / "+r.quota.slots:""}</li>)}</ul></details>
+  </section>;
 }
 
 export function HotseatSideView() {
@@ -815,9 +823,9 @@ export function HotseatSideView() {
                         {nearbyError&&<p role="alert">{nearbyError}</p>}
                         {nearby&&nearby.unit_id===capabilityUnit&&nearby.viewer_side===snapshot.viewer_side&&"session_binding" in snapshot&&nearby.session_binding.snapshot_digest===snapshot.session_binding?.snapshot_digest&&<div>
                           <p>Origin {nearby.origin.id}, {nearby.origin.terrain}; mode {nearby.mode}; route mode {nearby.route_mode}; movement allowance {nearby.movement_allowance??"unresolved"}.</p>
-                          <label>Nearby hex <select aria-label="Nearby hex" value={nearbyTarget} onChange={e=>setNearbyTarget(e.target.value)}><option value="">Select adjacent hex</option>{nearby.neighbors.map(r=><option key={r.destination.id} value={r.destination.id}>{r.direction} · {r.destination.id} · {r.destination.terrain}</option>)}</select></label>
+                          <OwnStack stack={nearby.origin_stack} label="Own origin stack"/><p>{nearby.holding_box_counters} owner region-box counters omitted from map stacking.</p><label>Nearby hex <select aria-label="Nearby hex" value={nearbyTarget} onChange={e=>setNearbyTarget(e.target.value)}><option value="">Select adjacent hex</option>{nearby.neighbors.map(r=><option key={r.destination.id} value={r.destination.id}>{r.direction} · {r.destination.id} · {r.destination.terrain}</option>)}</select></label>
                           {nearby.neighbors.filter(r=>r.destination.id===nearbyTarget).map(r=><div aria-label="Selected nearby hex" key={r.destination.id}><p>{r.destination.id} · {r.direction} · {r.destination.terrain}{r.seam?" · sheet seam":""}; elevation {r.elevation}{r.higher_hex?" (higher: "+r.higher_hex+")":""}.</p><p>Source edge: {r.features.join(", ")||"no recorded feature"}.</p><p>Terrain-only CP: {r.base_terrain_cp??"conditional or unresolved"} ({r.cost_status}). Not executable.</p>
-                          <table aria-label="Hypothetical crossing options"><thead><tr><th>Route</th><th>Normal weather</th><th>Rainstorm</th></tr></thead><tbody>{r.route_options.map(opt=><tr key={opt.route}><td>{opt.route}</td>{[opt.normal,opt.rainstorm].map((c,i)=><td key={i}>{c.status==="hypothetical"?String(c.cp_quarters! / 4)+" CP (conditional)":c.status+" — "+c.reason}</td>)}</tr>)}</tbody></table>
+                          <OwnStack stack={r.own_stack} label="Own destination stack"/><table aria-label="Hypothetical crossing options"><thead><tr><th>Route</th><th>Normal weather</th><th>Rainstorm</th></tr></thead><tbody>{r.route_options.map(opt=><tr key={opt.route}><td>{opt.route}</td>{[opt.normal,opt.rainstorm].map((c,i)=><td key={i}>{c.status==="hypothetical"?String(c.cp_quarters! / 4)+" CP (conditional)":c.status+" — "+c.reason}</td>)}</tr>)}</tbody></table>
                           <p>Hypothetical costs assume the named weather on both hexes and no other movement charges or prohibitions. Sandstorm is not evaluated. Not executable.</p></div>)}
                         </div>}
                       </div></div>}

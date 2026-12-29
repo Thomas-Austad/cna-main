@@ -16280,6 +16280,65 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
             fs::write(target, bytes).unwrap();
         }
     }
+    let axis_stacks = store
+        .store()
+        .state()
+        .opening_stack_snapshot("axis")
+        .unwrap();
+    let cw_stacks = store.store().state().opening_stack_snapshot("cw").unwrap();
+    assert_eq!(axis_stacks.holding_box_counters, 23);
+    assert_eq!(cw_stacks.holding_box_counters, 0);
+    assert_eq!(
+        axis_stacks
+            .occupied
+            .values()
+            .map(|r| r.confirmed_counters)
+            .sum::<u32>(),
+        194
+    );
+    assert_eq!(
+        cw_stacks
+            .occupied
+            .values()
+            .map(|r| r.confirmed_counters)
+            .sum::<u32>(),
+        68
+    );
+    for stacks in [&axis_stacks, &cw_stacks] {
+        for r in stacks.occupied.values() {
+            assert_eq!(r.counted_roots + r.attached_counters, r.confirmed_counters);
+            assert_eq!(r.sp_lower, r.roots.iter().map(|c| c.sp_lower).sum::<u32>());
+            assert_eq!(r.sp_upper, r.roots.iter().map(|c| c.sp_upper).sum::<u32>());
+            assert!(r.forced_exception_ceiling.is_none());
+            assert_ne!(r.status, "discretionary-over-ceiling");
+        }
+    }
+    let cairo = &cw_stacks.occupied[&HexId::new("E1730").unwrap()];
+    assert_eq!(
+        (
+            cairo.sp_lower,
+            cairo.sp_upper,
+            cairo.terrain_ceiling,
+            cairo.discretionary_counters
+        ),
+        (4, 4, Some(8), 4)
+    );
+    let french_stack = &cw_stacks.occupied[&HexId::new("C3926").unwrap()];
+    assert_eq!((french_stack.sp_lower, french_stack.sp_upper), (0, 0));
+    assert!(
+        axis_stacks
+            .occupied
+            .values()
+            .any(|r| r.status == "terrain-bound-unresolved")
+    );
+    if let Some(path) = std::env::var_os("CNA_OPENING_STACK_AUDIT_FILE") {
+        fs::write(
+            path,
+            serde_json::to_vec(&json!({"axis":axis_stacks.occupied,"cw":cw_stacks.occupied}))
+                .unwrap(),
+        )
+        .unwrap();
+    }
     use cna_runtime::map_geometry::{Direction, PreviewMode};
     let french = RuntimeUnitId::new("unit:cw:1-fr-mtr-marine").unwrap();
     let scots = RuntimeUnitId::new("unit:cw:2-sctgds").unwrap();
@@ -16293,6 +16352,10 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
     assert_eq!(geo.mode, PreviewMode::Motorised);
     assert_eq!(geo.movement_allowance, Some(20));
     assert_eq!(geo.neighbors.len(), 6);
+    assert_eq!(geo.origin_stack.confirmed_counters, 1);
+    assert_eq!(geo.origin_stack.sp_upper, 0);
+    assert!(geo.neighbors.iter().all(|r| r.own_stack.is_some()));
+
     assert!(!geo.execution_permitted);
     let target = HexId::new("C3925").unwrap();
     let one = store

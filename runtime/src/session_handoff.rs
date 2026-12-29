@@ -2336,6 +2336,38 @@ impl SessionState {
     /// spent no CP and cannot execute this preview.
     /// Read-only source geography from one confirmed, physically independent
     /// on-map counter. No opponent state, total crossing cost or move authority.
+    pub fn opening_stack_snapshot(
+        &self,
+        side: &str,
+    ) -> Result<crate::opening_stacking::OpeningStackSnapshot, String> {
+        if self.started || !matches!(side, "axis" | "cw") {
+            return Err("opening owner required".to_owned());
+        }
+        let identity = self.policy.bundle_identity().map_err(|e| e.to_string())?;
+        if identity.source_commit() != "c8769224721feb252cef530a2099cb44efbd6f28"
+            || identity.source_tree() != "56bfb4f6a5a89e1452e89a640347029765749c4a"
+        {
+            return Err("unverified stacking source bundle".to_owned());
+        }
+        let reg = self
+            .opening_unit_registry()?
+            .ok_or("source registry absent")?;
+        let ledger = self
+            .opening_logistics_with_registry(side, &reg)?
+            .ok_or("source ledger absent")?;
+        let graph = crate::map_geometry::MapGraph::load_checkout()?;
+        crate::opening_stacking::derive_opening_stacks(
+            side,
+            self.policy
+                .setup_contract
+                .as_ref()
+                .ok_or("source setup absent")?,
+            &reg,
+            &ledger,
+            &graph,
+        )
+    }
+
     pub fn opening_map_preview(
         &self,
         side: &str,
@@ -2422,8 +2454,19 @@ impl SessionState {
                         .sum::<u64>()
                         == n
             });
-        let neighbors =
+        let mut neighbors =
             graph.nearby_with_context(origin, target, mode, partial, immobile, verified_medium)?;
+        let stacks = crate::opening_stacking::derive_opening_stacks(
+            side,
+            self.policy.setup_contract.as_ref().unwrap(),
+            &reg,
+            &ledger,
+            &graph,
+        )?;
+        for n in &mut neighbors {
+            n.own_stack = Some(stacks.report(&graph, &n.destination.id)?);
+        }
+        let origin_stack = stacks.report(&graph, origin)?;
         let route_mode = if immobile {
             "immobile"
         } else if partial {
@@ -2436,13 +2479,15 @@ impl SessionState {
             }
         };
         Ok(OpeningMapPreview {
-            schema: "cna-opening-map-preview/v2",
+            schema: "cna-opening-map-preview/v3",
             viewer_side: side.to_owned(),
             unit_id: id.as_str().to_owned(),
             origin: graph.hex(origin).ok_or("source origin absent")?.clone(),
             mode,
             movement_allowance: cap.formation_movement_cpa,
             route_mode,
+            origin_stack,
+            holding_box_counters: stacks.holding_box_counters,
             capability_flags: cap.flags,
             neighbors,
             execution_permitted: false,

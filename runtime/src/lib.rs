@@ -9,6 +9,7 @@ pub mod cumulative_placement;
 pub mod formation_validation;
 pub mod inventory_transfer;
 pub mod map_geometry;
+pub mod opening_stacking;
 pub mod phase_command;
 pub mod schedule_application;
 pub mod session_handoff;

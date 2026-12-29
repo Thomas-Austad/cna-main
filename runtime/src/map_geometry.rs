@@ -245,6 +245,8 @@ pub struct NearbyHex {
     pub base_terrain_cp: Option<f64>,
     pub cost_status: &'static str,
     pub route_options: Vec<RouteOption>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_stack: Option<crate::opening_stacking::OpeningStackReport>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -258,6 +260,7 @@ pub struct MapGraph {
     edges: BTreeMap<HexId, BTreeMap<Direction, MapEdge>>,
     boundaries: Vec<MapBoundary>,
     terrain_table: BTreeMap<(String, String), Value>,
+    stack_ceilings: BTreeMap<String, u32>,
     constructed_rail: BTreeSet<HexId>,
 }
 fn parse_id(id: &HexId) -> Result<(char, i32, i32), String> {
@@ -272,7 +275,7 @@ fn parse_id(id: &HexId) -> Result<(char, i32, i32), String> {
         s[3..5].parse().unwrap(),
     ))
 }
-fn source_bytes(root: &Path, path: &str, expected: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn source_bytes(root: &Path, path: &str, expected: &str) -> Result<Vec<u8>, String> {
     let p = root.join(path);
     let m = std::fs::symlink_metadata(&p).map_err(|e| e.to_string())?;
     if !m.is_file() || m.file_type().is_symlink() {
@@ -323,11 +326,24 @@ impl MapGraph {
                 )
             })
             .collect();
+        let stack_ceilings = table["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["kind"] == "hex")
+            .filter_map(|r| {
+                Some((
+                    r["terrain"].as_str()?.to_owned(),
+                    r["stacking"].as_u64()? as u32,
+                ))
+            })
+            .collect();
         let mut graph = Self {
             hexes: BTreeMap::new(),
             edges: BTreeMap::new(),
             boundaries: Vec::new(),
             terrain_table,
+            stack_ceilings,
             constructed_rail: BTreeSet::new(),
         };
         for n in nodes {
@@ -497,6 +513,10 @@ impl MapGraph {
     }
     pub fn hex(&self, id: &HexId) -> Option<&MapHex> {
         self.hexes.get(id)
+    }
+    pub fn stack_ceiling(&self, id: &HexId) -> Option<u32> {
+        let terrain = serde_json::to_value(self.hex(id)?.terrain).ok()?;
+        self.stack_ceilings.get(terrain.as_str()?).copied()
     }
     pub fn boundaries(&self) -> &[MapBoundary] {
         &self.boundaries
@@ -862,6 +882,7 @@ impl MapGraph {
                 base_terrain_cp: base,
                 cost_status: status,
                 route_options,
+                own_stack: None,
             });
         }
         Ok(out)
@@ -877,6 +898,8 @@ pub struct OpeningMapPreview {
     pub mode: PreviewMode,
     pub movement_allowance: Option<u64>,
     pub route_mode: &'static str,
+    pub origin_stack: crate::opening_stacking::OpeningStackReport,
+    pub holding_box_counters: u32,
     pub capability_flags: u16,
     pub neighbors: Vec<NearbyHex>,
     pub execution_permitted: bool,
