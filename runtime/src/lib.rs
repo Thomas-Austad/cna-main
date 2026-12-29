@@ -11,6 +11,7 @@ pub mod inventory_transfer;
 pub mod map_geometry;
 pub mod opening_stacking;
 pub mod opening_supply;
+pub mod opening_supply_trace;
 pub mod phase_command;
 pub mod schedule_application;
 pub mod session_handoff;

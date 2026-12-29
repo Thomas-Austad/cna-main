@@ -2510,8 +2510,28 @@ impl SessionState {
         let origin_supply = crate::opening_supply::DirectOpeningSupply::at(&ledger, origin);
         let origin_affordability =
             crate::opening_supply::DirectOpeningAffordability::inspect(&origin_supply, &tariff);
+        let supply_trace = crate::opening_supply_trace::derive_supply_trace(
+            crate::opening_supply_trace::SupplyTraceContext {
+                graph: &graph,
+                ledger: &ledger,
+                origin,
+                allowance: cap.formation_movement_cpa,
+                tariff: &tariff,
+                has_children,
+                immobile,
+                unknown_strength: cap.flags & OpeningCapability::UNKNOWN_STRENGTH != 0,
+                foot_infantry_type: source["transport_kind"] == 1,
+                current_points: meta.strength.counter_points(),
+                actual_transport: ledger
+                    .attached
+                    .iter()
+                    .filter(|a| &a.unit == id)
+                    .map(|a| a.transport_points)
+                    .sum(),
+            },
+        );
         Ok(OpeningMapPreview {
-            schema: "cna-opening-map-preview/v5",
+            schema: "cna-opening-map-preview/v6",
             viewer_side: side.to_owned(),
             unit_id: id.as_str().to_owned(),
             origin: graph.hex(origin).ok_or("source origin absent")?.clone(),
@@ -2521,6 +2541,7 @@ impl SessionState {
             origin_stack,
             origin_supply,
             origin_affordability,
+            supply_trace,
             supply_tariff: tariff,
             holding_box_counters: stacks.holding_box_counters,
             capability_flags: cap.flags,

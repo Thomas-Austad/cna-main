@@ -16389,6 +16389,35 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         .opening_map_preview("cw", &french, None)
         .unwrap();
     assert_eq!(geo.origin.id.as_str(), "C3926");
+    assert_eq!(geo.supply_trace.trace_mode, "medium-truck");
+    assert_eq!(geo.supply_trace.budget_cp_quarters, Some(40));
+    assert!(!geo.supply_trace.trace_verified);
+    let cairo_unit = RuntimeUnitId::new("unit:cw:1-ches").unwrap();
+    let cairo_trace = store
+        .store()
+        .state()
+        .opening_map_preview("cw", &cairo_unit, None)
+        .unwrap();
+    assert_eq!(cairo_trace.supply_trace.trace_mode, "foot-infantry");
+    assert!(
+        cairo_trace
+            .supply_trace
+            .normal
+            .candidates
+            .iter()
+            .any(|c| c.stock.hex_id.as_str() == "E1830"
+                && c.unit_to_dump.cp_quarters == 4
+                && c.dump_to_unit.cp_quarters == 4)
+    );
+    assert!(
+        cairo_trace
+            .supply_trace
+            .normal
+            .candidates
+            .iter()
+            .all(|c| c.stock.hex_id.as_str() != "E1730" && !c.stock.regular.is_empty())
+    );
+
     assert_eq!(geo.mode, PreviewMode::Motorised);
     assert_eq!(geo.movement_allowance, Some(20));
     assert_eq!(geo.neighbors.len(), 6);

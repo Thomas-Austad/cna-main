@@ -1,5 +1,19 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-29 (P04-22/#58 conditional supply range)
+
+- Baseline `d4a4c1fd69616f1bd9743c3b6444c08c4fc7f901`; exact hosted CI passed.
+  V6 nearby owner inspection derives bounded, source-costed routes to
+  actual own off-origin real stock. Each direction must fit the exact
+  half-CPA budget independently; no hidden control or traced supply claim.
+- Exact V2 full modeled fixture (226.54s), source boundary test, format,
+  clippy, 27 client tests/build, 13 bridge, 44 guards/audit and 4 table
+  checks passed. Actual browser Cairo/11-Hus/Axis HQ, wrong-owner and
+  stale rejection, four unchanged ordinary views and 40 unchanged save files.
+  [Evidence](../evidence/P04-22-opening-supply-range-2026-12-29.md).
+- #58 remains open. Actual route eligibility/payment, phase integration,
+  and Start remain blocked; exact hosted CI required. Rule register unchanged.
+
 ## Current checkpoint — 2026-12-29 (P04-22/#58 direct abstract supply)
 
 - Baseline `2f62649206802a847619420b47365d2d3d1b9716`; both hosted jobs passed.

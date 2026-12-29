@@ -1,4 +1,4 @@
-//! Source-pinned static map graph. No pathfinding, occupancy or movement order.
+//! Source-pinned static map graph and conditional geometry paths; no occupancy or movement order.
 use cna_clock::entities::HexId;
 use cna_clock::event_log::canonical_state_hash;
 use serde::{Deserialize, Serialize};
@@ -231,6 +231,22 @@ pub struct RouteOption {
     pub route: RouteKind,
     pub normal: CrossingCost,
     pub rainstorm: CrossingCost,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SupplyTraceStep {
+    pub from: HexId,
+    pub to: HexId,
+    pub direction: Direction,
+    pub features: BTreeSet<Feature>,
+    pub seam: bool,
+    pub route: RouteKind,
+    pub cp_quarters: u32,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SupplyTracePath {
+    pub cp_quarters: u32,
+    pub steps: Vec<SupplyTraceStep>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -836,6 +852,117 @@ impl MapGraph {
         }
         CrossingCost::hypothetical(cost)
     }
+    /// Bounded Dijkstra through only positive, source-resolved land edges.
+    /// Reverse search evaluates actual reversed crossings, not reversed costs.
+    pub(crate) fn supply_paths(
+        &self,
+        start: &HexId,
+        mode: PreviewMode,
+        rain: bool,
+        budget: u32,
+        reverse: bool,
+    ) -> BTreeMap<HexId, SupplyTracePath> {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        let mut best = BTreeMap::new();
+        let mut pending = BinaryHeap::new();
+        if self.hex(start).is_none_or(|h| h.terrain == Terrain::Sea)
+            || mode == PreviewMode::Unresolved
+            || budget == 0
+            || budget > 200
+        {
+            return best;
+        }
+        best.insert(
+            start.clone(),
+            SupplyTracePath {
+                cp_quarters: 0,
+                steps: vec![],
+            },
+        );
+        pending.push(Reverse((0u32, start.clone())));
+        while let Some(Reverse((cost, node))) = pending.pop() {
+            if best[&node].cp_quarters != cost {
+                continue;
+            }
+            let prefix = best[&node].steps.clone();
+            for edge in self.edges.get(&node).into_iter().flat_map(|m| m.values()) {
+                let next = &edge.destination;
+                let (from, to, e) = if reverse {
+                    (
+                        next,
+                        &node,
+                        self.edge(next, &node).expect("symmetric geometry"),
+                    )
+                } else {
+                    (&node, next, edge)
+                };
+                let (a, b) = (self.hex(from).unwrap(), self.hex(to).unwrap());
+                let elevation = match &e.higher_hex {
+                    Some(up) if up == to => Elevation::Up,
+                    Some(_) => Elevation::Down,
+                    None => Elevation::None,
+                };
+                let mut cheapest = None;
+                for route in [RouteKind::OffRoute, RouteKind::Road, RouteKind::Track] {
+                    if !Self::has_route(e, route) {
+                        continue;
+                    }
+                    let c = self.crossing_cost(
+                        a,
+                        b,
+                        e,
+                        elevation,
+                        mode,
+                        false,
+                        false,
+                        mode == PreviewMode::Motorised,
+                        route,
+                        rain,
+                    );
+                    if c.status == CrossingStatus::Hypothetical
+                        && let Some(n) = c.cp_quarters
+                        && n > 0
+                        && cheapest.is_none_or(|(old, _)| n < old)
+                    {
+                        cheapest = Some((n, route));
+                    }
+                }
+                let Some((n, route)) = cheapest else {
+                    continue;
+                };
+                let total = cost + n;
+                if total > budget || best.get(next).is_some_and(|old| old.cp_quarters <= total) {
+                    continue;
+                }
+                let step = SupplyTraceStep {
+                    from: from.clone(),
+                    to: to.clone(),
+                    direction: e.direction,
+                    features: e.features.clone(),
+                    seam: e.seam,
+                    route,
+                    cp_quarters: n,
+                };
+                let mut steps = prefix.clone();
+                if reverse {
+                    steps.insert(0, step);
+                } else {
+                    steps.push(step);
+                }
+                best.insert(
+                    next.clone(),
+                    SupplyTracePath {
+                        cp_quarters: total,
+                        steps,
+                    },
+                );
+                pending.push(Reverse((total, next.clone())));
+            }
+        }
+        best
+    }
+
     pub fn nearby(
         &self,
         a: &HexId,
@@ -949,6 +1076,7 @@ pub struct OpeningMapPreview {
     pub origin_supply: crate::opening_supply::DirectOpeningSupply,
     pub supply_tariff: crate::opening_supply::AbstractOpeningTariff,
     pub origin_affordability: crate::opening_supply::DirectOpeningAffordability,
+    pub supply_trace: crate::opening_supply_trace::OpeningSupplyTrace,
     pub holding_box_counters: u32,
     pub capability_flags: u16,
     pub neighbors: Vec<NearbyHex>,
@@ -960,6 +1088,46 @@ mod tests {
     use super::*;
     fn id(s: &str) -> HexId {
         HexId::new(s).unwrap()
+    }
+    #[test]
+    fn supply_path_exact_boundaries_and_directions() {
+        let g = MapGraph::load_checkout().unwrap();
+        for reverse in [false, true] {
+            let paths = g.supply_paths(&id("C3926"), PreviewMode::Motorised, false, 8, reverse);
+            let p = &paths[&id("C3925")];
+            assert_eq!(p.cp_quarters, 8);
+            assert_eq!(p.steps.len(), 1);
+            assert_eq!(
+                p.steps[0].from,
+                if reverse { id("C3925") } else { id("C3926") }
+            );
+            assert_eq!(
+                p.steps[0].to,
+                if reverse { id("C3926") } else { id("C3925") }
+            );
+            assert!(
+                !g.supply_paths(&id("C3926"), PreviewMode::Motorised, false, 7, reverse)
+                    .contains_key(&id("C3925"))
+            );
+            let p = g.supply_paths(&id("E1730"), PreviewMode::Foot, false, 4, reverse);
+            assert_eq!(p[&id("E1830")].cp_quarters, 4);
+            assert!(
+                !g.supply_paths(&id("E1730"), PreviewMode::Foot, false, 3, reverse)
+                    .contains_key(&id("E1830"))
+            );
+            assert!(!p.contains_key(&id("E1829")));
+            for path in paths.values() {
+                assert_eq!(
+                    path.cp_quarters,
+                    path.steps.iter().map(|s| s.cp_quarters).sum::<u32>()
+                );
+                assert!(path.steps.iter().all(|s| s.route != RouteKind::Railroad));
+            }
+        }
+        assert!(
+            g.supply_paths(&id("C3926"), PreviewMode::Unresolved, false, 8, false)
+                .is_empty()
+        );
     }
     #[test]
     fn source_graph_oracle_and_direction() {
