@@ -5551,6 +5551,10 @@ def _derive_hotseat_contract(
         body["opening_organisation"] = _derive_opening_organisation(
             source_document, bundle_manifest, root, body
         )
+    if "opening_organisation" in body:
+        body["opening_logistics"] = _derive_opening_logistics(
+            source_document, bundle_manifest, root, body
+        )
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
@@ -6617,7 +6621,158 @@ def _derive_opening_organisation(source, bundle, root, body):
     }
 
 
+def _derive_opening_logistics(source, bundle, root, body):
+    """Source-bound fixed partial stock and conservation ceilings for the typed ledger."""
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/map/places.json",
+        "data/oa/cw.json",
+        "data/tables/unit-characteristics.json",
+        "data/tables/weapon-systems.json",
+        "rules/95-abstract-logistics-and-air.md",
+        "rules/scenarios/00-reading-scenarios.md",
+        "rulings/R-123.md",
+    ]
+    verified = {
+        p: _verified_bundle_bytes(bundle, root, p, "opening logistics") for p in paths
+    }
+    places = {
+        p["id"]: p
+        for p in _strict_json_bytes(verified[paths[1]][0], paths[1])["places"]
+    }
+    row = source["abstractions"]["air_and_logistics"]["replaces"]["axis"]["supply"][3]
+    if (
+        row
+        != {
+            "placement": {"place": "derna"},
+            "kind": "supply-unit",
+            "count": 1,
+            "fuel": 10,
+            "notes": ["Ammo printed as a dash."],
+        }
+        or places["derna"]["hex"] != "B5925"
+    ):
+        raise SetupContractError("opening partial supply source differs")
+
+    def read(path):
+        return _strict_json_bytes(verified[path][0], path)
+
+    oa = {u["id"]: u for f in read("data/oa/cw.json")["formations"] for u in f["units"]}
+    chars = {
+        r["id_code"]: r
+        for r in read("data/tables/unit-characteristics.json")["rows"]
+        if r["nation"] == "cw"
+    }
+    weapons = read("data/tables/weapon-systems.json")
+    weapon_rows = {r["id"]: r for r in weapons["rows"]}
+    split_recipients = {
+        r["unit_id"]: r
+        for split in body["first_line_truck_splits"]["allocations"]
+        for r in split["recipients"]
+    }
+    transport = {}
+    for uid, code, cpa, toe, weapon_id in [
+        ("unit:cw:2-sctgds", "p", 10, 6, None),
+        ("unit:cw:1-rnf", "u", 8, 3, None),
+        ("unit:cw:31-fld", "x", 20, 6, "weapon:cw:18-pounder-gun"),
+        ("unit:cw:3-rha", "aa", 15, 6, "weapon:cw:2-pounder"),
+    ]:
+        unit = oa[uid]
+        char = chars[code]
+        if (
+            unit["id_code"] != code
+            or unit["arrives"] != "deployed"
+            or char["cpa"] != cpa
+            or split_recipients[uid]["current_toe_points"] != toe
+        ):
+            raise SetupContractError("legacy split recipient evidence differs")
+        if weapon_id is None:
+            if (
+                unit["toe"]
+                or unit["toe_mark"] != "N"
+                or char["max_toe"] != toe
+                or char["unit_type"] != "Infantry Bn-Eq"
+            ):
+                raise SetupContractError("legacy foot transport strength differs")
+            transport[uid] = toe
+        else:
+            if len(unit["toe"]) != 1:
+                raise SetupContractError("legacy artillery weapon count differs")
+            entry = unit["toe"][0]
+            if (
+                entry["points"] != toe
+                or weapons["oa_names"]["cw"].get(entry["weapon"]) != weapon_id
+                or weapon_rows[weapon_id]["cpa"] != 15
+            ):
+                raise SetupContractError(
+                    "legacy artillery built-in transport evidence differs"
+                )
+            transport[uid] = 0
+    if set(transport) != set(split_recipients):
+        raise SetupContractError("unresolved legacy split recipient")
+    sides = {}
+    for side, first, unattached in [("axis", 305, 305), ("cw", 147, 115)]:
+        actual_first = sum(
+            r["motorisation_points"]
+            for r in body["first_line_truck_splits"]["allocations"]
+            if r["side"] == side
+        )
+        actual_first += sum(
+            r["attached_points"] for r in body["opening_motorisation"]["by_side"][side]
+        )
+        actual_first += sum(
+            r["distribution_points"]
+            for key in (
+                "opening_motorisation_distributions",
+                "remaining_motorisation_distributions",
+            )
+            for r in body[key]["by_side"][side]
+        )
+        if (
+            actual_first != first
+            or sum(
+                r["points"]
+                for r in body["unattached_motorisation_pools"]["by_side"][side]
+            )
+            != unattached
+        ):
+            raise SetupContractError("opening logistics conservation differs")
+        sides[side] = {
+            "first_line_points": first,
+            "legacy_transport_toe_points": transport if side == "cw" else {},
+            "unattached_points": unattached,
+            "partial_supply": [
+                {
+                    "inventory_id": "opening:axis:derna:partial:1",
+                    "location": "B5925",
+                    "fuel_points": 10,
+                    "ammo_points": None,
+                    "source_pointer": "/abstractions/air_and_logistics/replaces/axis/supply/3",
+                }
+            ]
+            if side == "axis"
+            else [],
+        }
+    return {
+        "schema_version": 1,
+        "kind": "source-bound-opening-logistics",
+        "by_side": sides,
+        "sources": [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths],
+    }
+
+
+def _legacy_hotseat_before_opening_logistics(current):
+    if "opening_logistics" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("opening_logistics")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_opening_organisation(current):
+    current = _legacy_hotseat_before_opening_logistics(current)
     if "opening_organisation" not in current:
         return current
     old = copy.deepcopy(current)
@@ -6790,6 +6945,9 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    before_logistics = _legacy_hotseat_before_opening_logistics(expected)
+    if contract == before_logistics:
+        return before_logistics["contract_sha256"]
     before_organisation = _legacy_hotseat_before_opening_organisation(expected)
     if contract == before_organisation:
         return before_organisation["contract_sha256"]
@@ -11009,7 +11167,10 @@ def main(argv: list[str] | None = None) -> int:
             before_completion = _legacy_hotseat_before_opening_completion(computed)
             before_registry = _legacy_hotseat_before_opening_unit_registry(computed)
             before_organisation = _legacy_hotseat_before_opening_organisation(computed)
-            if submitted == before_organisation:
+            before_logistics = _legacy_hotseat_before_opening_logistics(computed)
+            if submitted == before_logistics:
+                verified = before_logistics
+            elif submitted == before_organisation:
                 verified = before_organisation
             elif submitted == before_registry:
                 verified = before_registry

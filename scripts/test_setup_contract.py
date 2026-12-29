@@ -4012,3 +4012,18 @@ def test_opening_organisation_actual_predecessor(tmp_path):
         tmp_path, "df00551e1f6b7a246d64018ad48ec5c419309fc8"
     )
     assert setup_contract._legacy_hotseat_before_opening_organisation(current) == prior
+
+
+def test_opening_logistics_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    sides = current["opening_logistics"]["by_side"]
+    assert [sides[s]["first_line_points"] for s in ("axis", "cw")] == [305, 147]
+    assert [sides[s]["unattached_points"] for s in ("axis", "cw")] == [305, 115]
+    assert sides["axis"]["partial_supply"][0]["ammo_points"] is None
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "22eb6991afa9530079916b07f6a55385743deb89"
+    )
+    assert setup_contract._legacy_hotseat_before_opening_logistics(current) == prior

@@ -7627,7 +7627,7 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
         )
     };
     let mut axis_view = view("axis");
-    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v33");
+    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v34");
     let axis_command = json!({
         "schema": "cna-local-hotseat-command/v4",
         "operation": "fixed-opening-group-confirmation",
@@ -7710,7 +7710,7 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
     assert_eq!(capture_tree(&save_dir).unwrap(), axis_saved_bytes);
 
     let cw_view_before = view("cw");
-    assert_eq!(cw_view_before["schema"], "cna-local-hotseat-view/v33");
+    assert_eq!(cw_view_before["schema"], "cna-local-hotseat-view/v34");
     let mut cw_command = json!({
         "schema": "cna-local-hotseat-command/v4",
         "operation": "fixed-opening-group-confirmation",
@@ -9355,6 +9355,9 @@ fn assert_hotseat_side_view(
             assert_eq!(static_row, *source);
         }
     }
+    if contract.get("opening_logistics").is_some() {
+        expected_own_keys.insert("opening_logistics".to_owned());
+    }
     if let Some(pool) = contract.get("opening_organisation") {
         expected_own_keys.insert("opening_organisation".to_owned());
         let org = &view["own"]["opening_organisation"];
@@ -9513,6 +9516,7 @@ fn assert_hotseat_side_view(
             | "cna-local-hotseat-view/v31"
             | "cna-local-hotseat-view/v32"
             | "cna-local-hotseat-view/v33"
+            | "cna-local-hotseat-view/v34"
     ) {
         expected_own_keys.insert("fixed_units".to_owned());
     }
@@ -9717,6 +9721,7 @@ fn assert_hotseat_side_view(
                 | "cna-local-hotseat-view/v31"
                 | "cna-local-hotseat-view/v32"
                 | "cna-local-hotseat-view/v33"
+                | "cna-local-hotseat-view/v34"
         ) {
             visible_keys.insert("location_kind".to_owned());
             assert_eq!(visible["location_kind"], group["location"]["kind"]);
@@ -9816,6 +9821,10 @@ fn assert_hotseat_side_view(
         .as_object_mut()
         .unwrap()
         .remove("opening_harbor");
+    private_scan["own"]
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_logistics");
     private_scan["own"]
         .as_object_mut()
         .unwrap()
@@ -11093,6 +11102,9 @@ fn refresh_hotseat_contract_digest(contract: &mut Value) {
 }
 
 fn expected_hotseat_view_schema(contract: &Value) -> &'static str {
+    if contract.get("opening_logistics").is_some() {
+        return "cna-local-hotseat-view/v34";
+    }
     if contract.get("opening_organisation").is_some() {
         return "cna-local-hotseat-view/v33";
     }
@@ -11233,6 +11245,10 @@ fn remove_axis_dump_supply_group_extensions(contract: &mut Value) {
 }
 
 fn remove_tripolitania_box_extension(contract: &mut Value) {
+    contract
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_logistics");
     contract
         .as_object_mut()
         .unwrap()
@@ -11903,6 +11919,10 @@ fn opening_harbor_and_el_grein_extension_are_atomic_in_raw_policy() {
     raw["setup_contract"]
         .as_object_mut()
         .unwrap()
+        .remove("opening_logistics");
+    raw["setup_contract"]
+        .as_object_mut()
+        .unwrap()
         .remove("opening_organisation");
     raw["setup_contract"]
         .as_object_mut()
@@ -12292,6 +12312,10 @@ fn exact_pre_cw_free_producer_remains_compiled_replayable() {
     projection
         .as_object_mut()
         .unwrap()
+        .remove("opening_logistics");
+    projection
+        .as_object_mut()
+        .unwrap()
         .remove("opening_organisation");
     projection
         .as_object_mut()
@@ -12482,7 +12506,7 @@ fn compiled_saharan_group_location_is_atomic_private_and_replayable() {
     assert!(!record(1, "C0415", "axis", "duplicate").status.success());
     assert_eq!(capture_tree(&save).unwrap(), after);
     let axis = view("axis");
-    assert_eq!(axis["schema"], "cna-local-hotseat-view/v33");
+    assert_eq!(axis["schema"], "cna-local-hotseat-view/v34");
     assert_eq!(axis["own"]["saharan_opening_placement"], *group);
     assert!(
         axis["own"]["requirements"]
@@ -12541,6 +12565,10 @@ fn exact_pre_saharan_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_logistics");
     projection
         .as_object_mut()
         .unwrap()
@@ -12664,6 +12692,10 @@ fn exact_pre_cairo_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_logistics");
     projection
         .as_object_mut()
         .unwrap()
@@ -12971,6 +13003,10 @@ fn exact_pre_alexandria_producer_remains_compiled_replayable() {
     projection
         .as_object_mut()
         .unwrap()
+        .remove("opening_logistics");
+    projection
+        .as_object_mut()
+        .unwrap()
         .remove("opening_organisation");
     projection
         .as_object_mut()
@@ -13164,7 +13200,7 @@ fn compiled_alexandria_roster_and_marker_can_share_or_separate_city_hexes() {
                 .success()
         );
         let cw = view("cw");
-        assert_eq!(cw["schema"], "cna-local-hotseat-view/v33");
+        assert_eq!(cw["schema"], "cna-local-hotseat-view/v34");
         assert_eq!(cw["own"]["alexandria_opening_placements"], *pool);
         assert_eq!(cw["session_binding"]["store_version"], 2);
         assert_eq!(cw["start_eligible"], false);
@@ -13239,6 +13275,10 @@ fn exact_pre_supplemental_rosters_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_logistics");
     projection
         .as_object_mut()
         .unwrap()
@@ -13492,7 +13532,7 @@ fn compiled_supplemental_fixed_rosters_require_base_and_persist_all_ten() {
         );
         assert_success(&output, "reopen supplemental rosters");
         let view: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(view["schema"], "cna-local-hotseat-view/v33");
+        assert_eq!(view["schema"], "cna-local-hotseat-view/v34");
         assert_eq!(view["own"]["supplemental_fixed_rosters"], pool[side]);
         assert_eq!(view["session_binding"]["store_version"], 20);
         assert_eq!(view["start_eligible"], false);
@@ -13559,6 +13599,10 @@ fn exact_pre_opening_toe_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_logistics");
     projection
         .as_object_mut()
         .unwrap()
@@ -13835,7 +13879,7 @@ fn compiled_opening_toe_is_confirmed_only_by_saved_placement_and_private() {
     for side in ["axis", "cw"] {
         let other = if side == "axis" { "cw" } else { "axis" };
         let snapshot = view(side);
-        assert_eq!(snapshot["schema"], "cna-local-hotseat-view/v33");
+        assert_eq!(snapshot["schema"], "cna-local-hotseat-view/v34");
         assert_eq!(snapshot["session_binding"]["store_version"], 6);
         assert_eq!(snapshot["start_eligible"], false);
         let rows = snapshot["own"]["opening_toe"].as_array().unwrap();
@@ -13917,6 +13961,10 @@ fn exact_pre_toe_refinements_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_logistics");
     projection
         .as_object_mut()
         .unwrap()
@@ -14205,7 +14253,7 @@ fn compiled_toe_refinements_confirm_special_bounds_and_hq_own_components() {
     for side in ["axis", "cw"] {
         let other = if side == "axis" { "cw" } else { "axis" };
         let snapshot = view(side);
-        assert_eq!(snapshot["schema"], "cna-local-hotseat-view/v33");
+        assert_eq!(snapshot["schema"], "cna-local-hotseat-view/v34");
         assert_eq!(snapshot["session_binding"]["store_version"], 7);
         assert_eq!(snapshot["start_eligible"], false);
         let rows = snapshot["own"]["opening_toe_refinements"]
@@ -14280,6 +14328,10 @@ fn exact_pre_motorisation_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_logistics");
     projection
         .as_object_mut()
         .unwrap()
@@ -14497,7 +14549,7 @@ fn compiled_opening_motorisation_conserves_points_after_base() {
         );
         assert_success(&out, "reopen motorisation");
         let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(view["schema"], "cna-local-hotseat-view/v33");
+        assert_eq!(view["schema"], "cna-local-hotseat-view/v34");
         assert_eq!(
             validate_client_hotseat_view(root, &view.to_string(), side),
             view
@@ -14539,6 +14591,10 @@ fn exact_pre_motorisation_distribution_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_logistics");
     projection
         .as_object_mut()
         .unwrap()
@@ -14863,7 +14919,7 @@ fn compiled_motorisation_distributions_conserve_and_enforce_priority() {
             );
             assert_success(&out, "reopen distribution");
             let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(view["schema"], "cna-local-hotseat-view/v33");
+            assert_eq!(view["schema"], "cna-local-hotseat-view/v34");
             assert_eq!(
                 validate_client_hotseat_view(root, &view.to_string(), side),
                 view
@@ -14897,6 +14953,10 @@ fn exact_pre_remaining_motorisation_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_logistics");
     projection
         .as_object_mut()
         .unwrap()
@@ -15250,7 +15310,7 @@ fn compiled_remaining_motorisation_pools_conserve_and_bind_location() {
             );
             assert_success(&out, "reopen remaining");
             let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(view["schema"], "cna-local-hotseat-view/v33");
+            assert_eq!(view["schema"], "cna-local-hotseat-view/v34");
             assert!(out.stdout.len() < 256 * 1024);
             assert_eq!(
                 validate_client_hotseat_view(root, &view.to_string(), side),
@@ -15296,6 +15356,10 @@ fn exact_pre_unattached_motorisation_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_logistics");
     projection
         .as_object_mut()
         .unwrap()
@@ -15526,7 +15590,7 @@ fn compiled_unattached_motorisation_all_pools_conserved_and_private() {
             );
             assert_success(&out, "reopen unattached");
             let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(view["schema"], "cna-local-hotseat-view/v33");
+            assert_eq!(view["schema"], "cna-local-hotseat-view/v34");
             assert!(out.stdout.len() < 256 * 1024);
             assert_eq!(
                 validate_client_hotseat_view(root, &view.to_string(), side),
@@ -15570,6 +15634,10 @@ fn exact_pre_opening_completion_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_logistics");
     projection
         .as_object_mut()
         .unwrap()
@@ -15685,6 +15753,22 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
             .is_empty()
     );
 
+    for side in ["axis", "cw"] {
+        let ledger = store
+            .store()
+            .state()
+            .opening_logistics_ledger(side)
+            .unwrap()
+            .unwrap();
+        assert!(
+            ledger.attached.is_empty() && ledger.unattached.is_empty() && ledger.repairs.is_empty()
+        );
+        assert!(!ledger.no_extra_cargo_confirmed);
+        assert_eq!(
+            ledger.summary().unknown_ammo_supply_count,
+            usize::from(side == "axis")
+        );
+    }
     for side in ["axis", "cw"] {
         let before = capture_tree(&save).unwrap();
         assert!(
@@ -15992,16 +16076,6 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         );
     }
     assert_eq!(store.store().state().missing_requirements().len(), 2);
-    if let Some(dir) = std::env::var_os("CNA_COMPLETION_FIXTURE_DIR") {
-        let dir = PathBuf::from(dir);
-        assert!(!dir.exists());
-        fs::create_dir_all(&dir).unwrap();
-        for (relative, bytes) in capture_tree(&save).unwrap() {
-            let target = dir.join(relative);
-            fs::create_dir_all(target.parent().unwrap()).unwrap();
-            fs::write(target, bytes).unwrap();
-        }
-    }
     for side in ["axis", "cw"] {
         let id = format!("setup.{side}.opening.organisation");
         let claim = store
@@ -16064,6 +16138,59 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         );
         assert_eq!(capture_tree(&save).unwrap(), before);
     }
+    for side in ["axis", "cw"] {
+        let ledger = store
+            .store()
+            .state()
+            .opening_logistics_ledger(side)
+            .unwrap()
+            .unwrap();
+        let l = ledger.summary();
+        assert_eq!(
+            (
+                l.first_line_points,
+                l.transport_points,
+                l.nontransport_points,
+                l.unattached_points
+            ),
+            if side == "axis" {
+                (305, 25, 280, 305)
+            } else {
+                (147, 31, 116, 115)
+            }
+        );
+        assert_eq!(
+            (
+                l.regular_supply_count,
+                l.known_fuel_points,
+                l.known_ammo_points,
+                l.unknown_ammo_supply_count,
+                l.dummy_supply_count,
+                l.repair_count
+            ),
+            if side == "axis" {
+                (22, 1036, 375, 1, 6, 3)
+            } else {
+                (15, 810, 600, 0, 3, 8)
+            }
+        );
+        assert!(l.no_extra_cargo_confirmed);
+        if side == "axis" {
+            let derna = &ledger.regular_supplies["opening:axis:derna:partial:1"];
+            assert_eq!(derna.ammo_points, None);
+            assert_eq!(derna.fuel_points, 10);
+        }
+    }
+    if let Some(dir) = std::env::var_os("CNA_COMPLETION_FIXTURE_DIR") {
+        let dir = PathBuf::from(dir);
+        assert!(!dir.exists());
+        fs::create_dir_all(&dir).unwrap();
+        for (relative, bytes) in capture_tree(&save).unwrap() {
+            let target = dir.join(relative);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::write(target, bytes).unwrap();
+        }
+    }
     assert!(store.store().state().missing_requirements().is_empty());
     let before = capture_tree(&save).unwrap();
     assert!(apply_start(&mut store, &policy, "start-still-blocked", version).is_err());
@@ -16078,11 +16205,28 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         );
         assert_success(&out, "reopen complete modeled records");
         let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(view["schema"], "cna-local-hotseat-view/v33");
+        assert_eq!(view["schema"], "cna-local-hotseat-view/v34");
         assert!(out.stdout.len() < 256 * 1024);
         assert_eq!(
             validate_client_hotseat_view(root, &view.to_string(), side),
             view
+        );
+        let ledger = store
+            .store()
+            .state()
+            .opening_logistics_ledger(side)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            view["own"]["opening_logistics"],
+            serde_json::to_value(ledger.summary()).unwrap()
+        );
+        let mut forged = view.clone();
+        forged["own"]["opening_logistics"]["known_ammo_points"] = json!(999);
+        assert!(
+            !run_client_hotseat_view_parser(root, &forged.to_string(), side)
+                .status
+                .success()
         );
         let c = &view["own"]["opening_completion"];
         assert_eq!(
@@ -16271,6 +16415,11 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
     refresh_hotseat_contract_digest(&mut forged["setup_contract"]);
     assert!(SessionState::new(serde_json::from_value(forged).unwrap()).is_err());
     let mut forged = serde_json::to_value(&policy).unwrap();
+    forged["setup_contract"]["opening_logistics"]["by_side"]["axis"]["partial_supply"][0]["ammo_points"] =
+        json!(0);
+    refresh_hotseat_contract_digest(&mut forged["setup_contract"]);
+    assert!(SessionState::new(serde_json::from_value(forged).unwrap()).is_err());
+    let mut forged = serde_json::to_value(&policy).unwrap();
     forged["setup_contract"]["opening_organisation"]["by_side"]["cw"]["rows"][0]["assigned_to"] =
         json!("unit:cw:fake");
     refresh_hotseat_contract_digest(&mut forged["setup_contract"]);
@@ -16290,6 +16439,10 @@ fn exact_pre_opening_unit_registry_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_logistics");
     projection
         .as_object_mut()
         .unwrap()
@@ -16375,6 +16528,10 @@ fn exact_pre_opening_organisation_producer_remains_compiled_replayable() {
     projection
         .as_object_mut()
         .unwrap()
+        .remove("opening_logistics");
+    projection
+        .as_object_mut()
+        .unwrap()
         .remove("opening_organisation");
     refresh_hotseat_contract_digest(&mut projection);
     let historical_path = temp.path().join("historical.json");
@@ -16433,6 +16590,84 @@ fn exact_pre_opening_organisation_producer_remains_compiled_replayable() {
         let view: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(view["schema"], "cna-local-hotseat-view/v32");
         assert!(view["own"].get("opening_organisation").is_none());
+        assert_eq!(view["session_binding"]["store_version"], 1);
+        assert_eq!(
+            validate_client_hotseat_view(root, &view.to_string(), side),
+            view
+        );
+        assert_eq!(capture_tree(&save).unwrap(), before);
+    }
+}
+
+#[test]
+fn exact_pre_opening_logistics_producer_remains_compiled_replayable() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let temp = TestDirectory::new();
+    let current_path = temp.path().join("current.json");
+    let selection =
+        produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
+    let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_logistics");
+    refresh_hotseat_contract_digest(&mut projection);
+    let historical_path = temp.path().join("historical.json");
+    let historical = produce_hotseat_from_commit(
+        root,
+        &temp,
+        "22eb6991afa9530079916b07f6a55385743deb89",
+        &historical_path,
+    );
+    assert!(json_difference_paths(&historical, &projection).is_empty());
+    let save = temp.path().join("v33-save");
+    assert_success(
+        &invoke_hotseat(
+            &save,
+            &historical_path,
+            &selection,
+            "source-hotseat-init",
+            &[],
+        ),
+        "initialize exact v33 contract",
+    );
+    let requirement = historical["axis_free_placements"]["requirements"][0]["id"]
+        .as_str()
+        .unwrap();
+    assert_success(
+        &invoke_hotseat(
+            &save,
+            &historical_path,
+            &selection,
+            "source-hotseat-record",
+            &[
+                "--requirement-id".to_owned(),
+                requirement.to_owned(),
+                "--request-id".to_owned(),
+                "legacy-axis-placement".to_owned(),
+                "--expected-version".to_owned(),
+                "0".to_owned(),
+                "--actor".to_owned(),
+                "axis".to_owned(),
+                "--value".to_owned(),
+                "A0101".to_owned(),
+            ],
+        ),
+        "record exact prior Axis placement",
+    );
+    let before = capture_tree(&save).unwrap();
+    for side in ["axis", "cw"] {
+        let output = invoke_hotseat(
+            &save,
+            &historical_path,
+            &selection,
+            "source-hotseat-view",
+            &viewer_side_arguments(side),
+        );
+        assert_success(&output, "reopen v33");
+        let view: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(view["schema"], "cna-local-hotseat-view/v33");
+        assert!(view["own"].get("opening_logistics").is_none());
         assert_eq!(view["session_binding"]["store_version"], 1);
         assert_eq!(
             validate_client_hotseat_view(root, &view.to_string(), side),

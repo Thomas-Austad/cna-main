@@ -1203,6 +1203,8 @@ pub struct LocalHotseatOwnState {
     pub opening_unit_registry: Option<OpeningUnitRegistrySummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opening_organisation: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opening_logistics: Option<OpeningLogisticsSummary>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -1316,6 +1318,93 @@ pub struct OpeningUnitRegistrySummary {
     pub holding_box_units: usize,
     pub legacy_seed_overlap: usize,
 }
+/// Operational opening stock, not a claim that the scenario can Start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpeningAttachedMotorisation {
+    pub source: String,
+    pub unit: RuntimeUnitId,
+    pub location: LocationNode,
+    pub attached_points: u64,
+    pub transport_points: u64,
+    pub nontransport_points: u64,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpeningUnattachedMotorisation {
+    pub source: String,
+    pub location: LocationNode,
+    pub points: u64,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpeningRegularSupply {
+    pub inventory_id: String,
+    pub location: LocationNode,
+    pub fuel_points: u32,
+    /// Unknown is not zero and must never authorize an ammunition expenditure.
+    pub ammo_points: Option<u32>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpeningRepairKind {
+    Major,
+    Temporary,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpeningRepairFacility {
+    pub location: LocationNode,
+    pub kind: OpeningRepairKind,
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpeningLogisticsLedger {
+    pub attached: Vec<OpeningAttachedMotorisation>,
+    pub unattached: Vec<OpeningUnattachedMotorisation>,
+    pub regular_supplies: BTreeMap<String, OpeningRegularSupply>,
+    pub dummy_supplies: BTreeMap<String, LocationNode>,
+    pub repairs: Vec<OpeningRepairFacility>,
+    pub no_extra_cargo_confirmed: bool,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OpeningLogisticsSummary {
+    pub first_line_points: u64,
+    pub transport_points: u64,
+    pub nontransport_points: u64,
+    pub unattached_points: u64,
+    pub regular_supply_count: usize,
+    pub known_fuel_points: u64,
+    pub known_ammo_points: u64,
+    pub unknown_ammo_supply_count: usize,
+    pub dummy_supply_count: usize,
+    pub repair_count: usize,
+    pub no_extra_cargo_confirmed: bool,
+}
+impl OpeningLogisticsLedger {
+    pub fn summary(&self) -> OpeningLogisticsSummary {
+        OpeningLogisticsSummary {
+            first_line_points: self.attached.iter().map(|r| r.attached_points).sum(),
+            transport_points: self.attached.iter().map(|r| r.transport_points).sum(),
+            nontransport_points: self.attached.iter().map(|r| r.nontransport_points).sum(),
+            unattached_points: self.unattached.iter().map(|r| r.points).sum(),
+            regular_supply_count: self.regular_supplies.len(),
+            known_fuel_points: self
+                .regular_supplies
+                .values()
+                .map(|r| u64::from(r.fuel_points))
+                .sum(),
+            known_ammo_points: self
+                .regular_supplies
+                .values()
+                .filter_map(|r| r.ammo_points.map(u64::from))
+                .sum(),
+            unknown_ammo_supply_count: self
+                .regular_supplies
+                .values()
+                .filter(|r| r.ammo_points.is_none())
+                .count(),
+            dummy_supply_count: self.dummy_supplies.len(),
+            repair_count: self.repairs.len(),
+            no_extra_cargo_confirmed: self.no_extra_cargo_confirmed,
+        }
+    }
+}
+
 /// Verified opening strength bound to a confirmed saved placement.
 /// No active formation, weapon types for abstract N/U counts, or readiness
 /// is implied. Unresolved and unconfirmed records are never returned.
@@ -2040,6 +2129,286 @@ impl SessionState {
             })
             .count();
         Ok(Some(summary))
+    }
+
+    /// Reconstruct the typed ledger from durable placement/allocation records.
+    /// The historical setup state remains immutable, and no stock is duplicated.
+    pub fn opening_logistics_ledger(
+        &self,
+        side: &str,
+    ) -> Result<Option<OpeningLogisticsLedger>, String> {
+        let Some(registry) = self.opening_unit_registry()? else {
+            return Ok(None);
+        };
+        self.opening_logistics_with_registry(side, &registry)
+    }
+
+    fn opening_logistics_with_registry(
+        &self,
+        side: &str,
+        registry: &OpeningUnitRegistry,
+    ) -> Result<Option<OpeningLogisticsLedger>, String> {
+        let Some(contract) = self.policy.setup_contract.as_ref() else {
+            return Ok(None);
+        };
+        let Some(pool) = contract.get("opening_logistics") else {
+            return Ok(None);
+        };
+        if !matches!(side, "axis" | "cw") {
+            return Err("invalid opening logistics owner".to_owned());
+        }
+        let mut ledger = OpeningLogisticsLedger::default();
+        let location = |id: &str| -> Result<LocationNode, String> {
+            if matches!(id, "tripoli" | "tripolitania") {
+                Ok(LocationNode::HoldingBox(
+                    LocationNodeId::new(id).map_err(|e| e.to_string())?,
+                ))
+            } else {
+                Ok(LocationNode::Hex(
+                    HexId::new(id).map_err(|e| e.to_string())?,
+                ))
+            }
+        };
+        let mut attach = |source: &str,
+                          uid: &str,
+                          loc: &str,
+                          points: u64,
+                          transport: u64|
+         -> Result<(), String> {
+            let id = RuntimeUnitId::new(uid).map_err(|e| e.to_string())?;
+            let (unit, _) = registry
+                .get(&id)
+                .ok_or("opening motorisation recipient is not confirmed")?;
+            let node = location(loc)?;
+            if unit.side().as_str() != side
+                || unit.location() != &UnitLocation::at(node.clone())
+                || transport > points
+            {
+                return Err("opening motorisation owner/location/transport differs".to_owned());
+            }
+            if points > 0 {
+                ledger.attached.push(OpeningAttachedMotorisation {
+                    source: source.to_owned(),
+                    unit: id,
+                    location: node,
+                    attached_points: points,
+                    transport_points: transport,
+                    nontransport_points: points - transport,
+                });
+            }
+            Ok(())
+        };
+        let priority = self
+            .confirmed_opening_motorisation("unit:cw:1-krrc")
+            .is_some()
+            && self
+                .confirmed_opening_motorisation("unit:cw:2-rflbde")
+                .is_some();
+        for row in contract["first_line_truck_splits"]["allocations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["side"] == side)
+        {
+            let id = row["requirement_id"].as_str().unwrap();
+            let Some(record) = self
+                .records
+                .get(&SessionToken::new(id).map_err(|e| e.to_string())?)
+            else {
+                continue;
+            };
+            let choice = row["choices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["value"] == record.value.as_str())
+                .ok_or("invalid legacy split")?;
+            for entry in choice["allocations"].as_array().unwrap() {
+                let uid = entry["unit_id"].as_str().unwrap();
+                let points = entry["motorisation_points"].as_u64().unwrap();
+                let needed = pool["by_side"][side]["legacy_transport_toe_points"][uid]
+                    .as_u64()
+                    .ok_or("missing source-verified legacy transport evidence")?;
+                // The two artillery recipients have built-in transport; the
+                // legacy label alone cannot override source CPA or priorities.
+                let transport = if priority && needed > 0 && points >= needed {
+                    needed
+                } else {
+                    0
+                };
+                attach(
+                    id,
+                    uid,
+                    row["location"].as_str().unwrap(),
+                    points,
+                    transport,
+                )?;
+            }
+        }
+        for row in contract["opening_motorisation"]["by_side"][side]
+            .as_array()
+            .unwrap()
+        {
+            let uid = row["unit_id"].as_str().unwrap();
+            if self.confirmed_opening_motorisation(uid).is_some() {
+                attach(
+                    row["id"].as_str().unwrap(),
+                    uid,
+                    row["location"].as_str().unwrap(),
+                    row["attached_points"].as_u64().unwrap(),
+                    row["transport_points"].as_u64().unwrap(),
+                )?;
+            }
+        }
+        for key in [
+            "opening_motorisation_distributions",
+            "remaining_motorisation_distributions",
+        ] {
+            for row in contract[key]["by_side"][side].as_array().unwrap() {
+                let id = row["id"].as_str().unwrap();
+                let Some(allocations) = self.confirmed_opening_motorisation_distribution(id) else {
+                    continue;
+                };
+                let loc = if let Some(req) = row["location_requirement_id"].as_str() {
+                    self.records
+                        .get(&SessionToken::new(req).map_err(|e| e.to_string())?)
+                        .ok_or("missing motorisation location")?
+                        .value
+                        .as_str()
+                } else {
+                    row["location"].as_str().unwrap()
+                };
+                for entry in allocations.as_array().unwrap() {
+                    attach(
+                        id,
+                        entry["unit_id"].as_str().unwrap(),
+                        loc,
+                        entry["attached_points"].as_u64().unwrap(),
+                        entry["transport_points"].as_u64().unwrap(),
+                    )?;
+                }
+            }
+        }
+        for row in contract["unattached_motorisation_pools"]["by_side"][side]
+            .as_array()
+            .unwrap()
+        {
+            let id = row["id"].as_str().unwrap();
+            if let Some(allocations) = self.confirmed_unattached_motorisation(id) {
+                for entry in allocations {
+                    ledger.unattached.push(OpeningUnattachedMotorisation {
+                        source: id.to_owned(),
+                        location: location(entry["location"].as_str().unwrap())?,
+                        points: entry["points"].as_u64().unwrap(),
+                    });
+                }
+            }
+        }
+        let mut supply =
+            |id: String, loc: &str, fuel: u32, ammo: Option<u32>| -> Result<(), String> {
+                let entry = OpeningRegularSupply {
+                    inventory_id: id.clone(),
+                    location: location(loc)?,
+                    fuel_points: fuel,
+                    ammo_points: ammo,
+                };
+                if ledger.regular_supplies.insert(id, entry).is_some() {
+                    return Err("duplicate opening supply inventory".to_owned());
+                }
+                Ok(())
+            };
+        for row in self
+            .policy
+            .initial_supplies
+            .iter()
+            .filter(|r| r.owner() == side)
+        {
+            if row.kind() != "regular-supply-unit" {
+                return Err("unexpected opening inventory kind".to_owned());
+            }
+            supply(
+                row.inventory_id().to_owned(),
+                row.location(),
+                row.fuel_points(),
+                Some(row.ammo_points()),
+            )?;
+        }
+        for (req, promotion) in &self.promoted_player_supply_groups {
+            if promotion.actor.as_str() != side {
+                continue;
+            }
+            let allocations = if promotion.allocations.is_empty() {
+                vec![PlayerSupplyGroupAllocation {
+                    location: promotion.location.as_str().to_owned(),
+                    count: promotion.count,
+                }]
+            } else {
+                promotion.allocations.clone()
+            };
+            let mut counter = 0;
+            for allocation in allocations {
+                for _ in 0..allocation.count {
+                    counter += 1;
+                    supply(
+                        format!("{}:counter:{counter}", req.as_str()),
+                        &allocation.location,
+                        promotion.fuel_points,
+                        Some(promotion.ammo_points),
+                    )?;
+                }
+            }
+        }
+        for row in pool["by_side"][side]["partial_supply"].as_array().unwrap() {
+            supply(
+                row["inventory_id"].as_str().unwrap().to_owned(),
+                row["location"].as_str().unwrap(),
+                row["fuel_points"].as_u64().unwrap() as u32,
+                None,
+            )?;
+        }
+        for row in contract["opening_dummy_supply_groups"]["groups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| r["owner"] == side)
+        {
+            let req = row["requirement_id"].as_str().unwrap();
+            if let Some(record) = self
+                .records
+                .get(&SessionToken::new(req).map_err(|e| e.to_string())?)
+            {
+                for i in 1..=row["count"].as_u64().unwrap() {
+                    ledger.dummy_supplies.insert(
+                        format!("{req}:marker:{i}"),
+                        location(record.value.as_str())?,
+                    );
+                }
+            }
+        }
+        if let Some(facilities) = self.confirmed_opening_repair_facilities(side) {
+            for row in facilities.as_array().unwrap() {
+                ledger.repairs.push(OpeningRepairFacility {
+                    location: location(row["location"].as_str().unwrap())?,
+                    kind: match row["kind"].as_str().unwrap() {
+                        "major" => OpeningRepairKind::Major,
+                        "temporary" => OpeningRepairKind::Temporary,
+                        _ => return Err("invalid repair facility kind".to_owned()),
+                    },
+                });
+            }
+        }
+        ledger.no_extra_cargo_confirmed = self.confirmed_no_extra_opening_cargo(side);
+        let summary = ledger.summary();
+        let caps = &pool["by_side"][side];
+        if summary.first_line_points > caps["first_line_points"].as_u64().unwrap()
+            || summary.unattached_points > caps["unattached_points"].as_u64().unwrap()
+            || (ledger.no_extra_cargo_confirmed
+                && (summary.first_line_points != caps["first_line_points"].as_u64().unwrap()
+                    || summary.unattached_points != caps["unattached_points"].as_u64().unwrap()))
+        {
+            return Err("opening logistics conservation differs".to_owned());
+        }
+        Ok(Some(ledger))
     }
 
     pub fn confirmed_opening_toe(&self, unit_id: &str) -> Option<ConfirmedOpeningToe> {
@@ -2970,6 +3339,7 @@ impl SessionState {
                     .collect()
             }),
             opening_organisation:self.opening_organisation_view(viewer_side.as_str())?,
+            opening_logistics:self.opening_logistics_ledger(viewer_side.as_str())?.map(|l|l.summary()),
             opening_unit_registry,
             opening_completion: contract.document().get("opening_completion").map(|pool|{
                 let mut row=pool["by_side"][viewer_side.as_str()].clone();
@@ -3102,7 +3472,9 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract.document().get("opening_organisation").is_some() {
+                if contract.document().get("opening_logistics").is_some() {
+                    "cna-local-hotseat-view/v34"
+                } else if contract.document().get("opening_organisation").is_some() {
                     "cna-local-hotseat-view/v33"
                 } else if contract.document().get("opening_unit_registry").is_some() {
                     "cna-local-hotseat-view/v32"
@@ -4217,7 +4589,11 @@ fn validate_session_state(
             return Err("opening completion choice is not ready".to_owned());
         }
     }
-    state.opening_unit_registry()?;
+    if let Some(registry) = state.opening_unit_registry()? {
+        for side in ["axis", "cw"] {
+            state.opening_logistics_with_registry(side, &registry)?;
+        }
+    }
     validate_free_capacity(state, policy)?;
     for (id, record) in &state.records {
         if supplemental_roster(policy, id.as_str()).is_some()
@@ -5826,6 +6202,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("opening_organisation") {
         harbor_keys.push("opening_organisation");
     }
+    if object.contains_key("opening_logistics") {
+        harbor_keys.push("opening_logistics");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -5919,6 +6298,7 @@ fn validate_hotseat_setup_contract(
         || !crate::source_setup_contract::valid_opening_completion(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_unit_registry(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_organisation(contract, scenario_id, mode)
+        || !crate::source_setup_contract::valid_opening_logistics(contract, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }

@@ -1422,6 +1422,8 @@ struct HotseatContractDocument {
     opening_unit_registry: Option<Value>,
     #[serde(default)]
     opening_organisation: Option<Value>,
+    #[serde(default)]
+    opening_logistics: Option<Value>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1756,6 +1758,16 @@ pub(crate) struct OpeningOrganisationRow {
     pub alone_parent: bool,
     pub formation_in_training: bool,
     pub explicit_attachment: Option<String>,
+}
+
+pub(crate) fn valid_opening_logistics(document: &Value, scenario: &str, mode: &str) -> bool {
+    document.get("opening_logistics").is_none_or(|pool| {
+        scenario == "scenario:grazianis-offensive"
+            && mode == "land-only"
+            && document.get("opening_organisation").is_some()
+            && canonical_state_hash(pool).ok().as_deref()
+                == Some("sha256:e08563bd0c6bfd93c29c5531895626141bc9bbd35ca177dd4a33445104c42be7")
+    })
 }
 
 pub(crate) fn valid_opening_organisation(document: &Value, scenario: &str, mode: &str) -> bool {
@@ -4423,6 +4435,7 @@ fn validate_hotseat_contract_document(
         || !valid_opening_completion(&document, scenario_id, mode)
         || !valid_opening_unit_registry(&document, scenario_id, mode)
         || !valid_opening_organisation(&document, scenario_id, mode)
+        || !valid_opening_logistics(&document, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -4441,6 +4454,7 @@ fn validate_hotseat_contract_document(
     let _completion = parsed.opening_completion;
     let _unit_registry = parsed.opening_unit_registry;
     let _organisation = parsed.opening_organisation;
+    let _logistics = parsed.opening_logistics;
     if !valid_opening_harbor_extension(&document, scenario_id, mode) {
         return Err(
             "opening harbor and el Grein do not match the source-bound extension".to_owned(),
