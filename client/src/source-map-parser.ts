@@ -43,3 +43,34 @@ export function ownMapCounters(snapshot:HotseatSideViewSnapshot,sheet:string,cel
   }
   return result;
 }
+
+// Project the existing owner-only setup offer; this is not a new placement rule.
+// The compiled command reducer remains authoritative at the saved revision.
+export function freeMapPlacementOffers(snapshot:HotseatSideViewSnapshot){
+  const side=snapshot.viewer_side;
+  const pool=side==="axis"?snapshot.own.axis_free_placements:snapshot.own.cw_free_placements;
+  const prefix=side==="axis"?"unit:it:":"unit:cw:";
+  if(!pool)return {pending:[],cells:new Map<string,number>()};
+  const ids=new Set(pool.requirements.map(r=>r.id));
+  const pending=pool.requirements.filter(r=>r.unit_id.startsWith(prefix)&&snapshot.own.requirements.some(q=>q.id===r.id&&q.recorded_value===null));
+  const occupancy=new Map<string,number>();
+  for(const record of snapshot.own.requirements){
+    if(ids.has(record.id)&&record.recorded_value!==null)occupancy.set(record.recorded_value,(occupancy.get(record.recorded_value)??0)+1);
+  }
+  const cells=new Map<string,number>();
+  if(pending.length)for(const [cell,cap] of Object.entries(pool.cell_limits)){
+    const remaining=cap-(occupancy.get(cell)??0);
+    if(remaining>0)cells.set(cell,remaining);
+  }
+  return {pending,cells};
+}
+
+export type MapPlacementFocus={side:"axis"|"cw";requirement:string;unit:string;cell:string;digest:string};
+export function confirmedMapPlacement(snapshot:HotseatSideViewSnapshot,requirement:string,cell:string):MapPlacementFocus|null{
+  const side=snapshot.viewer_side;
+  const pool=side==="axis"?snapshot.own.axis_free_placements:snapshot.own.cw_free_placements;
+  const prefix=side==="axis"?"unit:it:":"unit:cw:";
+  const offer=pool?.requirements.find(r=>r.id===requirement&&r.unit_id.startsWith(prefix));
+  if(!offer||!pool||!Object.hasOwn(pool.cell_limits,cell)||!snapshot.own.requirements.some(r=>r.id===requirement&&r.recorded_value===cell)||!snapshot.own.opening_toe?.some(r=>r.unit_id===offer.unit_id&&r.requirement_id===requirement&&r.recorded_location===cell)||!("session_binding" in snapshot)||!snapshot.session_binding)return null;
+  return {side,requirement,unit:offer.unit_id,cell,digest:snapshot.session_binding.snapshot_digest};
+}
