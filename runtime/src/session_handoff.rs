@@ -26,10 +26,10 @@ use crate::phase_command::{
     reduce_phase_transition_event,
 };
 use crate::source_setup_contract::{
-    ExplicitOpeningRelation, OpeningRegistryLocationKind, OpeningToeEvidence, OpeningToeRefinement,
-    OpeningToeRefinementScope, OpeningUnitRosterRow, PrintedCell,
-    VerifiedConditionalOpeningReserveCandidate, VerifiedInitialSupply, VerifiedInitialUnit,
-    VerifiedOpeningHarbor, VerifiedOpeningRailTerminal, VerifiedSetupContract,
+    ExplicitOpeningRelation, OpeningOrganisationRow, OpeningRegistryLocationKind,
+    OpeningToeEvidence, OpeningToeRefinement, OpeningToeRefinementScope, OpeningUnitRosterRow,
+    PrintedCell, VerifiedConditionalOpeningReserveCandidate, VerifiedInitialSupply,
+    VerifiedInitialUnit, VerifiedOpeningHarbor, VerifiedOpeningRailTerminal, VerifiedSetupContract,
     VerifiedSetupHotseat, VerifiedSetupSelection, alexandria_supply_distribution_options,
     cairo_supply_distribution_options,
 };
@@ -388,6 +388,16 @@ impl SessionPolicy {
                         vec![SessionToken::new(r["value"].as_str().unwrap())?],
                     ));
                 }
+            }
+        }
+        if let Some(pool) = contract.document().get("opening_organisation") {
+            for side in ["axis", "cw"] {
+                let r = &pool["by_side"][side];
+                requirements.push(SetupRequirement::new(
+                    SessionToken::new(r["id"].as_str().unwrap())?,
+                    SessionToken::new(side)?,
+                    vec![SessionToken::new(r["value"].as_str().unwrap())?],
+                ));
             }
         }
         let first_choice_side = contract
@@ -1191,6 +1201,8 @@ pub struct LocalHotseatOwnState {
     pub opening_completion: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opening_unit_registry: Option<OpeningUnitRegistrySummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opening_organisation: Option<Value>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -1230,12 +1242,48 @@ pub enum PromotedOpeningActiveParent {
     Unresolved,
 }
 
+/// Current paper assignment and physical attachment are distinct relations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpeningPaperAssignment {
+    Independent,
+    Assigned(UnitDefinitionId),
+    Unresolved,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpeningPhysicalBasis {
+    Explicit,
+    AssignedSameHex,
+    SourceDetached,
+    AloneHq,
+    SeparateLocation,
+    AbsentParent,
+    Independent,
+    BoxUnresolved,
+    PaperUnresolved,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CurrentOpeningOrganisation {
+    pub assigned_to: OpeningPaperAssignment,
+    pub attached_to: Option<RuntimeUnitId>,
+    pub physical_basis: OpeningPhysicalBasis,
+    pub formation_in_training: bool,
+}
+impl CurrentOpeningOrganisation {
+    pub fn physical_attachment_resolved(&self) -> bool {
+        !matches!(
+            self.physical_basis,
+            OpeningPhysicalBasis::BoxUnresolved | OpeningPhysicalBasis::PaperUnresolved
+        )
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromotedOpeningUnitMetadata {
     pub requirement_id: String,
     pub nominal_parent: Option<UnitDefinitionId>,
     pub active_parent: PromotedOpeningActiveParent,
     pub strength: PromotedOpeningStrength,
+    pub organisation: Option<CurrentOpeningOrganisation>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1773,6 +1821,7 @@ impl SessionState {
                         PromotedOpeningActiveParent::Explicit,
                     ),
                     strength,
+                    organisation: None,
                 };
                 registry.units.insert(unit).map_err(|e| e.to_string())?;
                 if registry.metadata.insert(id, metadata).is_some() {
@@ -1800,7 +1849,147 @@ impl SessionState {
                 return Err("promoted unit differs from historical initial seed".to_owned());
             }
         }
+        if let Some(pool) = contract.get("opening_organisation") {
+            for side in ["axis", "cw"] {
+                let choice = &pool["by_side"][side];
+                let requirement =
+                    SessionToken::new(choice["id"].as_str().unwrap()).map_err(|e| e.to_string())?;
+                if !self.records.contains_key(&requirement) {
+                    continue;
+                }
+                let rows: Vec<OpeningOrganisationRow> =
+                    serde_json::from_value(choice["rows"].clone()).map_err(|e| e.to_string())?;
+                for row in rows {
+                    let id = RuntimeUnitId::new(row.unit_id).map_err(|e| e.to_string())?;
+                    let unit = registry
+                        .units
+                        .get(&id)
+                        .ok_or("organisation counter not registered")?;
+                    let assigned_to = if row.paper_unresolved {
+                        OpeningPaperAssignment::Unresolved
+                    } else if let Some(parent) = &row.assigned_to {
+                        OpeningPaperAssignment::Assigned(
+                            UnitDefinitionId::new(parent.clone()).map_err(|e| e.to_string())?,
+                        )
+                    } else {
+                        OpeningPaperAssignment::Independent
+                    };
+                    let (attached_to, physical_basis) = if let Some(parent) =
+                        row.explicit_attachment
+                    {
+                        let active = RuntimeUnitId::new(parent).map_err(|e| e.to_string())?;
+                        let parent = registry
+                            .units
+                            .get(&active)
+                            .ok_or("explicit attachment parent absent")?;
+                        if unit.side() != parent.side() || unit.location() != parent.location() {
+                            return Err("explicit attachment not co-located".to_owned());
+                        }
+                        (Some(active), OpeningPhysicalBasis::Explicit)
+                    } else if row.source_detached {
+                        (None, OpeningPhysicalBasis::SourceDetached)
+                    } else if row.alone_parent {
+                        (None, OpeningPhysicalBasis::AloneHq)
+                    } else if row.paper_unresolved {
+                        (None, OpeningPhysicalBasis::PaperUnresolved)
+                    } else if let Some(parent) = row.assigned_to {
+                        let parent_id = RuntimeUnitId::new(parent).map_err(|e| e.to_string())?;
+                        if let Some(parent) = registry.units.get(&parent_id) {
+                            if unit.side() != parent.side() {
+                                return Err("paper assignment crosses sides".to_owned());
+                            }
+                            if unit.location() != parent.location() {
+                                (None, OpeningPhysicalBasis::SeparateLocation)
+                            } else if matches!(
+                                unit.location(),
+                                UnitLocation::At(LocationNode::Hex(_))
+                            ) {
+                                (Some(parent_id), OpeningPhysicalBasis::AssignedSameHex)
+                            } else {
+                                (None, OpeningPhysicalBasis::BoxUnresolved)
+                            }
+                        } else {
+                            (None, OpeningPhysicalBasis::AbsentParent)
+                        }
+                    } else {
+                        (None, OpeningPhysicalBasis::Independent)
+                    };
+                    let metadata = registry
+                        .metadata
+                        .get_mut(&id)
+                        .ok_or("organisation metadata absent")?;
+                    metadata.organisation = Some(CurrentOpeningOrganisation {
+                        assigned_to,
+                        attached_to,
+                        physical_basis,
+                        formation_in_training: row.formation_in_training,
+                    });
+                }
+            }
+        }
         Ok(Some(registry))
+    }
+
+    pub fn opening_organisation_view(&self, side: &str) -> Result<Option<Value>, String> {
+        let Some(contract) = self.policy.setup_contract.as_ref() else {
+            return Ok(None);
+        };
+        let Some(pool) = contract.get("opening_organisation") else {
+            return Ok(None);
+        };
+        let row = &pool["by_side"][side];
+        let registry = self
+            .opening_unit_registry()?
+            .ok_or("opening registry absent")?;
+        let source_rows = row["rows"]
+            .as_array()
+            .ok_or("opening organisation row absent")?;
+        let indices = source_rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (r["unit_id"].as_str().unwrap(), i))
+            .collect::<BTreeMap<_, _>>();
+        let confirmed = self.records.contains_key(
+            &SessionToken::new(row["id"].as_str().unwrap()).map_err(|e| e.to_string())?,
+        );
+        let dispositions = if confirmed {
+            let mut out = Vec::new();
+            for source in source_rows {
+                let id = RuntimeUnitId::new(source["unit_id"].as_str().unwrap())
+                    .map_err(|e| e.to_string())?;
+                let meta = registry
+                    .get(&id)
+                    .ok_or("organisation unit not confirmed")?
+                    .1;
+                let current = meta
+                    .organisation
+                    .as_ref()
+                    .ok_or("organisation not confirmed")?;
+                let paper = match &current.assigned_to {
+                    OpeningPaperAssignment::Independent => Value::Null,
+                    OpeningPaperAssignment::Unresolved => serde_json::json!("unknown"),
+                    OpeningPaperAssignment::Assigned(parent) => {
+                        indices.get(parent.as_str()).map_or_else(
+                            || serde_json::json!(parent.as_str()),
+                            |i| serde_json::json!(i),
+                        )
+                    }
+                };
+                let physical = current.attached_to.as_ref().map(|id| indices[id.as_str()]);
+                out.push(serde_json::json!([
+                    paper,
+                    physical,
+                    current.physical_basis,
+                    current.formation_in_training
+                ]));
+            }
+            Some(out)
+        } else {
+            None
+        };
+        Ok(Some(
+            serde_json::json!({"id":row["id"],"value":row["value"],"prerequisites":row["prerequisites"],"confirmed":confirmed,"dispositions":dispositions}),
+        ))
     }
 
     pub fn opening_unit_registry_summary(
@@ -2780,6 +2969,7 @@ impl SessionState {
                     })
                     .collect()
             }),
+            opening_organisation:self.opening_organisation_view(viewer_side.as_str())?,
             opening_unit_registry,
             opening_completion: contract.document().get("opening_completion").map(|pool|{
                 let mut row=pool["by_side"][viewer_side.as_str()].clone();
@@ -2912,7 +3102,9 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract.document().get("opening_unit_registry").is_some() {
+                if contract.document().get("opening_organisation").is_some() {
+                    "cna-local-hotseat-view/v33"
+                } else if contract.document().get("opening_unit_registry").is_some() {
                     "cna-local-hotseat-view/v32"
                 } else if contract.document().get("opening_completion").is_some() {
                     "cna-local-hotseat-view/v31"
@@ -3350,7 +3542,16 @@ fn completion_choice<'a>(
     policy: &'a SessionPolicy,
     id: &str,
 ) -> Option<(&'static str, &'static str, &'a Value)> {
-    let pool = policy.setup_contract.as_ref()?.get("opening_completion")?;
+    let contract = policy.setup_contract.as_ref()?;
+    if let Some(pool) = contract.get("opening_organisation")
+        && let Some(found) = ["axis", "cw"].into_iter().find_map(|side| {
+            let row = &pool["by_side"][side];
+            (row["id"] == id).then_some((side, "organisation", row))
+        })
+    {
+        return Some(found);
+    }
+    let pool = contract.get("opening_completion")?;
     ["axis", "cw"].into_iter().find_map(|side| {
         ["cargo", "repair"].into_iter().find_map(|key| {
             let row = &pool["by_side"][side][key];
@@ -3372,10 +3573,10 @@ fn completion_choice_ready(
             && row["value"] == value
             && (key == "repair"
                 || row["prerequisites"].as_array().unwrap().iter().all(|p| {
-                    state
-                        .records
-                        .iter()
-                        .any(|(id, r)| p == id.as_str() && r.actor.as_str() == side)
+                    p.as_str()
+                        .and_then(|id| SessionToken::new(id).ok())
+                        .and_then(|id| state.records.get(&id))
+                        .is_some_and(|r| r.actor.as_str() == side)
                 })),
     )
 }
@@ -5622,6 +5823,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("opening_unit_registry") {
         harbor_keys.push("opening_unit_registry");
     }
+    if object.contains_key("opening_organisation") {
+        harbor_keys.push("opening_organisation");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -5714,6 +5918,7 @@ fn validate_hotseat_setup_contract(
         || !crate::source_setup_contract::valid_unattached_motorisation(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_completion(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_unit_registry(contract, scenario_id, mode)
+        || !crate::source_setup_contract::valid_opening_organisation(contract, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -7084,6 +7289,40 @@ fn validate_hotseat_setup_contract(
                 {
                     return Err("opening registry identity or location kind differs".to_owned());
                 }
+            }
+        }
+    }
+    if let Some(pool) = contract.get("opening_organisation") {
+        for side in ["axis", "cw"] {
+            let row = &pool["by_side"][side];
+            let expected = contract["opening_unit_registry"]["by_side"][side]
+                .as_array()
+                .unwrap();
+            let rows: Vec<OpeningOrganisationRow> =
+                serde_json::from_value(row["rows"].clone()).map_err(|e| e.to_string())?;
+            if rows.len() != expected.len()
+                || rows
+                    .iter()
+                    .zip(expected)
+                    .any(|(r, e)| r.unit_id != e["unit_id"])
+            {
+                return Err("organisation roster differs".to_owned());
+            }
+            for id in row["prerequisites"].as_array().unwrap() {
+                if !expected_policy
+                    .contains_key(&(id.as_str().unwrap().to_owned(), side.to_owned()))
+                {
+                    return Err("organisation placement prerequisite differs".to_owned());
+                }
+            }
+            if expected_policy
+                .insert(
+                    (row["id"].as_str().unwrap().to_owned(), side.to_owned()),
+                    vec![row["value"].as_str().unwrap().to_owned()],
+                )
+                .is_some()
+            {
+                return Err("duplicate organisation requirement".to_owned());
             }
         }
     }

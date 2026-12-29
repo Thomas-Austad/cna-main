@@ -5547,6 +5547,10 @@ def _derive_hotseat_contract(
         body["opening_unit_registry"] = _derive_opening_unit_registry(
             bundle_manifest, root, body, oa_records or {}
         )
+    if "opening_unit_registry" in body:
+        body["opening_organisation"] = _derive_opening_organisation(
+            source_document, bundle_manifest, root, body
+        )
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
@@ -6472,7 +6476,159 @@ def _derive_opening_unit_registry(bundle, root, body, oa_records):
     }
 
 
+def _derive_opening_organisation(source, bundle, root, body):
+    """Source-default paper and physical organisation, no voluntary growth."""
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/oa/it.json",
+        "data/oa/cw.json",
+        "rules/70-organisation.md",
+        "rules/scenarios/00-reading-scenarios.md",
+        "rules/scenarios/10-the-italians.md",
+        "rules/40-movement.md",
+        "rules/10-units-and-state.md",
+    ]
+    verified = {
+        p: _verified_bundle_bytes(bundle, root, p, "opening organisation")
+        for p in paths
+    }
+    pins = [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths]
+    by_side = {}
+    for side, nation in [("axis", "it"), ("cw", "cw")]:
+        path = f"data/oa/{nation}.json"
+        oa = {
+            u["id"]: u
+            for f in _strict_json_bytes(verified[path][0], path)["formations"]
+            for u in f["units"]
+        }
+        roster = body["opening_unit_registry"]["by_side"][side]
+        ids = {r["unit_id"] for r in roster}
+        alone = set()
+        detached = set()
+        less = set()
+        training = set()
+        assigned = {}
+        for i, row in enumerate(source["sides"][side]["deployments"]):
+            for entry in row["units"]:
+                if set(entry) - {
+                    "unit",
+                    "formation",
+                    "notes",
+                    "attached",
+                    "assigned",
+                    "detached",
+                    "less",
+                    "alone",
+                    "status",
+                }:
+                    raise SetupContractError(
+                        "unsupported opening organisation override"
+                    )
+                uid = entry.get("unit")
+                if entry.get("alone") is True:
+                    alone.add(uid)
+                detached.update(entry.get("detached", []))
+                less.update(entry.get("less", []))
+                for child in entry.get("assigned", []):
+                    if child in assigned:
+                        raise SetupContractError("duplicate scenario assignment")
+                    assigned[child] = uid
+                if entry.get("status") == "in-training":
+                    if side != "cw" or i != 12 or uid != "unit:cw:6-aus-hq":
+                        raise SetupContractError("unexpected training status")
+                    training.update(
+                        r["unit_id"]
+                        for r in roster
+                        if r["requirement_id"] == "setup.cw.deployment.12.city-location"
+                    )
+                elif "status" in entry:
+                    raise SetupContractError("unknown opening status")
+        if less & ids:
+            raise SetupContractError("excluded less unit in opening roster")
+        if any(oa[uid]["arrives"] == "deployed" for uid in detached - ids):
+            raise SetupContractError("deployed detached unit missing")
+        if (
+            alone
+            != (
+                {"unit:it:libyan-tank-command-hq"}
+                if side == "axis"
+                else {"unit:cw:2-nz-hq"}
+            )
+            or assigned
+            != (
+                {}
+                if side == "axis"
+                else {
+                    "unit:cw:1-buffs": "unit:cw:selby-force-the-matruh-garrison",
+                    "unit:cw:1-hamp": "unit:cw:selby-force-the-matruh-garrison",
+                }
+            )
+            or len(training) != (0 if side == "axis" else 10)
+        ):
+            raise SetupContractError("opening override census differs")
+        rows = []
+        for r in roster:
+            uid = r["unit_id"]
+            u = oa[uid]
+            if u["parent"] != r["nominal_parent"]:
+                raise SetupContractError("opening OA paper parent differs")
+            uncertain = any(
+                "uncertain" in n.lower()
+                and ("parent" in n.lower() or "assign" in n.lower())
+                for n in u.get("notes", [])
+            )
+            if uncertain and uid != "unit:cw:11-hus":
+                raise SetupContractError("unexpected paper assignment uncertainty")
+            parent = assigned.get(uid, u["parent"])
+            if u.get("echelon") == "division" and parent is not None:
+                raise SetupContractError("division not independent")
+            explicit = r["explicit_active_relation"]
+            if uid in assigned and (
+                explicit is None
+                or explicit["relation"] != "assigned"
+                or explicit["parent"] != parent
+            ):
+                raise SetupContractError("source assignment override differs")
+            rows.append(
+                {
+                    "unit_id": uid,
+                    "assigned_to": None if uncertain else parent,
+                    "paper_unresolved": uncertain,
+                    "source_detached": uid in detached,
+                    "alone_parent": parent in alone,
+                    "formation_in_training": uid in training,
+                    "explicit_attachment": explicit["parent"]
+                    if explicit is not None and explicit["relation"] == "attached"
+                    else None,
+                }
+            )
+        prereqs = sorted({r["requirement_id"] for r in roster})
+        by_side[side] = {
+            "id": f"setup.{side}.opening.organisation",
+            "value": "confirm-source-organisation",
+            "prerequisites": prereqs,
+            "rows": rows,
+        }
+    return {
+        "schema_version": 1,
+        "kind": "source-bound-opening-organisation",
+        "by_side": by_side,
+        "sources": pins,
+    }
+
+
+def _legacy_hotseat_before_opening_organisation(current):
+    if "opening_organisation" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("opening_organisation")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_opening_unit_registry(current):
+    current = _legacy_hotseat_before_opening_organisation(current)
     if "opening_unit_registry" not in current:
         return current
     old = copy.deepcopy(current)
@@ -6634,6 +6790,9 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    before_organisation = _legacy_hotseat_before_opening_organisation(expected)
+    if contract == before_organisation:
+        return before_organisation["contract_sha256"]
     before_registry = _legacy_hotseat_before_opening_unit_registry(expected)
     if contract == before_registry:
         return before_registry["contract_sha256"]
@@ -10849,7 +11008,10 @@ def main(argv: list[str] | None = None) -> int:
             before_unattached = _legacy_hotseat_before_unattached_motorisation(computed)
             before_completion = _legacy_hotseat_before_opening_completion(computed)
             before_registry = _legacy_hotseat_before_opening_unit_registry(computed)
-            if submitted == before_registry:
+            before_organisation = _legacy_hotseat_before_opening_organisation(computed)
+            if submitted == before_organisation:
+                verified = before_organisation
+            elif submitted == before_registry:
                 verified = before_registry
             elif submitted == before_completion:
                 verified = before_completion

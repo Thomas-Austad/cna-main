@@ -959,7 +959,11 @@ impl VerifiedSetupHotseat {
     }
 
     pub fn has_opening_completion_requirement(&self, id: &str) -> bool {
-        self.document.get("opening_completion").is_some_and(|p| {
+        self.document.get("opening_organisation").is_some_and(|p| {
+            ["axis", "cw"]
+                .iter()
+                .any(|side| p["by_side"][*side]["id"] == id)
+        }) || self.document.get("opening_completion").is_some_and(|p| {
             ["axis", "cw"].iter().any(|side| {
                 ["cargo", "repair"]
                     .iter()
@@ -1416,6 +1420,8 @@ struct HotseatContractDocument {
     opening_completion: Option<Value>,
     #[serde(default)]
     opening_unit_registry: Option<Value>,
+    #[serde(default)]
+    opening_organisation: Option<Value>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1738,6 +1744,34 @@ pub(crate) struct OpeningUnitRosterRow {
     pub headquarters: bool,
     pub nominal_parent: Option<String>,
     pub explicit_active_relation: Option<ExplicitOpeningRelation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OpeningOrganisationRow {
+    pub unit_id: String,
+    pub assigned_to: Option<String>,
+    pub paper_unresolved: bool,
+    pub source_detached: bool,
+    pub alone_parent: bool,
+    pub formation_in_training: bool,
+    pub explicit_attachment: Option<String>,
+}
+
+pub(crate) fn valid_opening_organisation(document: &Value, scenario: &str, mode: &str) -> bool {
+    document.get("opening_organisation").is_none_or(|pool| {
+        scenario == "scenario:grazianis-offensive"
+            && mode == "land-only"
+            && document.get("opening_unit_registry").is_some()
+            && canonical_state_hash(pool).ok().as_deref()
+                == Some("sha256:9a402323fc55fbefe7cd75e3626ef9442d1f6f5cb148aa700634df2846a18c0a")
+            && ["axis", "cw"].iter().all(|side| {
+                serde_json::from_value::<Vec<OpeningOrganisationRow>>(
+                    pool["by_side"][*side]["rows"].clone(),
+                )
+                .is_ok()
+            })
+    })
 }
 
 pub(crate) fn valid_opening_unit_registry(document: &Value, scenario: &str, mode: &str) -> bool {
@@ -4388,6 +4422,7 @@ fn validate_hotseat_contract_document(
         || !valid_unattached_motorisation(&document, scenario_id, mode)
         || !valid_opening_completion(&document, scenario_id, mode)
         || !valid_opening_unit_registry(&document, scenario_id, mode)
+        || !valid_opening_organisation(&document, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -4405,6 +4440,7 @@ fn validate_hotseat_contract_document(
     let _unattached = parsed.unattached_motorisation_pools;
     let _completion = parsed.opening_completion;
     let _unit_registry = parsed.opening_unit_registry;
+    let _organisation = parsed.opening_organisation;
     if !valid_opening_harbor_extension(&document, scenario_id, mode) {
         return Err(
             "opening harbor and el Grein do not match the source-bound extension".to_owned(),
