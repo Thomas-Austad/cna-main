@@ -134,6 +134,16 @@ async function main() {
           const result = await runFile(binary, ["session", "source-hotseat-view", "--save-dir", saveDir, "--contract", contract, "--scenario", args["--scenario"], "--mode", args["--mode"], "--viewer-side", body.side], { maxBuffer: MAX_OUTPUT_BYTES, windowsHide: true });
           return { view: JSON.parse(result.stdout) };
         }
+        if (path === "/api/map-sheet") {
+          if (!exactKeys(body,["side","sheet","session"]) || !["axis","cw"].includes(body.side) ||
+              !["A","B","C","D","E","M"].includes(body.sheet) || !body.session ||
+              !Number.isSafeInteger(body.session.store_version) || body.session.store_version<0 ||
+              !/^sha256:[0-9a-f]{64}$/.test(body.session.snapshot_digest)) fail("Invalid read-only map request.");
+          const result=await runFile(binary,["session","source-hotseat-map-sheet","--save-dir",saveDir,"--contract",contract,"--scenario",args["--scenario"],"--mode",args["--mode"],"--viewer-side",body.side,"--preview-target",body.sheet,"--expected-version",String(body.session.store_version),"--preview-digest",body.session.snapshot_digest],{maxBuffer:MAX_OUTPUT_BYTES,windowsHide:true});
+          const map=JSON.parse(result.stdout);
+          if(map.viewer_side!==body.side||map.sheet!==body.sheet||!sameHotseatBinding(map.session_binding,body.session)||map.execution_permitted!==false)fail("Map result binding differs.");
+          return {map};
+        }
         if (path === "/api/nearby") {
           if (!exactKeys(body,["side","unit","session","target"]) || !["axis","cw"].includes(body.side) ||
               typeof body.unit!=="string" || !/^unit:(?:it|cw):[a-z0-9-]+$/.test(body.unit) ||

@@ -182,3 +182,7 @@ test("read-only nearby response is not classified as a recorded command",()=>{
   assert.equal(bridgeResponseStatus("/api/nearby",{preview:{execution_permitted:false}}),200);
   assert.equal(bridgeResponseStatus("/api/nearby",{outcome:"recorded"}),503);
 });
+test("read-only sheet query never classified as a recorded command",()=>{
+  assert.equal(bridgeResponseStatus("/api/map-sheet",{map:{execution_permitted:false}}),200);
+  assert.equal(bridgeResponseStatus("/api/map-sheet",{outcome:"recorded"}),503);
+});

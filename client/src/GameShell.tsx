@@ -1,4 +1,3 @@
-import { HexMap } from "./HexMap";
 import { HotseatSideView } from "./HotseatSideView";
 import { SetupProgress } from "./SetupProgress";
 import { TableViewer } from "./TableViewer";
@@ -22,8 +21,7 @@ export function GameShell() {
           <p className="eyebrow">Campaign workspace</p>
           <h1 id="workspace-title">A system built for the long game.</h1>
           <p className="intro">
-            This private shell now previews schema-validated source tables with
-            errata applied. No scenario or game rules are loaded yet.
+            This private shell supports source-verified opening setup and read-only operational map inspection. Play remains unavailable.
           </p>
 
           <div className="status-card" aria-label="Current session status">
@@ -37,7 +35,7 @@ export function GameShell() {
           <div className="scenario-summary">
             <span className="eyebrow">Current scenario</span>
             <strong>Not selected</strong>
-            <span>Campaign data import is the next phase.</span>
+            <span>Load a compiled local session below.</span>
           </div>
 
           <button className="primary-button" type="button" disabled>
@@ -45,36 +43,15 @@ export function GameShell() {
           </button>
         </aside>
 
-        <section className="map-panel" aria-labelledby="map-title">
-          <div className="map-heading">
-            <div>
-              <p className="eyebrow">Renderer foundation</p>
-              <h2 id="map-title">Operational map</h2>
-            </div>
-            <span className="map-badge">PROCEDURAL PREVIEW</span>
-          </div>
-          <div className="map-frame">
-            <HexMap />
-            <div className="map-caption">
-              <span>NEUTRAL HEX GRID</span>
-              <span>NO SOURCE MAP ASSETS</span>
-            </div>
-          </div>
-          <p className="map-note">
-            Procedural geometry only. Map data, counters, rules and interaction
-            arrive through later verified work.
-          </p>
-        </section>
-
+        <HotseatSideView />
         <TableViewer />
         <SetupProgress />
-        <HotseatSideView />
       </section>
 
       <footer className="footer-bar">
         <span>LOCAL SESSION</span>
         <span className="footer-divider" aria-hidden="true" />
-        <span>SOURCE DATA PREVIEW · RULE ENGINE NOT CONNECTED</span>
+        <span>SOURCE-VERIFIED SETUP · PLAY LOCKED</span>
         <span className="footer-spacer" />
         <span>BUILD 0.1.0</span>
       </footer>

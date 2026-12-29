@@ -1,3 +1,5 @@
+import {SourceMap} from "./SourceMap";
+import {HexMap} from "./HexMap";
 import {parseOpeningMapPreview,type OpeningMapPreview,type StackReport} from "./opening-map-preview";
 import { useRef, useState, type ChangeEvent, type Dispatch, type SetStateAction } from "react";
 import {
@@ -65,6 +67,8 @@ function OwnStack({stack,label}:{stack:StackReport;label:string}){
 
 export function HotseatSideView() {
   const [requestedSide, setRequestedSide] = useState<HotseatSide | "">("");
+  const [liveMap,setLiveMap]=useState(false);
+  const capabilityDetails = useRef<HTMLDetailsElement>(null);
   const [snapshot, setSnapshot] = useState<HotseatSideViewSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [freeUnit,setFreeUnit]=useState("");
@@ -99,7 +103,7 @@ export function HotseatSideView() {
   function selectSide(event: ChangeEvent<HTMLSelectElement>) {
     const nextSide = event.currentTarget.value as HotseatSide | "";
     readGate.current.selectSide(nextSide);
-    setSnapshot(null);
+    setLiveMap(false);setSnapshot(null);
     nearbyTicket.current++;setNearby(null);setNearbyBusy(false);setNearbyError("");setNearbyTarget("");
     setError(null);
     setFreeUnit(""); setFreeCell(""); setSaharanCell(""); setCairoCells({}); setAlexandriaCells({});
@@ -134,7 +138,7 @@ export function HotseatSideView() {
   async function loadLiveView(side: HotseatSide | "") {
     if (!bridgeNonce || !side) return;
     const ticket = readGate.current.beginRead(side);
-    setSnapshot(null);
+    setLiveMap(false);setSnapshot(null);
     setError(null);
     setSelectedSplits({});
     setSelectedSupplyLocations({});
@@ -155,7 +159,7 @@ export function HotseatSideView() {
       const result = await response.json() as { view?: unknown; error?: string };
       if (!response.ok || !result.view) throw new Error(result.error ?? "The compiled local session did not return a view.");
       const parsed = parseHotseatSideView(result.view, side);
-      if (readGate.current.isCurrent(ticket)) setSnapshot(parsed);
+      if (readGate.current.isCurrent(ticket)){setSnapshot(parsed);setLiveMap(true);}
     } catch (cause) {
       if (readGate.current.isCurrent(ticket)) setError(cause instanceof Error ? cause.message : "The compiled local view could not be loaded.");
     }
@@ -184,7 +188,7 @@ export function HotseatSideView() {
       return;
     }
     const ticket = readGate.current.beginRead(side);
-    setSnapshot(null);
+    setLiveMap(false);setSnapshot(null);
     setError(null);
     setBridgeBusy(true);
     setPrepared("applying");
@@ -197,7 +201,7 @@ export function HotseatSideView() {
       const result = await response.json() as { outcome?: string; view?: unknown; error?: string };
       if (result.outcome === "committed-needs-refresh" || result.outcome === "unknown") {
         if (readGate.current.isCurrent(ticket)) {
-          setSnapshot(null);
+          setLiveMap(false);setSnapshot(null);
           setPrepared("needs-refresh");
           setNeedsRefresh(true);
           setError(result.error ?? "The outcome is uncertain. Reload the live view; do not repeat this command.");
@@ -206,7 +210,7 @@ export function HotseatSideView() {
       }
       if (result.outcome === "rejected") {
         if (readGate.current.isCurrent(ticket) && result.view) {
-          setSnapshot(parseHotseatSideView(result.view, side));
+          setSnapshot(parseHotseatSideView(result.view, side));setLiveMap(true);
           setPrepared(null);
           setError(result.error ?? "The compiled runtime rejected the command.");
         } else {
@@ -233,7 +237,7 @@ export function HotseatSideView() {
             unit.location === command.location && unit.recorded_value === command.location &&
             (command.schema !== "cna-local-hotseat-command/v5" || unit.location_kind === command.location_kind));
         if (!exactRecord || (!exactGroup && !exactUnit)) {
-          setSnapshot(null);
+          setLiveMap(false);setSnapshot(null);
           setPrepared("needs-refresh");
           setNeedsRefresh(true);
           setError("The runtime response did not show this exact saved placement. Reload the live view before continuing; do not repeat the command.");
@@ -241,14 +245,14 @@ export function HotseatSideView() {
         }
       }
       if (readGate.current.isCurrent(ticket)) {
-        setSnapshot(parsed);
+        setSnapshot(parsed);setLiveMap(true);
         setFreeUnit(""); setFreeCell(""); setSaharanCell(""); setCairoCells({}); setAlexandriaCells({});
         setPrepared(marker);
         setNeedsRefresh(false);
       }
     } catch (cause) {
       if (readGate.current.isCurrent(ticket)) {
-        setSnapshot(null);
+        setLiveMap(false);setSnapshot(null);
         setPrepared(null);
         setNeedsRefresh(true);
         setError(cause instanceof Error ? cause.message : "The compiled runtime rejected the local command.");
@@ -285,7 +289,7 @@ export function HotseatSideView() {
     const side = requestedSide;
     const ticket = side ? readGate.current.beginRead(side) : null;
     const file = input.files?.[0];
-    setSnapshot(null);
+    setLiveMap(false);setSnapshot(null);
     setError(null);
     setSelectedSplits({});
     setPreparedCommand(null);
@@ -477,6 +481,7 @@ export function HotseatSideView() {
       </div>
       {error && <p className="progress-error" role="alert">{error}</p>}
       {bridgeBusy && <p role="status">Submitting the selected choice to the compiled local runtime…</p>}
+      {liveMap && snapshot && bridgeNonce && !needsRefresh && !bridgeBusy ? <SourceMap key={snapshot.viewer_side} snapshot={snapshot} nonce={bridgeNonce} onInspect={id=>{setCapabilityUnit(id);if(capabilityDetails.current){capabilityDetails.current.open=true;capabilityDetails.current.scrollIntoView({block:"start"});}void loadNearby(id)}}/> : <section aria-label="Neutral operational map"><HexMap/><p>Load a verified live side to inspect the source map. File snapshots remain read-only.</p></section>}
       {snapshot && (
         <div className="hotseat-view-result">
           <p className="hotseat-view-loaded">Loaded {sideLabel} view · setup is pending.</p>
@@ -810,7 +815,7 @@ export function HotseatSideView() {
                     const index=units.findIndex(r=>r.unit_id===capabilityUnit), selected=rows[index];
                     const allowance=selected&&!(selected[5]&(4|256))?selected[capabilityMotion==="movement"?3:4]:null;
                     const cp=/^[0-9]+$/.test(capabilitySpend)?Number(capabilitySpend):NaN;
-                    return <details><summary>Opening capability points (confirmed counters)</summary>
+                    return <details ref={capabilityDetails}><summary>Opening capability points (confirmed counters)</summary>
                       <p>Allowance before disorganisation, not a legal action guarantee. An opening budget cannot be spent until play begins. Formation pace follows resolved physical attachments, not paper assignments.</p>
                       <label>Capability counter <select aria-label="Capability counter" value={selected?capabilityUnit:""} onChange={e=>{nearbyTicket.current++;setNearby(null);setNearbyTarget("");setNearbyError("");setNearbyBusy(false);setCapabilityUnit(e.target.value)}}><option value="">Select confirmed counter</option>{units.map((u,i)=>rows[i]&&<option key={u.unit_id} value={u.unit_id}>{u.unit_id}</option>)}</select></label>
                       {selected&&<div aria-label="Selected counter capability"><p>Printed CPA {selected[0]}; own movement {selected[1]??"unavailable"}, other {selected[2]??"unavailable"}; formation movement {selected[3]??"unavailable"}, other {selected[4]??"unavailable"}.</p>

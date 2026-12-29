@@ -514,6 +514,40 @@ impl MapGraph {
     pub fn hex(&self, id: &HexId) -> Option<&MapHex> {
         self.hexes.get(id)
     }
+    pub fn sheet_view(&self, sheet: &str) -> Result<Value, String> {
+        if !matches!(sheet, "A" | "B" | "C" | "D" | "E" | "M") {
+            return Err("unknown map sheet".to_owned());
+        }
+        let cells = self
+            .hexes
+            .values()
+            .filter(|h| h.sheet == sheet)
+            .collect::<Vec<_>>();
+        let mut edges = Vec::new();
+        for cell in &cells {
+            for edge in self
+                .edges
+                .get(&cell.id)
+                .into_iter()
+                .flat_map(|r| r.values())
+            {
+                if (edge.seam || !edge.features.is_empty())
+                    && (edge.seam || cell.id < edge.destination)
+                {
+                    edges.push(serde_json::json!({"from":cell.id,"to":edge.destination,"direction":edge.direction,"features":edge.features,"higher_hex":edge.higher_hex,"seam":edge.seam}));
+                }
+            }
+        }
+        let boundaries = self
+            .boundaries
+            .iter()
+            .filter(|b| b.hex.as_str().starts_with(sheet))
+            .collect::<Vec<_>>();
+        Ok(
+            serde_json::json!({"schema":"cna-source-map-sheet/v1","sheet":sheet,"odd_rows_shift":"west","cells":cells,"edges":edges,"boundaries":boundaries,"execution_permitted":false}),
+        )
+    }
+
     pub fn stack_ceiling(&self, id: &HexId) -> Option<u32> {
         let terrain = serde_json::to_value(self.hex(id)?.terrain).ok()?;
         self.stack_ceilings.get(terrain.as_str()?).copied()
@@ -957,6 +991,46 @@ mod tests {
                 .elevation,
             Elevation::Up
         );
+    }
+    #[test]
+    fn sheet_query_is_bounded_and_source_complete() {
+        let g = MapGraph::load_checkout().unwrap();
+        let mut total = 0;
+        for sheet in ["A", "B", "C", "D", "E", "M"] {
+            let v = g.sheet_view(sheet).unwrap();
+            let cells = v["cells"].as_array().unwrap();
+            total += cells.len();
+            assert!(!cells.is_empty());
+            assert!(serde_json::to_vec(&v).unwrap().len() < 1024 * 1024);
+            assert!(cells.iter().all(|c| c["sheet"] == sheet));
+            if sheet == "E" {
+                assert!(
+                    cells
+                        .iter()
+                        .all(|c| !c["id"].as_str().unwrap().ends_with("00"))
+                );
+            }
+            if sheet == "M" {
+                assert!(
+                    v["edges"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|e| e["seam"] == false)
+                );
+            }
+            if sheet == "D" {
+                assert!(
+                    v["edges"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|e| e["seam"] == true && e["to"].as_str().unwrap().starts_with("E"))
+                );
+            }
+        }
+        assert_eq!(total, 7073);
+        assert!(g.sheet_view("Z").is_err());
     }
     #[test]
     fn source_crossing_options_exact_quarters_and_conditions() {

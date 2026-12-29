@@ -223,3 +223,9 @@ h2 { margin-bottom: 0; font-family: Georgia, "Times New Roman", serif; font-size
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
 }
+.source-map { margin:1rem 0; padding:1rem; border:1px solid #b6b6a8; border-radius:.5rem; }
+.source-map label,.source-map button { margin:.25rem; }
+.source-map-svg { display:block; width:100%; height:min(65vh,680px); background:#f0eee5; border:1px solid #a2a29a; }
+.source-map-toolbar { display:flex; flex-wrap:wrap; }
+.map-terrain-legend { display:flex; flex-wrap:wrap; gap:.5rem; font-size:.8rem; }
+.map-terrain-legend svg { display:inline-block; vertical-align:middle; }

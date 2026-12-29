@@ -172,10 +172,12 @@ def test_p00_07_proposal_pins_private_stack_and_defers_hardware_acceptance():
     assert client_sources.count('fetch("/api/view"') == 1
     assert client_sources.count('fetch("/api/apply"') == 1
     assert client_sources.count('fetch("/api/nearby"') == 1
+    assert client_sources.count('fetch("/api/map-sheet"') == 1
     without_local_bridge_fetches = (
         client_sources.replace('fetch("/api/view"', "")
         .replace('fetch("/api/apply"', "")
         .replace('fetch("/api/nearby"', "")
+        .replace('fetch("/api/map-sheet"', "")
     )
     assert "fetch(" not in without_local_bridge_fetches
     assert "XMLHttpRequest" not in client_sources

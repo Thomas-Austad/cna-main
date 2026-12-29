@@ -624,7 +624,9 @@ fn run_source_hotseat_bound(arguments: &[String]) -> Result<(), Box<dyn std::err
         "source-hotseat-init" => hotseat_initialize(&options, &policy, &contract),
         "source-hotseat-open" => hotseat_open(&options, &policy, &contract),
         "source-hotseat-view" => hotseat_view(&options, &policy, &contract),
-        "source-hotseat-nearby" => hotseat_nearby(&options, &policy, &contract),
+        "source-hotseat-nearby" | "source-hotseat-map-sheet" => {
+            hotseat_nearby(&options, &policy, &contract)
+        }
         "source-hotseat-record" => hotseat_record(&options, &policy, &contract),
         "source-hotseat-apply-command" => hotseat_apply_command(&options, &policy, &contract),
         "source-hotseat-start" => hotseat_start(&options, &policy),
@@ -765,9 +767,18 @@ fn parse_hotseat_arguments(arguments: &[String]) -> Result<HotseatSessionArgumen
 }
 
 fn validate_hotseat_action(options: &HotseatSessionArguments) -> Result<(), io::Error> {
-    if options.action == "source-hotseat-nearby" {
+    if matches!(
+        options.action.as_str(),
+        "source-hotseat-nearby" | "source-hotseat-map-sheet"
+    ) {
         if options.viewer_side.is_none()
-            || options.preview_unit.is_none()
+            || (options.action == "source-hotseat-nearby" && options.preview_unit.is_none())
+            || (options.action == "source-hotseat-map-sheet"
+                && (options.preview_unit.is_some()
+                    || !matches!(
+                        options.preview_target.as_deref(),
+                        Some("A" | "B" | "C" | "D" | "E" | "M")
+                    )))
             || options.preview_digest.is_none()
             || options.expected_version.is_none()
             || options.requirement_id.is_some()
@@ -1226,6 +1237,27 @@ fn hotseat_nearby(
         return Err(invalid_input("stale map preview session").into());
     }
     let side = options.viewer_side.unwrap().as_str();
+    if options.action == "source-hotseat-map-sheet" {
+        let identity = policy.bundle_identity()?;
+        if identity.source_commit() != "c8769224721feb252cef530a2099cb44efbd6f28"
+            || identity.source_tree() != "56bfb4f6a5a89e1452e89a640347029765749c4a"
+        {
+            return Err(invalid_input("unverified map source bundle").into());
+        }
+        let mut output = cna_runtime::map_geometry::MapGraph::load_checkout()
+            .map_err(invalid_input)?
+            .sheet_view(options.preview_target.as_deref().unwrap())
+            .map_err(invalid_input)?;
+        output["viewer_side"] = serde_json::json!(side);
+        output["session_binding"] = serde_json::to_value(hotseat_session_binding(
+            policy,
+            contract,
+            snapshot.digest(),
+            snapshot.version(),
+        )?)?;
+        println!("{}", serde_json::to_string(&output)?);
+        return Ok(());
+    }
     let unit = RuntimeUnitId::new(options.preview_unit.as_ref().unwrap().clone())?;
     let target = options
         .preview_target
