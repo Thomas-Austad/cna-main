@@ -2465,8 +2465,37 @@ impl SessionState {
         )?;
         for n in &mut neighbors {
             n.own_stack = Some(stacks.report(&graph, &n.destination.id)?);
+            n.own_supply = Some(crate::opening_supply::DirectOpeningSupply::at(
+                &ledger,
+                &n.destination.id,
+            ));
         }
         let origin_stack = stacks.report(&graph, origin)?;
+        let source_row = self.policy.setup_contract.as_ref().unwrap()["opening_toe"]["by_side"]
+            [side]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["unit_id"] == id.as_str())
+            .ok_or("source tariff row absent")?;
+        let tariff = crate::opening_supply::derive_tariff(crate::opening_supply::TariffContext {
+            registry: &reg,
+            ledger: &ledger,
+            id,
+            side,
+            id_code: source_row["id_code"]
+                .as_str()
+                .ok_or("tariff id code absent")?,
+            shell: origin_stack
+                .roots
+                .iter()
+                .find(|r| r.unit_id == id.as_str())
+                .and_then(|r| r.shell),
+            has_children,
+            mode,
+            immobile,
+        })?;
+
         let route_mode = if immobile {
             "immobile"
         } else if partial {
@@ -2478,8 +2507,11 @@ impl SessionState {
                 PreviewMode::Unresolved => "unresolved",
             }
         };
+        let origin_supply = crate::opening_supply::DirectOpeningSupply::at(&ledger, origin);
+        let origin_affordability =
+            crate::opening_supply::DirectOpeningAffordability::inspect(&origin_supply, &tariff);
         Ok(OpeningMapPreview {
-            schema: "cna-opening-map-preview/v4",
+            schema: "cna-opening-map-preview/v5",
             viewer_side: side.to_owned(),
             unit_id: id.as_str().to_owned(),
             origin: graph.hex(origin).ok_or("source origin absent")?.clone(),
@@ -2487,6 +2519,9 @@ impl SessionState {
             movement_allowance: cap.formation_movement_cpa,
             route_mode,
             origin_stack,
+            origin_supply,
+            origin_affordability,
+            supply_tariff: tariff,
             holding_box_counters: stacks.holding_box_counters,
             capability_flags: cap.flags,
             neighbors,

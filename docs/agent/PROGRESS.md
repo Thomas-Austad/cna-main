@@ -1,5 +1,21 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-29 (P04-22/#58 direct abstract supply)
+
+- Baseline `2f62649206802a847619420b47365d2d3d1b9716`; both hosted jobs passed.
+  V5 nearby owner inspection now exposes confirmed direct real supply stock,
+  unknown ammo and separate dummies, conditional selected-counter fuel and
+  ammo tariffs, and individually sufficient same-hex candidates. This is not
+  an executable move, traced range, or combat authorization.
+- Exact local V2 full opening fixture (251.18s), format, clippy, focused tests,
+  26 client, 13 bridge, 34 guards,
+  and source/provenance checks passed. Actual compiled browser verified Bardia,
+  Derna and French company, rejected stale/wrong-owner requests, and changed
+  no saved bytes. Four ordinary views byte-identical.
+  [Evidence](../evidence/P04-22-opening-direct-supply-affordability-2026-12-29.md).
+- #58 remains open; actual payment and full range/phase integration, source
+  setup blockers and Start remain unresolved. Exact hosted CI required.
+
 ## Current checkpoint — 2026-12-27 (P07-03/#88 retained headquarters groups)
 
 - Baseline `774fe4166cc118472efe36391a3748de5423adef`; prior exact CI passed.

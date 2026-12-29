@@ -2,8 +2,12 @@ import type { HotseatSideView } from "./hotseat-side-view-parser.js";
 type Hex={id:string;sheet:string;terrain:string;settlement:string|null;coastal:boolean};
 export type CrossingCost={status:"hypothetical"|"prohibited"|"unresolved";cp_quarters:number|null;reason:string};
 export type RouteOption={route:"off-route"|"road"|"track"|"railroad";normal:CrossingCost;rainstorm:CrossingCost};
-export type NearbyHex={destination:Hex;direction:string;features:string[];higher_hex:string|null;elevation:string;seam:boolean;base_terrain_cp:number|null;cost_status:string;route_options:RouteOption[];own_stack:StackReport;zoc_edge_status:string};
-export type OpeningMapPreview={schema:string;viewer_side:string;unit_id:string;origin:Hex;mode:string;movement_allowance:number|null;route_mode:string;origin_stack:StackReport;holding_box_counters:number;capability_flags:number;neighbors:NearbyHex[];execution_permitted:false;session_binding:{snapshot_digest:string;store_version:number}};
+export type NearbyHex={destination:Hex;direction:string;features:string[];higher_hex:string|null;elevation:string;seam:boolean;base_terrain_cp:number|null;cost_status:string;route_options:RouteOption[];own_stack:StackReport;own_supply:DirectSupply;zoc_edge_status:string};
+export type OpeningMapPreview={schema:string;viewer_side:string;unit_id:string;origin:Hex;mode:string;movement_allowance:number|null;route_mode:string;origin_stack:StackReport;origin_supply:DirectSupply;supply_tariff:SupplyTariff;origin_affordability:DirectAffordability;holding_box_counters:number;capability_flags:number;neighbors:NearbyHex[];execution_permitted:false;session_binding:{snapshot_digest:string;store_version:number}};
+export type DirectSupply={hex_id:string;regular:Array<{inventory_id:string;fuel_points:number;ammo_points:number|null}>;dummy_count:number;known_fuel:number;known_ammo:number;unknown_ammo_count:number;trace_verified:false;expenditure_permitted:false};
+export type SupplyTariff={fuel_per_land_charge:number|null;fuel_basis:string;ammo_half_points_defend:number|null;ammo_half_points_nonphasing_barrage:number|null;ammo_half_points_phasing_assault:number|null;ammo_half_points_phasing_barrage:number|null;ammo_basis:string;stage_spending_known:false;combat_commitment_known:false;expenditure_permitted:false};
+export type ChargeEvidence={charge:number|null;status:string;sufficient_candidates:string[]};
+export type DirectAffordability={fuel:ChargeEvidence;defend:ChargeEvidence;nonphasing_barrage:ChargeEvidence;phasing_assault:ChargeEvidence;phasing_barrage:ChargeEvidence;expenditure_permitted:false};
 const exact=(o:unknown,k:string[]):o is Record<string,unknown>=>!!o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join("|")===[...k].sort().join("|");
 const hexId=(x:unknown)=>typeof x==="string"&&/^[ABCDEM][0-9]{4}$/.test(x);
 const directions=["E","SE","SW","W","NW","NE"];
@@ -45,13 +49,44 @@ function validateStack(value:unknown,h:Hex,snapshot:HotseatSideView){
   const tinyStatus=h.terrain==="major-city"?"no-major-city-limit":tiny>5?"printed-marker-count-unresolved":"within-upper-bound";
   if(JSON.stringify(ids.sort())!==JSON.stringify(expectedRoots)||value.sp_lower!==lo||value.sp_upper!==hi||value.unknown_roots!==unknown||value.possible_tiny!==tiny||value.status!==status||value.tiny_status!==tinyStatus)throw new Error("Invalid stack bounds");
 }
+function validateSupply(value:unknown,h:Hex,snapshot:HotseatSideView){
+  const expected=(snapshot.own.initial_supplies??[]).filter(r=>r.location===h.id&&r.kind==="regular-supply-unit").map(r=>({inventory_id:r.inventory_id,fuel_points:r.fuel_points,ammo_points:r.ammo_points as number|null}));
+  for(const r of snapshot.own.opening_completion?.actual_state.unresolved_supply_rows??[]){
+    if(r.location===h.id&&snapshot.viewer_side==="axis"&&r.source_pointer==="/abstractions/air_and_logistics/replaces/axis/supply/3"&&r.count===1)expected.push({inventory_id:"opening:axis:derna:partial:1",fuel_points:r.fuel_points,ammo_points:null});
+  }
+  const dummies=(snapshot.own.opening_dummy_supply_groups??[]).filter(r=>r.recorded_value===h.id).reduce((n,r)=>n+r.count,0);
+  if(!exact(value,["hex_id","regular","dummy_count","known_fuel","known_ammo","unknown_ammo_count","trace_verified","expenditure_permitted"])||value.hex_id!==h.id||value.dummy_count!==dummies||value.trace_verified!==false||value.expenditure_permitted!==false||!Array.isArray(value.regular)||value.regular.length!==expected.length)throw Error("Invalid own supply candidates");
+  const seen=new Set();
+  for(const r of value.regular){
+    if(!exact(r,["inventory_id","fuel_points","ammo_points"])||seen.has(r.inventory_id)||!expected.some(e=>e.inventory_id===r.inventory_id&&e.fuel_points===r.fuel_points&&e.ammo_points===r.ammo_points))throw Error("Invalid own supply inventory");
+    seen.add(r.inventory_id);
+  }
+  if(value.known_fuel!==expected.reduce((n,r)=>n+r.fuel_points,0)||value.known_ammo!==expected.reduce((n,r)=>n+(r.ammo_points??0),0)||value.unknown_ammo_count!==expected.filter(r=>r.ammo_points===null).length)throw Error("Invalid own supply totals");
+}
+function validateTariff(value:unknown){
+  if(!exact(value,["fuel_per_land_charge","fuel_basis","ammo_half_points_defend","ammo_half_points_nonphasing_barrage","ammo_half_points_phasing_assault","ammo_half_points_phasing_barrage","ammo_basis","stage_spending_known","combat_commitment_known","expenditure_permitted"])||value.expenditure_permitted!==false||value.stage_spending_known!==false||value.combat_commitment_known!==false)throw Error("Invalid supply tariff");
+  const tariffs:Record<string,number|null>={"formation-components-unresolved":null,"immobile-no-land-charge":null,"current-strength-unresolved-or-zero":null,"tank-battalion":2,"tank-company":1,"foot-infantry":0,"motorisation-carrying-infantry-battalion":1,"gun-class-battalion":1,"gun-class-company":0,"gun-class-or-motorisation-unresolved":null,"recce-battalion":1,"recce-company":0,"fuel-class-or-transport-unresolved":null};
+  if(typeof value.fuel_basis!=="string"||!Object.hasOwn(tariffs,value.fuel_basis)||value.fuel_per_land_charge!==tariffs[value.fuel_basis])throw Error("Invalid fuel tariff");
+  const a=value.ammo_half_points_defend;
+  if(![null,1,2].includes(a as number|null)||value.ammo_half_points_nonphasing_barrage!==(a===null?null:Number(a)*2)||value.ammo_half_points_phasing_assault!==(a===null?null:Number(a)*2)||value.ammo_half_points_phasing_barrage!==(a===null?null:Number(a)*4)||(a===null?!["formation-components-unresolved","current-strength-unresolved-or-zero","counter-equivalent-unresolved","combat-role-unresolved"].includes(String(value.ammo_basis)):value.ammo_basis!=="conditional-committed-counter"))throw Error("Invalid ammunition tariff");
+}
+function validateAffordability(value:unknown,stock:DirectSupply,tariff:SupplyTariff){
+  if(!exact(value,["fuel","defend","nonphasing_barrage","phasing_assault","phasing_barrage","expenditure_permitted"])||value.expenditure_permitted!==false)throw Error("Invalid supply affordability");
+  for(const [key,raw,ammo] of [["fuel",tariff.fuel_per_land_charge,false],["defend",tariff.ammo_half_points_defend,true],["nonphasing_barrage",tariff.ammo_half_points_nonphasing_barrage,true],["phasing_assault",tariff.ammo_half_points_phasing_assault,true],["phasing_barrage",tariff.ammo_half_points_phasing_barrage,true]] as const){
+    const charge=raw===null?null:ammo?Math.ceil(raw/2):raw;
+    const ids=charge===null||charge===0?[]:stock.regular.filter(r=>ammo?r.ammo_points!==null&&r.ammo_points>=charge:r.fuel_points>=charge).map(r=>r.inventory_id);
+    const status=charge===null?"charge-unresolved":charge===0?"zero-charge":ids.length?"confirmed-individually-sufficient-candidate":ammo&&stock.unknown_ammo_count>0?"unknown-ammunition-no-known-sufficient-candidate":"no-known-sufficient-direct-candidate";
+    const row=value[key];
+    if(!exact(row,["charge","status","sufficient_candidates"])||row.charge!==charge||row.status!==status||!Array.isArray(row.sufficient_candidates)||JSON.stringify([...row.sufficient_candidates].sort())!==JSON.stringify(ids.sort()))throw Error("Invalid direct charge evidence");
+  }
+}
 export function parseOpeningMapPreview(value:unknown,snapshot:HotseatSideView,unit:string):OpeningMapPreview{
   if(!("session_binding" in snapshot)||!snapshot.session_binding)throw new Error("No live session");
   const binding=snapshot.session_binding, row=snapshot.own.opening_toe?.find(r=>r.unit_id===unit);
   const idx=snapshot.own.opening_toe?.findIndex(r=>r.unit_id===unit)??-1;
   const cap=snapshot.own.opening_capabilities?.[idx];
-  if(!exact(value,["schema","viewer_side","unit_id","origin","mode","movement_allowance","route_mode","origin_stack","holding_box_counters","capability_flags","neighbors","execution_permitted","session_binding"])||
-    value.schema!=="cna-opening-map-preview/v4"||value.viewer_side!==snapshot.viewer_side||value.unit_id!==unit||value.execution_permitted!==false||
+  if(!exact(value,["schema","viewer_side","unit_id","origin","mode","movement_allowance","route_mode","origin_stack","origin_supply","supply_tariff","origin_affordability","holding_box_counters","capability_flags","neighbors","execution_permitted","session_binding"])||
+    value.schema!=="cna-opening-map-preview/v5"||value.viewer_side!==snapshot.viewer_side||value.unit_id!==unit||value.execution_permitted!==false||
     !row||!cap||!hex(value.origin)||value.origin.id!==row.recorded_location||
     !exact(value.session_binding,Object.keys(binding))||Object.entries(binding).some(([k,v])=>(value.session_binding as Record<string,unknown>)[k]!==v)||
     value.movement_allowance!==cap[3]||value.capability_flags!==cap[5]||!["foot","motorised","unresolved"].includes(String(value.mode))||
@@ -61,13 +96,14 @@ export function parseOpeningMapPreview(value:unknown,snapshot:HotseatSideView,un
     !Array.isArray(value.neighbors)||value.neighbors.length>6) throw new Error("Invalid or stale nearby preview");
   if(value.holding_box_counters!==(snapshot.own.opening_unit_registry?.holding_box_units??0))throw new Error("Invalid holding-box census");
   validateStack(value.origin_stack,value.origin,snapshot);
+  validateSupply(value.origin_supply,value.origin,snapshot);validateTariff(value.supply_tariff);validateAffordability(value.origin_affordability,value.origin_supply as DirectSupply,value.supply_tariff as SupplyTariff);
   const attached=(snapshot.own.first_line_truck_splits??[]).some(split=>split.choices.find(c=>c.value===split.recorded_value)?.allocations.some(a=>a.unit_id===unit&&a.motorisation_points>0))||
     (snapshot.own.opening_motorisation??[]).some(r=>r.confirmed&&r.unit_id===unit&&r.attached_points>0)||
     [...(snapshot.own.opening_motorisation_distributions??[]),...(snapshot.own.remaining_motorisation_distributions??[])].some(r=>r.allocations?.some(a=>a.unit_id===unit&&a.attached_points>0));
   if(value.mode==="foot"&&value.route_mode!==(attached?"unresolved-partial-attachment":"foot"))throw new Error("Invalid partial transport route mode");
   const seen=new Set(), dirs=new Set();
   for(const r of value.neighbors){
-    if(!exact(r,["destination","direction","features","higher_hex","elevation","seam","base_terrain_cp","cost_status","route_options","own_stack","zoc_edge_status"])||
+    if(!exact(r,["destination","direction","features","higher_hex","elevation","seam","base_terrain_cp","cost_status","route_options","own_stack","own_supply","zoc_edge_status"])||
        !hex(r.destination)||r.destination.id===value.origin.id||seen.has(r.destination.id)||!directions.includes(String(r.direction))||dirs.has(r.direction)||
        !Array.isArray(r.features)||new Set(r.features).size!==r.features.length||r.features.some(f=>!features.includes(f))||
        ![null,value.origin.id,r.destination.id].includes(r.higher_hex as string|null)||
@@ -75,7 +111,7 @@ export function parseOpeningMapPreview(value:unknown,snapshot:HotseatSideView,un
        r.seam!==(r.destination.sheet!==value.origin.sheet)||(r.seam&&(r.destination.sheet==="M"||value.origin.sheet==="M"))||
        !costs.includes(String(r.cost_status))||(r.cost_status==="terrain-only"?(typeof r.base_terrain_cp!=="number"||!Number.isFinite(r.base_terrain_cp)||r.base_terrain_cp<=0||value.mode==="unresolved"||r.features.length!==0):r.base_terrain_cp!==null))
        throw new Error("Invalid nearby hex projection");
-    validateStack(r.own_stack,r.destination,snapshot);
+    validateStack(r.own_stack,r.destination,snapshot);validateSupply(r.own_supply,r.destination,snapshot);
     const zocEdge=r.destination.terrain==="sea"||r.features.includes("major-river")||r.features.includes("escarpment")?"source-edge-blocked":"entry-eligibility-unresolved";
     if(r.zoc_edge_status!==zocEdge)throw Error("Invalid ZOC edge evidence");
     const expectedRoutes=["off-route",...(r.features.includes("road")?["road"]:[]),...(r.features.includes("track")||r.features.includes("unfinished-road")?["track"]:[]),...(r.features.includes("railroad")?["railroad"]:[])];

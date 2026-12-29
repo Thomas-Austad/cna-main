@@ -247,6 +247,8 @@ pub struct NearbyHex {
     pub route_options: Vec<RouteOption>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub own_stack: Option<crate::opening_stacking::OpeningStackReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_supply: Option<crate::opening_supply::DirectOpeningSupply>,
     pub zoc_edge_status: &'static str,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -926,6 +928,7 @@ impl MapGraph {
                 cost_status: status,
                 route_options,
                 own_stack: None,
+                own_supply: None,
                 zoc_edge_status,
             });
         }
@@ -943,6 +946,9 @@ pub struct OpeningMapPreview {
     pub movement_allowance: Option<u64>,
     pub route_mode: &'static str,
     pub origin_stack: crate::opening_stacking::OpeningStackReport,
+    pub origin_supply: crate::opening_supply::DirectOpeningSupply,
+    pub supply_tariff: crate::opening_supply::AbstractOpeningTariff,
+    pub origin_affordability: crate::opening_supply::DirectOpeningAffordability,
     pub holding_box_counters: u32,
     pub capability_flags: u16,
     pub neighbors: Vec<NearbyHex>,

@@ -16395,6 +16395,46 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
     assert_eq!(geo.origin_stack.confirmed_counters, 1);
     assert_eq!(geo.origin_stack.sp_upper, 0);
     assert!(geo.neighbors.iter().all(|r| r.own_stack.is_some()));
+    assert_eq!(geo.origin_supply.hex_id.as_str(), "C3926");
+    assert!(!geo.origin_supply.expenditure_permitted);
+    assert_eq!(geo.supply_tariff.ammo_half_points_defend, Some(1));
+    assert_eq!(geo.supply_tariff.ammo_half_points_phasing_barrage, Some(4));
+    assert!(!geo.supply_tariff.expenditure_permitted);
+    assert!(geo.neighbors.iter().all(|r| r.own_supply.is_some()));
+    use cna_runtime::opening_supply::DirectOpeningSupply;
+    let axis_ledger = store
+        .store()
+        .state()
+        .opening_logistics_ledger("axis")
+        .unwrap()
+        .unwrap();
+    let derna = DirectOpeningSupply::at(&axis_ledger, &HexId::new("B5925").unwrap());
+    assert_eq!(
+        (
+            derna.regular.len(),
+            derna.known_fuel,
+            derna.known_ammo,
+            derna.unknown_ammo_count
+        ),
+        (1, 10, 0, 1)
+    );
+    assert_eq!(derna.regular[0].ammo_points, None);
+    let bardia = DirectOpeningSupply::at(&axis_ledger, &HexId::new("C4321").unwrap());
+    assert_eq!(
+        (bardia.regular.len(), bardia.known_fuel, bardia.known_ammo),
+        (2, 80, 20)
+    );
+    let cw_ledger = store
+        .store()
+        .state()
+        .opening_logistics_ledger("cw")
+        .unwrap()
+        .unwrap();
+    let matruh = DirectOpeningSupply::at(&cw_ledger, &HexId::new("D3714").unwrap());
+    assert_eq!(
+        (matruh.regular.len(), matruh.known_fuel, matruh.known_ammo),
+        (5, 300, 200)
+    );
 
     assert!(!geo.execution_permitted);
     let target = HexId::new("C3925").unwrap();

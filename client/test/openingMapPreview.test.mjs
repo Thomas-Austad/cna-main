@@ -7,7 +7,11 @@ const snapshot={viewer_side:"cw",session_binding:binding,own:{opening_toe:[{unit
 const hex=id=>({id,sheet:id[0],terrain:"clear",settlement:null,coastal:true});
 const stack=(hex,roots=[])=>({hex_id:hex,terrain_ceiling:6,sp_lower:0,sp_upper:0,unknown_roots:0,confirmed_counters:roots.length,counted_roots:roots.length,attached_counters:0,discretionary_counters:0,possible_tiny:roots.length,tiny_ceiling:5,tiny_status:"within-upper-bound",unattached_motorisation_points:0,road_space_limit:5,road_occupancy_known:false,status:"within-terrain-bound",forced_exception_ceiling:null,zoc_inputs:{combat_sp_lower:0,combat_sp_upper:0,raw_defence_lower:0,raw_defence_upper:roots.length?null:0,cohesion_known:false,qualification:"below-input-threshold",declaration_permitted:false},roots});
 const root={unit_id:id,sp_lower:0,sp_upper:0,shell:false,quota:null,possible_tiny:true,reason:"zero-company-printed-marker-unverified"};
-const preview={schema:"cna-opening-map-preview/v4",viewer_side:"cw",unit_id:id,origin:hex("C3926"),mode:"motorised",movement_allowance:20,route_mode:"motorised",origin_stack:stack("C3926",[root]),holding_box_counters:0,capability_flags:128,neighbors:[{destination:hex("C3925"),direction:"W",features:[],higher_hex:null,elevation:"none",seam:false,base_terrain_cp:2,cost_status:"terrain-only",own_stack:stack("C3925"),zoc_edge_status:"entry-eligibility-unresolved",route_options:[{route:"off-route",normal:{status:"hypothetical",cp_quarters:8,reason:"terrain-and-edge-only"},rainstorm:{status:"hypothetical",cp_quarters:8,reason:"terrain-and-edge-only"}}]}],execution_permitted:false,session_binding:binding};
+const supply=hex=>({hex_id:hex,regular:[],dummy_count:0,known_fuel:0,known_ammo:0,unknown_ammo_count:0,trace_verified:false,expenditure_permitted:false});
+const tariff={fuel_per_land_charge:null,fuel_basis:"fuel-class-or-transport-unresolved",ammo_half_points_defend:1,ammo_half_points_nonphasing_barrage:2,ammo_half_points_phasing_assault:2,ammo_half_points_phasing_barrage:4,ammo_basis:"conditional-committed-counter",stage_spending_known:false,combat_commitment_known:false,expenditure_permitted:false};
+const evidence=(charge,status)=>({charge,status,sufficient_candidates:[]});
+const affordability={fuel:evidence(null,"charge-unresolved"),defend:evidence(1,"no-known-sufficient-direct-candidate"),nonphasing_barrage:evidence(1,"no-known-sufficient-direct-candidate"),phasing_assault:evidence(1,"no-known-sufficient-direct-candidate"),phasing_barrage:evidence(2,"no-known-sufficient-direct-candidate"),expenditure_permitted:false};
+const preview={schema:"cna-opening-map-preview/v5",viewer_side:"cw",unit_id:id,origin:hex("C3926"),mode:"motorised",movement_allowance:20,route_mode:"motorised",origin_stack:stack("C3926",[root]),origin_supply:supply("C3926"),supply_tariff:tariff,origin_affordability:affordability,holding_box_counters:0,capability_flags:128,neighbors:[{destination:hex("C3925"),direction:"W",features:[],higher_hex:null,elevation:"none",seam:false,base_terrain_cp:2,cost_status:"terrain-only",own_stack:stack("C3925"),own_supply:supply("C3925"),zoc_edge_status:"entry-eligibility-unresolved",route_options:[{route:"off-route",normal:{status:"hypothetical",cp_quarters:8,reason:"terrain-and-edge-only"},rainstorm:{status:"hypothetical",cp_quarters:8,reason:"terrain-and-edge-only"}}]}],execution_permitted:false,session_binding:binding};
 test("nearby response is bound to selected owner, unit, saved location and actual capability",()=>{
   assert.deepEqual(parseOpeningMapPreview(preview,snapshot,id),preview);
   for(const altered of [
@@ -22,6 +26,12 @@ test("nearby response is bound to selected owner, unit, saved location and actua
     {...preview,origin_stack:{...preview.origin_stack,forced_exception_ceiling:8}},
     {...preview,neighbors:[{...preview.neighbors[0],route_options:[{route:"off-route",normal:{status:"hypothetical",cp_quarters:0,reason:"terrain-and-edge-only"},rainstorm:{status:"prohibited",cp_quarters:null,reason:"terrain-cost-unresolved"}}]}]},
     {...preview,opponent:{units:[]}},
+    {...preview,origin_supply:{...preview.origin_supply,known_fuel:10}},
+    {...preview,origin_supply:{...preview.origin_supply,regular:[{inventory_id:"opponent",fuel_points:10,ammo_points:10}]}},
+    {...preview,supply_tariff:{...preview.supply_tariff,expenditure_permitted:true}},
+    {...preview,origin_affordability:{...affordability,defend:{charge:1,status:"confirmed-individually-sufficient-candidate",sufficient_candidates:["fake"]}}},
+
+    {...preview,supply_tariff:{...preview.supply_tariff,ammo_half_points_phasing_assault:3}},
     {...preview,origin_stack:{...preview.origin_stack,zoc_inputs:{...preview.origin_stack.zoc_inputs,declaration_permitted:true}}},
     {...preview,origin_stack:{...preview.origin_stack,zoc_inputs:{...preview.origin_stack.zoc_inputs,qualification:"cohesion-and-availability-unresolved"}}},
     {...preview,neighbors:[{...preview.neighbors[0],zoc_edge_status:"source-edge-blocked"}]},
