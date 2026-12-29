@@ -2,7 +2,7 @@ import type { HotseatSideView } from "./hotseat-side-view-parser.js";
 type Hex={id:string;sheet:string;terrain:string;settlement:string|null;coastal:boolean};
 export type CrossingCost={status:"hypothetical"|"prohibited"|"unresolved";cp_quarters:number|null;reason:string};
 export type RouteOption={route:"off-route"|"road"|"track"|"railroad";normal:CrossingCost;rainstorm:CrossingCost};
-export type NearbyHex={destination:Hex;direction:string;features:string[];higher_hex:string|null;elevation:string;seam:boolean;base_terrain_cp:number|null;cost_status:string;route_options:RouteOption[];own_stack:StackReport};
+export type NearbyHex={destination:Hex;direction:string;features:string[];higher_hex:string|null;elevation:string;seam:boolean;base_terrain_cp:number|null;cost_status:string;route_options:RouteOption[];own_stack:StackReport;zoc_edge_status:string};
 export type OpeningMapPreview={schema:string;viewer_side:string;unit_id:string;origin:Hex;mode:string;movement_allowance:number|null;route_mode:string;origin_stack:StackReport;holding_box_counters:number;capability_flags:number;neighbors:NearbyHex[];execution_permitted:false;session_binding:{snapshot_digest:string;store_version:number}};
 const exact=(o:unknown,k:string[]):o is Record<string,unknown>=>!!o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join("|")===[...k].sort().join("|");
 const hexId=(x:unknown)=>typeof x==="string"&&/^[ABCDEM][0-9]{4}$/.test(x);
@@ -13,7 +13,8 @@ const costs=["sea-not-land","conditional-terrain","unit-mode-unresolved","edge-o
 function hex(h:unknown):h is Hex{return exact(h,["id","sheet","terrain","settlement","coastal"])&&hexId(h.id)&&typeof h.id==="string"&&h.sheet===h.id[0]&&typeof h.terrain==="string"&&terrain.includes(h.terrain)&&[null,"village","major-city","oasis","bir"].includes(h.settlement as string|null)&&typeof h.coastal==="boolean";}
 const integer=(n:unknown)=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0;
 export type StackRoot={unit_id:string;sp_lower:number;sp_upper:number;shell:boolean|null;quota:{slots:number;matched_lower:number;matched_upper:number}|null;possible_tiny:boolean;reason:string};
-export type StackReport={hex_id:string;terrain_ceiling:number|null;sp_lower:number;sp_upper:number;unknown_roots:number;confirmed_counters:number;counted_roots:number;attached_counters:number;discretionary_counters:number;possible_tiny:number;tiny_ceiling:number|null;tiny_status:string;unattached_motorisation_points:number;road_space_limit:number;road_occupancy_known:false;status:string;forced_exception_ceiling:null;roots:StackRoot[]};
+export type ZocInputs={combat_sp_lower:number;combat_sp_upper:number;raw_defence_lower:number;raw_defence_upper:number|null;cohesion_known:false;qualification:string;declaration_permitted:false};
+export type StackReport={hex_id:string;terrain_ceiling:number|null;sp_lower:number;sp_upper:number;unknown_roots:number;confirmed_counters:number;counted_roots:number;attached_counters:number;discretionary_counters:number;possible_tiny:number;tiny_ceiling:number|null;tiny_status:string;unattached_motorisation_points:number;road_space_limit:number;road_occupancy_known:false;status:string;forced_exception_ceiling:null;roots:StackRoot[];zoc_inputs:ZocInputs};
 function validateStack(value:unknown,h:Hex,snapshot:HotseatSideView){
   const units=snapshot.own.opening_toe??[], org=snapshot.own.opening_organisation?.dispositions;
   if(!org)throw new Error("Stack preview requires confirmed owner organisation");
@@ -22,7 +23,7 @@ function validateStack(value:unknown,h:Hex,snapshot:HotseatSideView){
   const discretionary=local.filter(({r})=>[".free-location",".saharan-location",".city-location",".alexandria-location"].some(s=>r.requirement_id.endsWith(s))).length;
   const ceiling=h.terrain==="sea"?null:h.terrain==="major-city"?8:h.terrain==="mountain"?3:6;
   const unattached=(snapshot.own.unattached_motorisation_pools?.pools??[]).flatMap(p=>p.allocations??[]).filter(a=>a.location===h.id).reduce((n,a)=>n+a.points,0);
-  if(!exact(value,["hex_id","terrain_ceiling","sp_lower","sp_upper","unknown_roots","confirmed_counters","counted_roots","attached_counters","discretionary_counters","possible_tiny","tiny_ceiling","tiny_status","unattached_motorisation_points","road_space_limit","road_occupancy_known","status","forced_exception_ceiling","roots"])||
+  if(!exact(value,["hex_id","terrain_ceiling","sp_lower","sp_upper","unknown_roots","confirmed_counters","counted_roots","attached_counters","discretionary_counters","possible_tiny","tiny_ceiling","tiny_status","unattached_motorisation_points","road_space_limit","road_occupancy_known","status","forced_exception_ceiling","roots","zoc_inputs"])||
     value.hex_id!==h.id||value.terrain_ceiling!==ceiling||value.confirmed_counters!==local.length||value.counted_roots!==expectedRoots.length||
     value.attached_counters!==local.length-expectedRoots.length||value.discretionary_counters!==discretionary||
     value.unattached_motorisation_points!==unattached||value.road_space_limit!==5||value.road_occupancy_known!==false||value.forced_exception_ceiling!==null||
@@ -36,6 +37,10 @@ function validateStack(value:unknown,h:Hex,snapshot:HotseatSideView){
     if(r.quota!==null&&(!exact(r.quota,["slots","matched_lower","matched_upper"])||!integer(r.quota.slots)||!integer(r.quota.matched_lower)||!integer(r.quota.matched_upper)||Number(r.quota.matched_lower)>Number(r.quota.matched_upper)||Number(r.quota.matched_upper)>Number(r.quota.slots)))throw new Error("Invalid shell quota");
     ids.push(r.unit_id);lo+=Number(r.sp_lower);hi+=Number(r.sp_upper);unknown+=r.sp_lower!==r.sp_upper?1:0;tiny+=r.possible_tiny?1:0;
   }
+  const z=value.zoc_inputs;
+  if(!exact(z,["combat_sp_lower","combat_sp_upper","raw_defence_lower","raw_defence_upper","cohesion_known","qualification","declaration_permitted"])||!integer(z.combat_sp_lower)||!integer(z.combat_sp_upper)||Number(z.combat_sp_lower)>Number(z.combat_sp_upper)||Number(z.combat_sp_lower)>lo||Number(z.combat_sp_upper)>expectedRoots.length*5||!integer(z.raw_defence_lower)||(z.raw_defence_upper!==null&&(!integer(z.raw_defence_upper)||Number(z.raw_defence_lower)>Number(z.raw_defence_upper)))||z.cohesion_known!==false||z.declaration_permitted!==false)throw Error("Invalid ZOC inputs");
+  const qualification=Number(z.combat_sp_upper)<=1||(z.raw_defence_upper!==null&&Number(z.raw_defence_upper)<10)?"below-input-threshold":Number(z.combat_sp_lower)>1&&Number(z.raw_defence_lower)>=10?"cohesion-and-availability-unresolved":"threshold-input-unresolved";
+  if(z.qualification!==qualification||(!local.length&&(z.combat_sp_upper!==0||z.raw_defence_upper!==0)))throw Error("Invalid ZOC qualification");
   const status=ceiling===null?"no-land-ceiling":lo>ceiling?(discretionary===local.length?"discretionary-over-ceiling":discretionary>0?"mixed-location-over-ceiling-review":lo===hi?"fixed-location-over-ceiling-exact-review":"fixed-location-over-ceiling-bounded-review"):hi>ceiling?"terrain-bound-unresolved":"within-terrain-bound";
   const tinyStatus=h.terrain==="major-city"?"no-major-city-limit":tiny>5?"printed-marker-count-unresolved":"within-upper-bound";
   if(JSON.stringify(ids.sort())!==JSON.stringify(expectedRoots)||value.sp_lower!==lo||value.sp_upper!==hi||value.unknown_roots!==unknown||value.possible_tiny!==tiny||value.status!==status||value.tiny_status!==tinyStatus)throw new Error("Invalid stack bounds");
@@ -46,7 +51,7 @@ export function parseOpeningMapPreview(value:unknown,snapshot:HotseatSideView,un
   const idx=snapshot.own.opening_toe?.findIndex(r=>r.unit_id===unit)??-1;
   const cap=snapshot.own.opening_capabilities?.[idx];
   if(!exact(value,["schema","viewer_side","unit_id","origin","mode","movement_allowance","route_mode","origin_stack","holding_box_counters","capability_flags","neighbors","execution_permitted","session_binding"])||
-    value.schema!=="cna-opening-map-preview/v3"||value.viewer_side!==snapshot.viewer_side||value.unit_id!==unit||value.execution_permitted!==false||
+    value.schema!=="cna-opening-map-preview/v4"||value.viewer_side!==snapshot.viewer_side||value.unit_id!==unit||value.execution_permitted!==false||
     !row||!cap||!hex(value.origin)||value.origin.id!==row.recorded_location||
     !exact(value.session_binding,Object.keys(binding))||Object.entries(binding).some(([k,v])=>(value.session_binding as Record<string,unknown>)[k]!==v)||
     value.movement_allowance!==cap[3]||value.capability_flags!==cap[5]||!["foot","motorised","unresolved"].includes(String(value.mode))||
@@ -62,7 +67,7 @@ export function parseOpeningMapPreview(value:unknown,snapshot:HotseatSideView,un
   if(value.mode==="foot"&&value.route_mode!==(attached?"unresolved-partial-attachment":"foot"))throw new Error("Invalid partial transport route mode");
   const seen=new Set(), dirs=new Set();
   for(const r of value.neighbors){
-    if(!exact(r,["destination","direction","features","higher_hex","elevation","seam","base_terrain_cp","cost_status","route_options","own_stack"])||
+    if(!exact(r,["destination","direction","features","higher_hex","elevation","seam","base_terrain_cp","cost_status","route_options","own_stack","zoc_edge_status"])||
        !hex(r.destination)||r.destination.id===value.origin.id||seen.has(r.destination.id)||!directions.includes(String(r.direction))||dirs.has(r.direction)||
        !Array.isArray(r.features)||new Set(r.features).size!==r.features.length||r.features.some(f=>!features.includes(f))||
        ![null,value.origin.id,r.destination.id].includes(r.higher_hex as string|null)||
@@ -71,6 +76,8 @@ export function parseOpeningMapPreview(value:unknown,snapshot:HotseatSideView,un
        !costs.includes(String(r.cost_status))||(r.cost_status==="terrain-only"?(typeof r.base_terrain_cp!=="number"||!Number.isFinite(r.base_terrain_cp)||r.base_terrain_cp<=0||value.mode==="unresolved"||r.features.length!==0):r.base_terrain_cp!==null))
        throw new Error("Invalid nearby hex projection");
     validateStack(r.own_stack,r.destination,snapshot);
+    const zocEdge=r.destination.terrain==="sea"||r.features.includes("major-river")||r.features.includes("escarpment")?"source-edge-blocked":"entry-eligibility-unresolved";
+    if(r.zoc_edge_status!==zocEdge)throw Error("Invalid ZOC edge evidence");
     const expectedRoutes=["off-route",...(r.features.includes("road")?["road"]:[]),...(r.features.includes("track")||r.features.includes("unfinished-road")?["track"]:[]),...(r.features.includes("railroad")?["railroad"]:[])];
     if(!Array.isArray(r.route_options)||r.route_options.length!==expectedRoutes.length)throw new Error("Invalid route option count");
     const reasons=["terrain-and-edge-only","sea-not-land","immobile-counter","partial-motorisation-mixed-mode","unit-mode-unresolved","motorised-up-escarpment","route-endpoint-unverified","rail-construction-unverified","coastal-edge-rule-unresolved","salt-marsh-vehicle-route-conflict","salt-marsh-off-route-vehicle","swamp-road-or-rail-only","rainstorm-wadi-needs-road-or-rail","motorised-major-river-needs-road-or-rail","foot-major-river-source-conflict","terrain-cost-unresolved","motorised-road-down-escarpment-unresolved","elevation-unresolved","motorised-down-escarpment-needs-track","foot-major-river-rail-cost-unresolved","edge-cost-unresolved","rainstorm-not-applicable-malta","rainstorm-river-needs-road-or-rail","rainstorm-delta-vehicle-needs-road-or-rail","motorised-vehicle-class-unverified"];

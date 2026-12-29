@@ -2479,7 +2479,7 @@ impl SessionState {
             }
         };
         Ok(OpeningMapPreview {
-            schema: "cna-opening-map-preview/v3",
+            schema: "cna-opening-map-preview/v4",
             viewer_side: side.to_owned(),
             unit_id: id.as_str().to_owned(),
             origin: graph.hex(origin).ok_or("source origin absent")?.clone(),

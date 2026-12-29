@@ -247,6 +247,7 @@ pub struct NearbyHex {
     pub route_options: Vec<RouteOption>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub own_stack: Option<crate::opening_stacking::OpeningStackReport>,
+    pub zoc_edge_status: &'static str,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -906,6 +907,14 @@ impl MapGraph {
                 immobile,
                 verified_medium,
             );
+            let zoc_edge_status = if h.terrain == Terrain::Sea
+                || e.features.contains(&Feature::MajorRiver)
+                || e.features.contains(&Feature::Escarpment)
+            {
+                "source-edge-blocked"
+            } else {
+                "entry-eligibility-unresolved"
+            };
             out.push(NearbyHex {
                 destination: h,
                 direction: e.direction,
@@ -917,6 +926,7 @@ impl MapGraph {
                 cost_status: status,
                 route_options,
                 own_stack: None,
+                zoc_edge_status,
             });
         }
         Ok(out)

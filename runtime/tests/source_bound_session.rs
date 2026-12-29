@@ -16165,6 +16165,8 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         );
     }
     assert_eq!(store.store().state().missing_requirements().len(), 2);
+    let mut axis_before_hidden_org = None;
+    let audit_unit = RuntimeUnitId::new("unit:it:xviii-libyan-bn").unwrap();
     for side in ["axis", "cw"] {
         let id = format!("setup.{side}.opening.organisation");
         let claim = store
@@ -16226,6 +16228,20 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
             .is_err()
         );
         assert_eq!(capture_tree(&save).unwrap(), before);
+        let own_preview = store
+            .store()
+            .state()
+            .opening_map_preview("axis", &audit_unit, None)
+            .unwrap();
+        if side == "axis" {
+            axis_before_hidden_org = Some(own_preview);
+        } else {
+            assert_eq!(
+                axis_before_hidden_org.take(),
+                Some(own_preview),
+                "opponent hidden organisation cannot affect owner map preview"
+            );
+        }
     }
     for side in ["axis", "cw"] {
         let ledger = store
@@ -16323,8 +16339,32 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         ),
         (4, 4, Some(8), 4)
     );
+    assert_eq!(
+        (
+            cairo.zoc_inputs.combat_sp_lower,
+            cairo.zoc_inputs.combat_sp_upper
+        ),
+        (4, 4)
+    );
+    assert_eq!(
+        (
+            cairo.zoc_inputs.raw_defence_lower,
+            cairo.zoc_inputs.raw_defence_upper
+        ),
+        (42, Some(48))
+    );
+    assert_eq!(
+        cairo.zoc_inputs.qualification,
+        "cohesion-and-availability-unresolved"
+    );
     let french_stack = &cw_stacks.occupied[&HexId::new("C3926").unwrap()];
     assert_eq!((french_stack.sp_lower, french_stack.sp_upper), (0, 0));
+    assert_eq!(
+        french_stack.zoc_inputs.qualification,
+        "below-input-threshold"
+    );
+    assert!(!french_stack.zoc_inputs.declaration_permitted);
+    assert!(!french_stack.zoc_inputs.cohesion_known);
     assert!(
         axis_stacks
             .occupied

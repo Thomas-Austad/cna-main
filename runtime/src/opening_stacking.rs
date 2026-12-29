@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-const PINS: [(&str, &str); 10] = [
+const PINS: [(&str, &str); 14] = [
     (
         "data/oa/it.json",
         "04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c",
@@ -50,6 +50,22 @@ const PINS: [(&str, &str); 10] = [
         "rulings/R-142.md",
         "541c4d373f7c06c17e92f30282c6f54b346f297920f42c0faf4eb88727ae684c",
     ),
+    (
+        "rules/10-units-and-state.md",
+        "09362ea60871dbcd933f735f21b4fc4d136e488cf9e4f9eed507cfb4a9e44c78",
+    ),
+    (
+        "rules/60-combat.md",
+        "15f65c545f2e40d0c759ff422e354776338919d4d9c159fceb543b9e019e96aa",
+    ),
+    (
+        "rulings/R-164.md",
+        "5ce347af5fd949a1726ae7f9888480de2babf181d2182146b61ce163e1d25587",
+    ),
+    (
+        "data/errata/INDEX.md",
+        "f1584592772fbffabdefa1243621aa51c9aa74422eb73207c6e537cf9cc09c37",
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -67,6 +83,43 @@ pub struct StackContribution {
     pub quota: Option<ShellQuota>,
     pub possible_tiny: bool,
     pub reason: &'static str,
+}
+
+/// Source-rated input bounds, BEFORE unknown cohesion/ammo and any declaration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OpeningZocInputs {
+    pub combat_sp_lower: u32,
+    pub combat_sp_upper: u32,
+    pub raw_defence_lower: u64,
+    pub raw_defence_upper: Option<u64>,
+    pub cohesion_known: bool,
+    pub qualification: &'static str,
+    pub declaration_permitted: bool,
+}
+impl Default for OpeningZocInputs {
+    fn default() -> Self {
+        Self {
+            combat_sp_lower: 0,
+            combat_sp_upper: 0,
+            raw_defence_lower: 0,
+            raw_defence_upper: Some(0),
+            cohesion_known: false,
+            qualification: "below-input-threshold",
+            declaration_permitted: false,
+        }
+    }
+}
+impl OpeningZocInputs {
+    fn finish(&mut self) {
+        self.qualification =
+            if self.combat_sp_upper <= 1 || self.raw_defence_upper.is_some_and(|u| u < 10) {
+                "below-input-threshold"
+            } else if self.combat_sp_lower > 1 && self.raw_defence_lower >= 10 {
+                "cohesion-and-availability-unresolved"
+            } else {
+                "threshold-input-unresolved"
+            };
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OpeningStackReport {
@@ -88,6 +141,7 @@ pub struct OpeningStackReport {
     pub status: &'static str,
     pub forced_exception_ceiling: Option<u32>,
     pub roots: Vec<StackContribution>,
+    pub zoc_inputs: OpeningZocInputs,
 }
 #[derive(Debug, Clone, Default)]
 pub struct OpeningStackSnapshot {
@@ -139,6 +193,7 @@ fn empty_report(
         },
         forced_exception_ceiling: None,
         roots: vec![],
+        zoc_inputs: OpeningZocInputs::default(),
     }
 }
 #[derive(Clone)]
@@ -320,9 +375,168 @@ struct Derive<'a> {
     ledger: &'a OpeningLogisticsLedger,
     kids: BTreeMap<RuntimeUnitId, Vec<RuntimeUnitId>>,
     memo: BTreeMap<RuntimeUnitId, StackContribution>,
+    pre_exemption_upper: BTreeMap<RuntimeUnitId, u32>,
     visiting: BTreeSet<RuntimeUnitId>,
 }
+fn combat_type(t: &str) -> bool {
+    [
+        "Infantry",
+        "Tank",
+        "Recce",
+        "Reconnaissance",
+        "Anti-tank",
+        "Anti-air",
+        "Light Anti-air",
+        "Heavy Anti-air",
+        "Artillery",
+    ]
+    .iter()
+    .any(|p| t.starts_with(p))
+}
+fn rating_bounds(rating: &Value, points: u64, conditional: bool) -> (u64, Option<u64>) {
+    if let Some(n) = rating.as_u64() {
+        let raw = n * points;
+        return (if conditional { 0 } else { raw }, Some(raw));
+    }
+    if rating.is_null() {
+        return (0, Some(0));
+    }
+    if let Some(n) = rating
+        .as_str()
+        .and_then(|s| s.strip_prefix('('))
+        .and_then(|s| s.strip_suffix(')'))
+        .and_then(|s| s.parse::<u64>().ok())
+    {
+        return (0, Some(n * points));
+    }
+    (0, None)
+}
 impl Derive<'_> {
+    // True/false bounds for whether at least one actual combat counter is
+    // present in a root tree; unknown TOE cannot become a known combat unit.
+    fn combat_presence(&self, id: &RuntimeUnitId) -> (bool, bool) {
+        let (_, m) = self.reg.get(id).unwrap();
+        let t = self.src.units[id.as_str()].chart["unit_type"]
+            .as_str()
+            .unwrap_or("");
+        let mut presence = if combat_type(t) {
+            match m.strength.counter_points() {
+                Some(n) => (n > 0, n > 0),
+                None => (false, true),
+            }
+        } else if t == "Headquarters" {
+            match &m.strength {
+                PromotedOpeningStrength::HeadquartersOwnComponent(e)
+                    if e.current_toe_points > 0 =>
+                {
+                    (false, true)
+                }
+                _ => (false, false),
+            }
+        } else {
+            (false, false)
+        };
+        for kid in self.kids.get(id).into_iter().flatten() {
+            let p = self.combat_presence(kid);
+            presence.0 |= p.0;
+            presence.1 |= p.1;
+        }
+        presence
+    }
+    // A mixed or unknown formation cannot inherit its whole stack lower
+    // bound as qualifying combat SP merely because one child is combat.
+    fn fully_combat_supported(&self, id: &RuntimeUnitId) -> bool {
+        let (_, m) = self.reg.get(id).unwrap();
+        let t = self.src.units[id.as_str()].chart["unit_type"]
+            .as_str()
+            .unwrap_or("");
+        let kids = self.kids.get(id).map(Vec::as_slice).unwrap_or(&[]);
+        let own = if t == "Headquarters" {
+            !kids.is_empty()
+        } else {
+            combat_type(t) && m.strength.counter_points().is_some_and(|p| p > 0)
+        };
+        own && kids.iter().all(|kid| self.fully_combat_supported(kid))
+    }
+    fn raw_defence_tree(&self, id: &RuntimeUnitId) -> (u64, Option<u64>) {
+        let (_, m) = self.reg.get(id).unwrap();
+        let chart = &self.src.units[id.as_str()].chart;
+        let t = chart["unit_type"].as_str().unwrap_or("");
+        let own_hq = matches!(
+            m.strength,
+            PromotedOpeningStrength::HeadquartersOwnComponent(_)
+        );
+        let own = if combat_type(t)
+            || own_hq
+            || (t != "Headquarters" && !chart["close_assault_defence"].is_null())
+        {
+            let (points, weapons) = match &m.strength {
+                PromotedOpeningStrength::Counter(e) => {
+                    (e.current_toe_points, &e.weapon_system_points[..])
+                }
+                PromotedOpeningStrength::RefinedCounter(e)
+                | PromotedOpeningStrength::HeadquartersOwnComponent(e) => {
+                    (Some(e.current_toe_points), &e.weapon_system_points[..])
+                }
+                _ => (None, &[][..]),
+            };
+            match points {
+                None => (0, None),
+                Some(0) => (0, Some(0)),
+                Some(n) if !weapons.is_empty() => {
+                    let sum = weapons.iter().map(|w| w.points).sum::<u64>();
+                    if sum != n {
+                        (0, None)
+                    } else {
+                        weapons.iter().fold((0, Some(0)), |(lo, hi), w| {
+                            let (l, h) = self
+                                .src
+                                .weapon_rows
+                                .get(&w.weapon_id)
+                                .map(|r| {
+                                    let conditional = own_hq
+                                        || !combat_type(t)
+                                        || matches!(
+                                            r["class"].as_str(),
+                                            Some("artillery" | "anti-air")
+                                        );
+                                    rating_bounds(
+                                        &r["close_assault_defence"],
+                                        w.points,
+                                        conditional,
+                                    )
+                                })
+                                .unwrap_or((0, None));
+                            (lo + l, hi.zip(h).map(|(a, b)| a + b))
+                        })
+                    }
+                }
+                Some(_) if chart["close_assault_defence"].is_null() => {
+                    // The unit chart delegates tank/gun ratings to weapon
+                    // rows; absence of assigned weapon evidence is unknown.
+                    (0, None)
+                }
+                Some(n) => rating_bounds(
+                    &chart["close_assault_defence"],
+                    n,
+                    own_hq
+                        || !combat_type(t)
+                        || t.starts_with("Artillery")
+                        || t.contains("Anti-air"),
+                ),
+            }
+        } else {
+            (0, Some(0))
+        };
+        self.kids
+            .get(id)
+            .into_iter()
+            .flatten()
+            .fold(own, |(lo, hi), kid| {
+                let (l, h) = self.raw_defence_tree(kid);
+                (lo + l, hi.zip(h).map(|(a, b)| a + b))
+            })
+    }
     fn known_combat_descendant(
         &self,
         id: &RuntimeUnitId,
@@ -526,6 +740,7 @@ impl Derive<'_> {
             r.sp_lower = 0;
             r.reason = "formation-combat-component-unresolved";
         }
+        self.pre_exemption_upper.insert(id.clone(), r.sp_upper);
         // Named garrison context is NOT a printed G marker. In a settlement
         // preserve uncertainty instead of declaring a free counter.
         if (source.formation.contains("garrison") || id.as_str().contains("garrison"))
@@ -645,6 +860,7 @@ pub(crate) fn derive_opening_stacks(
         ledger,
         kids,
         memo: BTreeMap::new(),
+        pre_exemption_upper: BTreeMap::new(),
         visiting: BTreeSet::new(),
     };
     for id in root_ids {
@@ -659,6 +875,16 @@ pub(crate) fn derive_opening_stacks(
         r.sp_upper += contribution.sp_upper;
         r.unknown_roots += u32::from(contribution.sp_lower != contribution.sp_upper);
         r.possible_tiny += u32::from(contribution.possible_tiny);
+        let (known, possible) = derive.combat_presence(&id);
+        if known && derive.fully_combat_supported(&id) {
+            r.zoc_inputs.combat_sp_lower += contribution.sp_lower;
+        }
+        if possible {
+            r.zoc_inputs.combat_sp_upper += derive.pre_exemption_upper[&id];
+        }
+        let (lo, hi) = derive.raw_defence_tree(&id);
+        r.zoc_inputs.raw_defence_lower += lo;
+        r.zoc_inputs.raw_defence_upper = r.zoc_inputs.raw_defence_upper.zip(hi).map(|(a, b)| a + b);
         r.roots.push(contribution);
     }
     for a in &ledger.unattached {
@@ -672,6 +898,7 @@ pub(crate) fn derive_opening_stacks(
         }
     }
     for r in snapshot.occupied.values_mut() {
+        r.zoc_inputs.finish();
         if r.tiny_ceiling.is_some_and(|n| r.possible_tiny > n) {
             r.tiny_status = "printed-marker-count-unresolved";
         }
@@ -699,6 +926,44 @@ pub(crate) fn derive_opening_stacks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn zoc_source_inputs_threshold_and_rating() {
+        assert!(combat_type("Infantry Bn-Eq"));
+        assert!(combat_type("Anti-tank Company-Eq"));
+        assert!(!combat_type("Engineer Battalion-Eq"));
+        assert!(!combat_type("Headquarters"));
+        assert_eq!(
+            rating_bounds(&serde_json::json!(6), 3, false),
+            (18, Some(18))
+        );
+        assert_eq!(rating_bounds(&serde_json::json!(1), 6, true), (0, Some(6)));
+        assert_eq!(
+            rating_bounds(&serde_json::json!("(2)"), 3, false),
+            (0, Some(6))
+        );
+        let mut q = OpeningZocInputs {
+            combat_sp_lower: 1,
+            combat_sp_upper: 1,
+            raw_defence_lower: 10,
+            raw_defence_upper: Some(10),
+            ..Default::default()
+        };
+        q.finish();
+        assert_eq!(q.qualification, "below-input-threshold");
+        q.combat_sp_lower = 2;
+        q.combat_sp_upper = 2;
+        q.raw_defence_lower = 9;
+        q.raw_defence_upper = Some(9);
+        q.finish();
+        assert_eq!(q.qualification, "below-input-threshold");
+        q.raw_defence_upper = None;
+        q.finish();
+        assert_eq!(q.qualification, "threshold-input-unresolved");
+        q.raw_defence_lower = 10;
+        q.finish();
+        assert_eq!(q.qualification, "cohesion-and-availability-unresolved");
+        assert!(!q.declaration_permitted);
+    }
     #[test]
     fn source_tables_and_slot_matching() {
         let src = SourceTables::load().unwrap();
