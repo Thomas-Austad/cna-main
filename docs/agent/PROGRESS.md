@@ -1,5 +1,30 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-29 (P04-21/#57 stage weather)
+
+- Baseline `4aecea18030af4f1854a1a8eba86b9bbccdd1b2c` passed exact
+  Windows and Ubuntu [CI 52664684041](https://github.com/Thomas-Austad/cna-main/actions/runs/52664684041).
+  Added a separate deterministic durable stage B weather determination
+  transaction, with source-corrected calendar and storm locations and
+  trusted initiative/declaration authority. No player-supplied dice, no
+  reroll, exposed random seed or live phase advance.
+- Verified all 111 game turns, 144 sequential-dice combinations across
+  the seasons, all six storm-location faces, and independently calculated
+  normal/hot/rain/sandstorm RNG and rejection-sampling fixtures.
+  Four durable outcomes reopened exactly; invalid actor/stage/phase,
+  version, reroll and corrupted replay rejected. Localised weather keeps
+  unknown geography explicit and excludes off-map regions.
+- Independent root exact patch match, 40 runtime tests (three weather
+  tests 0.07s), format/clippy, 99 repository checks, four table-manifest
+  checks, Python lint/format and source/trace/rights/audit validation
+  passed. Only 29.1/29.6/29.7 move to partial, preserving all table
+  catalog provenance and exact reviewed register fingerprint.
+  [Evidence](../evidence/P04-stage-weather.md).
+- Full weather effects, source Start/convoy and authoritative stage B
+  binding remain open, as do #57 and its original prerequisites.
+  Exact Windows/Ubuntu CI pending; no source assets or live gate changes.
+
+
 ## Current checkpoint — 2026-12-29 (P04-01/02/22; #37/#38/#58 foot step)
 
 - Baseline `983438cbff29bea2affde685fe0c320ed5588300` passed exact Windows

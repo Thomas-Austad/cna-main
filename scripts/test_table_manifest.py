@@ -215,12 +215,14 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     opening_rail_terminal_cases = {"60.7"}
     opening_axis_attachment_cases = {"60.31"}
     opening_direct_supply_cases = {"32.16", "32.21", "32.24"}
+    stage_weather_cases = {"29.1", "29.6", "29.7"}
     partially_implemented = (
         clock_cases
         | opening_initiative_cases
         | opening_rail_terminal_cases
         | opening_axis_attachment_cases
         | opening_direct_supply_cases
+        | stage_weather_cases
         | {"32.11", "32.18", "59.2", "59.65", "60.92"}
     )
     assert {
@@ -378,6 +380,17 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
             expected_evidence += (
                 "; docs/data/schedule-manifest.json; "
                 "docs/evidence/P01-07-schedule-validation.md"
+            )
+        if case in stage_weather_cases:
+            expected_owner += (
+                "; P04-21 (#57; controlled stage weather determination only)"
+            )
+            expected_code += "; runtime/src/stage_weather.rs"
+            expected_tests += "; runtime/tests/stage_weather.rs"
+            expected_evidence += "; docs/evidence/P04-stage-weather.md"
+            assert (
+                row["ruling_or_errata"]
+                == {"29.1": "E-024", "29.6": "E-025", "29.7": ""}[case]
             )
         assert row["owner_or_issue"] == expected_owner
         assert row["code_path"] == expected_code

@@ -19,6 +19,7 @@ pub mod schedule_application;
 pub mod session_handoff;
 pub mod source_scheduled_arrival;
 pub mod source_setup_contract;
+pub mod stage_weather;
 
 use std::collections::BTreeMap;
 use std::error::Error;
