@@ -1,5 +1,31 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-30 (#14/#24/#58 source-scheduled reinforcement)
+
+- Baseline `672b17b6b768139cc155905291dac1819228336d` passed both
+  platforms [CI 52718097086](https://github.com/Thomas-Austad/cna-main/actions/runs/52718097086).
+  Integrated the first Commonwealth scheduled ground reinforcement into
+  controlled phase D at GT1 OS3. Source schedule, OA, characteristic and
+  weapon IDs, map and stack charts determine the eight-member Polish
+  Brigade presence in a selected verified empty Cairo city hex.
+- Receipt includes nominal parent relations, known printed CPA and TOE,
+  known formation morale and zero first-hex CP. Unknown HQ strength,
+  physical attachment and effective CPA remain explicit. Reserve a
+  conservative eight SP, not an assertion of physical formation state.
+  Complete trusted prior identity census is required; no duplicate
+  roster or synthetic schedule ledger. Earlier OS1/2 cannot arrive.
+- Root exact worker patch match, 45 compiled runtime tests (arrival
+  11.26s), 99 repository tests, 11 table/schedule checks, Rust fmt/clippy,
+  Python lint/format, source/rights/trace/SPI validation passed. Five
+  controlled full-path fixtures; two valid destination alternatives
+  persist/reopen at revision 9, invalid/prior-present attempts leave the
+  save unchanged. Cases 4.42 and 20.11 partial; earlier schedule catalog
+  evidence preserved. [Evidence](../evidence/P04-controlled-polish-arrival.md).
+- #14/#24/#58 remain open; actual scenario readiness, other cargo and
+  supplies, physical deployment and D completion are unresolved.
+  Exact commit CI pending; no live Start or release gate change.
+
+
 ## Current checkpoint — 2026-12-30 (#24/#55 joint C completion and training)
 
 - Baseline `bd7a1af0d305ecb72beef27db340f877d870bbaa` passed both

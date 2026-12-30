@@ -1,5 +1,8 @@
 //! Controlled GT1 operations-stage A -> B -> C -> D cursor. Trusted callers
 //! attest prior completion; this does not start a live source scenario.
+use crate::stage_arrival::{
+    self, ArrivalAuthority, ArrivalCommand, ControlledArrivalInventory, ReinforcementReceipt,
+};
 use crate::stage_joint_c::{
     self, ControlledJointInventory, FinishSegmentCommand, JointAuthority, JointCState,
     TrainingCommand,
@@ -91,6 +94,7 @@ pub struct VerifiedStageEntry {
     identity: String,
     organisation: Option<OrganisationAuthority>,
     joint: Option<JointAuthority>,
+    arrival: Option<ArrivalAuthority>,
 }
 impl VerifiedStageEntry {
     /// Controlled Graziani GT1 only; stages 2/3 additionally require the host's
@@ -142,6 +146,7 @@ impl VerifiedStageEntry {
             identity,
             organisation: None,
             joint: None,
+            arrival: None,
         })
     }
     /// Optional controlled C board, bound to authority before phase A.
@@ -180,6 +185,26 @@ impl VerifiedStageEntry {
         self.joint = Some(JointAuthority::new(inventory, &org)?);
         Ok(self)
     }
+    pub fn with_controlled_arrival_inventory(
+        mut self,
+        inventory: ControlledArrivalInventory,
+    ) -> Result<Self, String> {
+        if self.arrival.is_some() || self.joint.is_none() {
+            return Err("arrival inventory requires joint controlled stage authority".into());
+        }
+        let org = self
+            .organisation
+            .as_ref()
+            .ok_or("missing controlled board")?
+            .initial();
+        let mut h = Sha256::new();
+        h.update(b"cna-stage-arrival-entry-v1\0");
+        h.update(self.identity.as_bytes());
+        h.update(serde_json::to_vec(&inventory).map_err(|e| e.to_string())?);
+        self.identity = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        self.arrival = Some(ArrivalAuthority::new(inventory, &org)?);
+        Ok(self)
+    }
     fn weather(&self, order: PlayerOrder) -> Result<StageWeatherAuthority, String> {
         StageWeatherAuthority::after_verified_declaration(
             self.stage,
@@ -202,6 +227,8 @@ pub struct StageCursor {
     organisation: Option<OrganisationState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     joint: Option<JointCState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reinforcement: Option<ReinforcementReceipt>,
 }
 impl StageCursor {
     pub fn new(a: &VerifiedStageEntry) -> Self {
@@ -214,6 +241,7 @@ impl StageCursor {
             weather: None,
             organisation: a.organisation.as_ref().map(OrganisationAuthority::initial),
             joint: a.joint.as_ref().map(|_| JointCState::new()),
+            reinforcement: None,
         }
     }
     pub fn phase(&self) -> StagePhase {
@@ -231,7 +259,23 @@ impl StageCursor {
     pub fn joint(&self) -> Option<&JointCState> {
         self.joint.as_ref()
     }
+    pub fn reinforcement(&self) -> Option<&ReinforcementReceipt> {
+        self.reinforcement.as_ref()
+    }
     fn validate(&self, a: &VerifiedStageEntry) -> Result<(), String> {
+        if let Some(r) = &self.reinforcement {
+            if self.phase != StagePhase::DConvoyArrival
+                || self.stage.game_turn != 1
+                || self.stage.operations_stage != 3
+            {
+                return Err("reinforcement outside due D".into());
+            }
+            a.arrival
+                .as_ref()
+                .ok_or("missing arrival authority")?
+                .validate(self.organisation.as_ref().ok_or("missing organisation")?, r)?;
+        }
+
         match (&self.joint, &a.joint) {
             (None, None) => {
                 if self.phase == StagePhase::DConvoyArrival {
@@ -413,6 +457,26 @@ fn reduce(s: &mut StageCursor, event: &LoggedEvent, a: &VerifiedStageEntry) -> R
                     &e.command,
                 )?;
         }
+        stage_arrival::ARRIVAL_EVENT => {
+            let e: JointEvent<ArrivalCommand> =
+                serde_json::from_value(event.payload.clone()).map_err(|e| e.to_string())?;
+            if e.authority_identity != a.identity
+                || e.command.stage != s.stage
+                || s.phase != StagePhase::DConvoyArrival
+                || s.reinforcement.is_some()
+            {
+                return Err("invalid arrival authority/phase or already arrived".into());
+            }
+            s.reinforcement = Some(
+                a.arrival
+                    .as_ref()
+                    .ok_or("missing arrival authority")?
+                    .apply(
+                        s.organisation.as_ref().ok_or("missing organisation")?,
+                        &e.command,
+                    )?,
+            );
+        }
         _ => return Err("unexpected stage cursor event".into()),
     }
     Ok(())
@@ -569,6 +633,22 @@ pub fn declare_training(
         request,
         version,
         stage_joint_c::TRAINING_EVENT,
+        command,
+    )
+}
+pub fn apply_reinforcement_arrival(
+    store: &mut DurableEventStore<StageCursor>,
+    a: &VerifiedStageEntry,
+    request: impl Into<String>,
+    version: u64,
+    command: ArrivalCommand,
+) -> Result<DurableTransactionReceipt, DurableCommandError> {
+    joint_command(
+        store,
+        a,
+        request,
+        version,
+        stage_arrival::ARRIVAL_EVENT,
         command,
     )
 }
