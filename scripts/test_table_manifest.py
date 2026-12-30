@@ -237,10 +237,21 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     )
     for case in clock_cases:
         row = by_case[case]
-        assert row["owner_or_issue"] == "P02-05 (#22)"
-        assert row["code_path"] == "engine/src/lib.rs"
-        assert row["tests"] == "engine/tests/clock.rs"
-        assert row["review_evidence"] == "docs/evidence/P02-05-turn-clock-2026-12-04.md"
+        suffix = "; controlled GT1 A-B-C cursor (#23/#24/#57)" if case == "5.2" else ""
+        assert row["owner_or_issue"] == "P02-05 (#22)" + suffix
+        assert row["code_path"] == "engine/src/lib.rs" + (
+            "; runtime/src/stage_cursor.rs" if case == "5.2" else ""
+        )
+        assert row["tests"] == "engine/tests/clock.rs" + (
+            "; runtime/tests/stage_cursor.rs" if case == "5.2" else ""
+        )
+        assert row[
+            "review_evidence"
+        ] == "docs/evidence/P02-05-turn-clock-2026-12-04.md" + (
+            "; docs/evidence/P02-controlled-stage-declaration-weather.md"
+            if case == "5.2"
+            else ""
+        )
     for case in opening_initiative_cases:
         row = by_case[case]
         assert row["owner_or_issue"].startswith("P02-06 (#23;")
@@ -252,9 +263,15 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
             ),
         }
         assert all(token in row["code_path"] for token in expected_code_tokens[case])
+        assert row["owner_or_issue"].endswith(
+            "; controlled GT1 A-B-C cursor (#23/#24/#57)"
+        )
+        assert row["code_path"].endswith("; runtime/src/stage_cursor.rs")
         assert "source_bound_session.rs" in row["tests"]
+        assert row["tests"].endswith("; runtime/tests/stage_cursor.rs")
         assert row["review_evidence"] == (
             "docs/evidence/P02-06-source-bound-opening-order-2026-12-20.md"
+            "; docs/evidence/P02-controlled-stage-declaration-weather.md"
         )
     for case in opening_rail_terminal_cases:
         row = by_case[case]

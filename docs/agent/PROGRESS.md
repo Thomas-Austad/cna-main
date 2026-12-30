@@ -1,5 +1,28 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-30 (#23/#24/#57 controlled stage declaration and weather)
+
+- Baseline `08dbcdc4384fd1f04adf4c492c8e3964924d7705` passed exact
+  Windows and Ubuntu [CI 52676638960](https://github.com/Thomas-Austad/cna-main/actions/runs/52676638960).
+  Added a controlled GT1 A-to-B-to-C cursor; Axis's choice assigns A/B,
+  persists the declaration, and creates the existing weather state.
+  Only Axis rolls weather even when acting second. The same weather
+  event/reducer advances to joint organisation; it does not complete C.
+- Both choices pass actual durable save/reopen after each transition.
+  Reject wrong actor, phase, stage, stale version, repeated or forged
+  authority/command/state; duplicate requests are idempotent. Trusted
+  I/II completion and previous operations-stage receipt (if applicable)
+  are required but not produced by this controlled module. Live Start
+  remains blocked and later turn initiative is outside this slice.
+- Independent root exact patch match, 42 runtime tests (two cursor tests
+  0.49s), Rust format/clippy, 99 repository tests, four table checks,
+  Python lint/format and source/trace/rights/audit checks passed.
+  Trace entries 5.2, 7.11 and 60.6 retain earlier evidence and partial
+  status. [Evidence](../evidence/P02-controlled-stage-declaration-weather.md).
+  Exact commit CI pending; no issue closed, source assets copied, or
+  release/PC/Start gate altered.
+
+
 ## Current checkpoint — 2026-12-29 (P04-21/#57 stage weather)
 
 - Baseline `4aecea18030af4f1854a1a8eba86b9bbccdd1b2c` passed exact

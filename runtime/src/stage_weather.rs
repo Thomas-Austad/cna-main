@@ -383,7 +383,7 @@ impl StageWeatherState {
     pub fn random_counter(&self) -> u64 {
         self.random_counter
     }
-    fn validate(&self, a: &StageWeatherAuthority) -> Result<(), String> {
+    pub(crate) fn validate(&self, a: &StageWeatherAuthority) -> Result<(), String> {
         let expected = if self.outcome.is_none() {
             Self::new(a)?
         } else {
@@ -408,7 +408,7 @@ struct WeatherEvent {
     authority_identity: String,
     command: ResolveWeatherCommand,
 }
-fn reduce(
+pub(crate) fn reduce(
     s: &mut StageWeatherState,
     event: &LoggedEvent,
     a: &StageWeatherAuthority,
@@ -433,6 +433,19 @@ fn reduce(
 fn invariant(e: String) -> DurableCommandError {
     DurableCommandError::Event(EventLogError::InvariantRejected(e))
 }
+pub(crate) fn weather_event(
+    a: &StageWeatherAuthority,
+    command: ResolveWeatherCommand,
+) -> Result<GameEvent, String> {
+    Ok(GameEvent::new(
+        WEATHER_EVENT,
+        serde_json::to_value(WeatherEvent {
+            authority_identity: a.identity(),
+            command,
+        })
+        .map_err(|e| e.to_string())?,
+    ))
+}
 pub fn resolve_weather(
     store: &mut DurableEventStore<StageWeatherState>,
     a: &StageWeatherAuthority,
@@ -445,14 +458,7 @@ pub fn resolve_weather(
     if store.store().version() == 0 && s.outcome.is_some() {
         return Err(invariant("resolved initial weather".into()));
     }
-    let event = GameEvent::new(
-        WEATHER_EVENT,
-        serde_json::to_value(WeatherEvent {
-            authority_identity: a.identity(),
-            command,
-        })
-        .map_err(|e| invariant(e.to_string()))?,
-    );
+    let event = weather_event(a, command).map_err(invariant)?;
     store.transact(
         request,
         version,
