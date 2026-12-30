@@ -216,6 +216,13 @@ def test_P07_01_workflow_fetches_the_exact_historical_hotseat_producer() -> None
     assert content.index(materialization_fetch) < content.index(
         "Test source-bound setup contract producer"
     )
+    hq_applicability_fetch = (
+        "git fetch --no-tags --depth=1 origin 7d8d95ca9f0543369e258bdf6a2a7e68973898e2"
+    )
+    assert hq_applicability_fetch in content
+    assert content.index(hq_applicability_fetch) < content.index(
+        "Test source-bound setup contract producer"
+    )
 
 
 def test_P02_05_workflow_checks_the_locked_rust_clock_on_both_platforms() -> None:

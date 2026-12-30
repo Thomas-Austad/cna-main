@@ -1247,6 +1247,7 @@ pub enum PromotedOpeningStrength {
     Counter(OpeningToeEvidence),
     RefinedCounter(OpeningToeRefinement),
     HeadquartersOwnComponent(OpeningToeRefinement),
+    HeadquartersOwnComponentNotApplicable(OpeningToeEvidence),
     Unknown(OpeningToeEvidence),
 }
 
@@ -1257,7 +1258,9 @@ impl PromotedOpeningStrength {
         match self {
             Self::Counter(e) => e.current_toe_points,
             Self::RefinedCounter(e) => Some(e.current_toe_points),
-            Self::HeadquartersOwnComponent(_) | Self::Unknown(_) => None,
+            Self::HeadquartersOwnComponent(_)
+            | Self::HeadquartersOwnComponentNotApplicable(_)
+            | Self::Unknown(_) => None,
         }
     }
 }
@@ -1346,6 +1349,10 @@ pub struct OpeningUnitRegistrySummary {
     pub counter_strength: usize,
     pub headquarters_own_component: usize,
     pub unknown_strength: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headquarters_own_component_not_applicable: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headquarters_own_component_not_applicable_ids: Option<Vec<String>>,
     pub explicit_active_relations: usize,
     pub unresolved_active_relations: usize,
     pub holding_box_units: usize,
@@ -1850,6 +1857,7 @@ fn source_opening_unit_entry(
     side: &str,
     base: &BTreeMap<&str, &Value>,
     refined: &BTreeMap<&str, &Value>,
+    contract: &Value,
 ) -> Result<(RuntimeUnitId, UnitState, PromotedOpeningUnitMetadata), String> {
     if record.actor.as_str() != side {
         return Err("opening registry record owner differs".to_owned());
@@ -1900,6 +1908,17 @@ fn source_opening_unit_entry(
             return Err("headquarters counter strength is not verified".to_owned());
         }
         PromotedOpeningStrength::Counter(prior)
+    } else if contract["opening_unit_materialization"]["headquarters_own_component_not_applicable"]
+        .as_array()
+        .is_some_and(|ids| {
+            ids.iter()
+                .any(|id| id.as_str() == Some(row.unit_id.as_str()))
+        })
+    {
+        if !row.headquarters || !prior.printed_maximum_toe.is_null() {
+            return Err("opening HQ non-applicable strength differs".into());
+        }
+        PromotedOpeningStrength::HeadquartersOwnComponentNotApplicable(prior)
     } else {
         PromotedOpeningStrength::Unknown(prior)
     };
@@ -2005,7 +2024,7 @@ impl SessionState {
             let row: OpeningUnitRosterRow =
                 serde_json::from_value(raw.clone()).map_err(|e| e.to_string())?;
             let (id, state, metadata) =
-                source_opening_unit_entry(row, record, side, &base, &refined)?;
+                source_opening_unit_entry(row, record, side, &base, &refined, contract)?;
             let unit = MaterializedOpeningUnit {
                 state,
                 strength: metadata.strength,
@@ -2050,7 +2069,7 @@ impl SessionState {
                     continue;
                 };
                 let (id, mut unit, mut metadata) =
-                    source_opening_unit_entry(row, record, side, &base, &refined)?;
+                    source_opening_unit_entry(row, record, side, &base, &refined, contract)?;
                 if contract.get("opening_unit_materialization").is_some() {
                     let saved = self
                         .materialized_opening_units
@@ -2252,6 +2271,14 @@ impl SessionState {
             &self.policy.setup_contract.as_ref().unwrap()["opening_unit_registry"]["by_side"][side];
         let mut summary = OpeningUnitRegistrySummary {
             expected_units: pool.as_array().ok_or("unknown side")?.len(),
+            headquarters_own_component_not_applicable: (self
+                .policy
+                .setup_contract
+                .as_ref()
+                .unwrap()["opening_unit_materialization"]["schema_version"]
+                == 2)
+                .then_some(0),
+            headquarters_own_component_not_applicable_ids: self.policy.setup_contract.as_ref().unwrap()["opening_unit_materialization"]["headquarters_own_component_not_applicable"].as_array().map(|ids| if side=="cw" { ids.iter().map(|id| id.as_str().expect("verified N/A ID").to_owned()).collect() } else { Vec::new() }),
             ..Default::default()
         };
         for (id, m) in &registry.metadata {
@@ -2265,6 +2292,12 @@ impl SessionState {
                 | PromotedOpeningStrength::RefinedCounter(_) => summary.counter_strength += 1,
                 PromotedOpeningStrength::HeadquartersOwnComponent(_) => {
                     summary.headquarters_own_component += 1
+                }
+                PromotedOpeningStrength::HeadquartersOwnComponentNotApplicable(_) => {
+                    *summary
+                        .headquarters_own_component_not_applicable
+                        .as_mut()
+                        .expect("versioned N/A count") += 1
                 }
                 PromotedOpeningStrength::Unknown(_) => summary.unknown_strength += 1,
             }
@@ -2327,7 +2360,11 @@ impl SessionState {
                 continue;
             };
             let mut flags = 0;
-            if matches!(m.strength, PromotedOpeningStrength::Unknown(_)) {
+            if matches!(
+                m.strength,
+                PromotedOpeningStrength::Unknown(_)
+                    | PromotedOpeningStrength::HeadquartersOwnComponentNotApplicable(_)
+            ) {
                 flags |= OpeningCapability::UNKNOWN_STRENGTH;
             }
             if !matches!(unit.location(), UnitLocation::At(LocationNode::Hex(_))) {
@@ -4089,7 +4126,9 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract.document().get("opening_fleet").is_some() {
+                if contract.document()["opening_unit_materialization"]["schema_version"] == 2 {
+                    "cna-local-hotseat-view/v37"
+                } else if contract.document().get("opening_fleet").is_some() {
                     "cna-local-hotseat-view/v36"
                 } else if contract.document().get("opening_capabilities").is_some() {
                     "cna-local-hotseat-view/v35"

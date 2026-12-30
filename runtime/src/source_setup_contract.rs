@@ -1783,7 +1783,11 @@ pub(crate) fn valid_opening_unit_materialization(
             let Some(hash)=hash.strip_prefix("sha256:") else{return false};
             pins.insert(field,hash.to_owned());
         }
-        *pool==serde_json::json!({"schema_version":1,"kind":"source-bound-durable-opening-units","source_pool_sha256":pins})
+        let legacy=serde_json::json!({"schema_version":1,"kind":"source-bound-durable-opening-units","source_pool_sha256":pins});
+        let mut current=legacy.clone();
+        current["schema_version"]=serde_json::json!(2);
+        current["headquarters_own_component_not_applicable"]=serde_json::json!(["unit:cw:11-in-hq","unit:cw:2-nz-hq","unit:cw:4-in-hq","unit:cw:4-nz-hq","unit:cw:5-in-hq","unit:cw:6-aus-hq","unit:cw:7-spt-hq","unit:cw:selby-force-the-matruh-garrison"]);
+        *pool==legacy || *pool==current
     })
 }
 pub(crate) fn valid_opening_fleet(document: &Value, scenario: &str, mode: &str) -> bool {

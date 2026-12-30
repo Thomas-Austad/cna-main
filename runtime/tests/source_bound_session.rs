@@ -7631,7 +7631,7 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
         )
     };
     let mut axis_view = view("axis");
-    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v36");
+    assert_eq!(axis_view["schema"], "cna-local-hotseat-view/v37");
     let axis_command = json!({
         "schema": "cna-local-hotseat-command/v4",
         "operation": "fixed-opening-group-confirmation",
@@ -7714,7 +7714,7 @@ fn compiled_hotseat_confirms_fixed_unit_and_groups_from_both_sides_in_the_browse
     assert_eq!(capture_tree(&save_dir).unwrap(), axis_saved_bytes);
 
     let cw_view_before = view("cw");
-    assert_eq!(cw_view_before["schema"], "cna-local-hotseat-view/v36");
+    assert_eq!(cw_view_before["schema"], "cna-local-hotseat-view/v37");
     let mut cw_command = json!({
         "schema": "cna-local-hotseat-command/v4",
         "operation": "fixed-opening-group-confirmation",
@@ -9529,6 +9529,7 @@ fn assert_hotseat_side_view(
             | "cna-local-hotseat-view/v34"
             | "cna-local-hotseat-view/v35"
             | "cna-local-hotseat-view/v36"
+            | "cna-local-hotseat-view/v37"
     ) {
         expected_own_keys.insert("fixed_units".to_owned());
     }
@@ -9737,6 +9738,7 @@ fn assert_hotseat_side_view(
                 | "cna-local-hotseat-view/v34"
                 | "cna-local-hotseat-view/v35"
                 | "cna-local-hotseat-view/v36"
+                | "cna-local-hotseat-view/v37"
         ) {
             visible_keys.insert("location_kind".to_owned());
             assert_eq!(visible["location_kind"], group["location"]["kind"]);
@@ -11121,6 +11123,9 @@ fn refresh_hotseat_contract_digest(contract: &mut Value) {
 }
 
 fn expected_hotseat_view_schema(contract: &Value) -> &'static str {
+    if contract["opening_unit_materialization"]["schema_version"] == 2 {
+        return "cna-local-hotseat-view/v37";
+    }
     if contract.get("opening_fleet").is_some() {
         return "cna-local-hotseat-view/v36";
     }
@@ -16076,7 +16081,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
             store.store().state().materialized_opening_unit_count(),
             registry.units().len()
         );
-        let mut totals = [0, 0, 0];
+        let mut totals = [0, 0, 0, 0];
         for owner in ["axis", "cw"] {
             for row in contract["opening_unit_registry"]["by_side"][owner]
                 .as_array()
@@ -16097,6 +16102,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
                         | PromotedOpeningStrength::RefinedCounter(_) => 0,
                         PromotedOpeningStrength::HeadquartersOwnComponent(_) => 1,
                         PromotedOpeningStrength::Unknown(_) => 2,
+                        PromotedOpeningStrength::HeadquartersOwnComponentNotApplicable(_) => 3,
                     }] += 1;
                 }
             }
@@ -16104,9 +16110,9 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         assert_eq!(
             totals,
             if side == "axis" {
-                [169, 22, 26]
+                [169, 22, 26, 0]
             } else {
-                [222, 27, 36]
+                [222, 27, 28, 8]
             }
         );
 
@@ -16765,7 +16771,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         );
         assert_success(&out, "reopen complete modeled records");
         let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(view["schema"], "cna-local-hotseat-view/v36");
+        assert_eq!(view["schema"], "cna-local-hotseat-view/v37");
         assert!(out.stdout.len() < 256 * 1024);
         assert_eq!(
             validate_client_hotseat_view(root, &view.to_string(), side),
@@ -16851,11 +16857,11 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         let (total, counter, hq, unknown, explicit, holding, legacy) = if side == "axis" {
             (217, 169, 22, 26, 5, 23, 2)
         } else {
-            (68, 53, 5, 10, 5, 0, 0)
+            (68, 53, 5, 2, 5, 0, 0)
         };
         assert_eq!(
             *summary,
-            json!({"expected_units":total,"confirmed_units":total,"counter_strength":counter,"headquarters_own_component":hq,"unknown_strength":unknown,"explicit_active_relations":explicit,"unresolved_active_relations":total-explicit,"holding_box_units":holding,"legacy_seed_overlap":legacy})
+            json!({"expected_units":total,"confirmed_units":total,"counter_strength":counter,"headquarters_own_component":hq,"unknown_strength":unknown,"headquarters_own_component_not_applicable":if side=="axis"{0}else{8},"headquarters_own_component_not_applicable_ids":if side=="axis"{json!([])}else{contract["opening_unit_materialization"]["headquarters_own_component_not_applicable"].clone()},"explicit_active_relations":explicit,"unresolved_active_relations":total-explicit,"holding_box_units":holding,"legacy_seed_overlap":legacy})
         );
         let org = &view["own"]["opening_organisation"];
         assert_eq!(org["confirmed"], true);
@@ -17557,7 +17563,7 @@ fn compiled_opening_fleet_exact_choices_and_privacy() {
             );
             assert_success(&out, "fleet owner view");
             let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(view["schema"], "cna-local-hotseat-view/v36");
+            assert_eq!(view["schema"], "cna-local-hotseat-view/v37");
             assert_eq!(
                 view["own"]["opening_fleet"],
                 if side == "cw" {
@@ -17591,7 +17597,7 @@ fn compiled_durable_opening_materialization_atomic_replay() {
     let contract: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         contract["opening_unit_materialization"]["schema_version"],
-        1
+        2
     );
     let verified =
         verify_setup_hotseat_contract(&path, &selection.scenario, &selection.mode).unwrap();
@@ -17697,6 +17703,7 @@ fn compiled_durable_opening_materialization_atomic_replay() {
     let mut boxes = 0;
     let mut hq = 0;
     let mut unknown = 0;
+    let mut na = 0;
     for side in ["axis", "cw"] {
         for row in contract["opening_unit_registry"]["by_side"][side]
             .as_array()
@@ -17720,11 +17727,16 @@ fn compiled_durable_opening_materialization_atomic_replay() {
                         unknown += 1;
                         assert_eq!(saved.strength.counter_points(), None);
                     }
+                    PromotedOpeningStrength::HeadquartersOwnComponentNotApplicable(_) => {
+                        na += 1;
+                        assert_eq!(saved.strength.counter_points(), None);
+                    }
                     _ => (),
                 }
             }
         }
     }
+    assert_eq!(na, 2);
     assert_eq!(boxes, 22);
     assert!(hq > 0 && unknown > 0);
     let before = capture_tree(&save).unwrap();
@@ -17742,7 +17754,7 @@ fn compiled_durable_opening_materialization_atomic_replay() {
     );
     let key = "unit:cw:8-med";
     let bundle = store.store().bundle_identity().clone();
-    for edit in 0..4 {
+    for edit in 0..5 {
         let mut forged = raw.clone();
         match edit {
             0 => {
@@ -17758,6 +17770,10 @@ fn compiled_durable_opening_materialization_atomic_replay() {
             2 => {
                 forged["state"]["materialized_opening_units"][key]["strength"]["evidence"]["current_toe_points"] =
                     json!(99);
+            }
+            4 => {
+                forged["state"]["materialized_opening_units"]["unit:cw:2-nz-hq"]["strength"]["scope"] =
+                    json!("unknown");
             }
             _ => {
                 forged["state"]["materialized_opening_units"][key]["state"]["location"] =

@@ -5562,8 +5562,11 @@ def _derive_hotseat_contract(
     if "opening_capabilities" in body:
         body["opening_fleet"] = _derive_opening_fleet(bundle_manifest, root)
         body["opening_unit_materialization"] = {
-            "schema_version": 1,
+            "schema_version": 2,
             "kind": "source-bound-durable-opening-units",
+            "headquarters_own_component_not_applicable": _derive_opening_hq_na(
+                bundle_manifest, root, body
+            ),
             "source_pool_sha256": {
                 field: content_bundle._sha256(
                     content_bundle._canonical_json(body[field])
@@ -5579,6 +5582,70 @@ def _derive_hotseat_contract(
         content_bundle._canonical_json(body)
     )
     return body
+
+
+def _derive_opening_hq_na(bundle, root, body):
+    """Source dash is non-applicability, not zero or an unknown TOE."""
+    paths = (
+        "data/oa/cw.json",
+        "data/tables/unit-characteristics.json",
+        "rules/10-units-and-state.md",
+        "data/scenarios/grazianis-offensive.json",
+    )
+    docs = [
+        _verified_bundle_bytes(bundle, root, p, "opening HQ own component")[0]
+        for p in paths
+    ]
+    oa, chart = [_strict_json_bytes(raw, p) for raw, p in zip(docs[:2], paths[:2])]
+    (row,) = [r for r in chart["rows"] if r["nation"] == "cw" and r["id_code"] == "a"]
+    if (
+        row["max_toe"] is not None
+        or row["assign_note"] is not None
+        or row["unit_type"] != "Headquarters"
+        or not any(
+            "dash '-' in the chart means the rating does not apply" in n
+            for n in chart["notes"]
+        )
+        or not all(rule in docs[2].decode("utf-8") for rule in ("3.31", "3.35"))
+    ):
+        raise SetupContractError("opening HQ non-applicability source differs")
+    candidates = sorted(
+        u["id"]
+        for f in oa["formations"]
+        for u in f["units"]
+        if u["id_code"] == "a"
+        and u["arrives"] == "deployed"
+        and u["toe_mark"] == "N"
+        and u["toe"] == []
+        and not u.get("notes")
+    )
+    roster = {
+        r["unit_id"]
+        for r in body["opening_unit_registry"]["by_side"]["cw"]
+        if r["headquarters"]
+    }
+    if len(candidates) != 7 or not set(candidates) <= roster:
+        raise SetupContractError("opening HQ non-applicability census differs")
+    # The Matruh Garrison has no OA unit table or TOE mark. Its exact
+    # sheet note and scenario row independently establish deployed type a.
+    selby = next(
+        u for f in oa["formations"] for u in f["units"] if u["id"] == MATRUH_GARRISON_ID
+    )
+    scenario = _strict_json_bytes(docs[3], paths[3])
+    deployment = scenario["sides"]["cw"]["deployments"][7]
+    if (
+        selby["id_code"] != "a"
+        or selby["toe"] != []
+        or selby["arrives"] is not None
+        or selby.get("toe_mark") is not None
+        or "no unit table; sheet text: deployed 1/1, ID code a, morale that of attached units"
+        not in selby["notes"]
+        or deployment["placement"]["hexes"] != ["D3714"]
+        or [u["unit"] for u in deployment["units"]] != [MATRUH_GARRISON_ID]
+        or MATRUH_GARRISON_ID not in roster
+    ):
+        raise SetupContractError("Matruh Garrison own TOE evidence differs")
+    return sorted(candidates + [MATRUH_GARRISON_ID])
 
 
 def _derive_opening_fleet(bundle, root):
@@ -6930,6 +6997,18 @@ def _derive_opening_capabilities(bundle, root, body):
     }
 
 
+def _legacy_hotseat_before_opening_hq_na(current):
+    gate = current.get("opening_unit_materialization", {})
+    if gate.get("schema_version") != 2:
+        return current
+    old = copy.deepcopy(current)
+    old["opening_unit_materialization"].pop("headquarters_own_component_not_applicable")
+    old["opening_unit_materialization"]["schema_version"] = 1
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_opening_unit_materialization(current):
     if "opening_unit_materialization" not in current:
         return current
@@ -7147,6 +7226,9 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    before_hq_na = _legacy_hotseat_before_opening_hq_na(expected)
+    if contract == before_hq_na:
+        return before_hq_na["contract_sha256"]
     before_materialization = _legacy_hotseat_before_opening_unit_materialization(
         expected
     )
@@ -11386,7 +11468,10 @@ def main(argv: list[str] | None = None) -> int:
             before_materialization = (
                 _legacy_hotseat_before_opening_unit_materialization(computed)
             )
-            if submitted == before_materialization:
+            before_hq_na = _legacy_hotseat_before_opening_hq_na(computed)
+            if submitted == before_hq_na:
+                verified = before_hq_na
+            elif submitted == before_materialization:
                 verified = before_materialization
             elif submitted == before_fleet:
                 verified = before_fleet

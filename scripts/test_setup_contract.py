@@ -4071,7 +4071,7 @@ def test_opening_unit_materialization_actual_predecessor(tmp_path):
     )
     current, _ = setup_contract._produce_hotseat_from_project(selection)
     gate = current["opening_unit_materialization"]
-    assert gate["schema_version"] == 1
+    assert gate["schema_version"] == 2
     for field, digest in gate["source_pool_sha256"].items():
         assert digest == content_bundle._sha256(
             content_bundle._canonical_json(current[field])
@@ -4083,3 +4083,26 @@ def test_opening_unit_materialization_actual_predecessor(tmp_path):
         setup_contract._legacy_hotseat_before_opening_unit_materialization(current)
         == prior
     )
+
+
+def test_opening_hq_na_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    assert current["opening_unit_materialization"][
+        "headquarters_own_component_not_applicable"
+    ] == [
+        "unit:cw:11-in-hq",
+        "unit:cw:2-nz-hq",
+        "unit:cw:4-in-hq",
+        "unit:cw:4-nz-hq",
+        "unit:cw:5-in-hq",
+        "unit:cw:6-aus-hq",
+        "unit:cw:7-spt-hq",
+        "unit:cw:selby-force-the-matruh-garrison",
+    ]
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "7d8d95ca9f0543369e258bdf6a2a7e68973898e2"
+    )
+    assert setup_contract._legacy_hotseat_before_opening_hq_na(current) == prior

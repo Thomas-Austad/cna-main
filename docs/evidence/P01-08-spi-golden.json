@@ -6,7 +6,7 @@
   },
   "inputs_sha256": {
     "data/spi-cases.json": "52c46c3a9a3861cbe10b4fe5d8229488114c8acf26349c8604821b92b4c0b701",
-    "normalized_trace_register_rows": "2784b1b001e3a5ad33b7ef3e57e35bfb20de577ac0b3a38dcbddf21d5d28ce53",
+    "normalized_trace_register_rows": "42ed9748931bfb98b345003b9f2f061ccc16cb6a20b2d9aaa42c73831362cc5a",
     "rules/coverage.md": "e204f22f4a887db07877cbe2f8b285df0e7e7f59657fecb66af12a692f93ab52",
     "normalized_badges": "eac93d3cda9b6f1e7fcb41aadc9e4d818a665d82ec0734f634e009f013a3ead5"
   },

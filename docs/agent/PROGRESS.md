@@ -1,5 +1,12 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-30 (#18/#19/#86/#88 HQ own-component applicability)
+
+- Baseline `7d8d95ca9f0543369e258bdf6a2a7e68973898e2` passed [exact hosted Windows and Ubuntu CI](https://github.com/Thomas-Austad/cna-main/actions/runs/52839233329). Eight Commonwealth type-a HQs (including Matruh) have source-confirmed intrinsic TOE non-applicability, distinct from zero, unresolved strength and formation aggregate. The existing placement transaction persists the class; v37 shows individual owner-only pending/confirmed evidence. Historical v36 and raw source pools remain compatible. [Evidence](../evidence/P07-03-opening-hq-own-toe-applicability.md).
+- Root compiled complete modeled setup, atomic replay, paired and fixed group all passed; independent exact prior v36 bytes unchanged and 285-state comparison found only the eight intended scope changes. 50 runtime, 99 repository, 11 table/schedule, actual predecessor producer, 27 client/13 bridge, build, fmt/Clippy/Ruff and source/rights/trace/SPI passed. Hosted exact-SHA CI pending.
+- Independent rule audit found a separate Land-only AA mode-projection defect (§32.81–84): at least nine standalone excluded AA counters are still in the modeled 285 roster; mixed AA points also require a source-mode audit. Resolve this before certifying a legal roster or starting the game. No Start, issue closure, or distribution.
+
+
 ## Current checkpoint — 2026-12-30 (#18/#19/#86/#88 durable opening roster)
 
 - Baseline `e9f8c5cd5b804833144aa527521bb713597d5b5c` passed [both hosted platforms](https://github.com/Thomas-Austad/cna-main/actions/runs/52814786187). Source-bound placement transactions now persist typed unit state and own strength evidence under an additive exact source gate. The existing registry consumes these records and independently verifies their census; legacy contract replay and v36 owner views remain compatible. No additional setup requirement or Start eligibility. [Evidence](../evidence/P07-03-durable-opening-unit-materialization.md).
