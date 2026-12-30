@@ -5,6 +5,7 @@
 //! Incomplete staging directories are ignored by readers; earlier generations
 //! remain available after an interrupted write.
 
+pub mod abstract_fuel;
 pub mod cumulative_placement;
 pub mod formation_validation;
 pub mod inventory_transfer;

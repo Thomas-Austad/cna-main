@@ -1,5 +1,29 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-29 (P04-22/#58 durable fuel accounting)
+
+- Baseline `87d6942edc7a1cf0397d5b6c47c24fc60eaf9e73`; exact Windows and
+  Ubuntu CI [52627572913](https://github.com/Thomas-Austad/cna-main/actions/runs/52627572913)
+  passed. Added a separate typed abstract Land Game fuel-accounting
+  transaction, using the existing durable event store and a trusted,
+  identity-bound movement/seed/range policy. This is not live movement.
+- Independent V2 review and compiled fixture: 12 successful durable
+  revisions, first debit, exact CPA, second debit, zero CP/fuel troop
+  rail and between-ports transport, known exhausted stock removal,
+  unknown ammo retention, duplicate/idempotence, rejection of insufficient
+  fuel, invalid permits, wrong actor/phase/stage and stale versions. State
+  and saved bytes remain unchanged on rejection; replay reproduces the ledger.
+- Root format/clippy, 35 selected runtime tests including the new durable
+  fixture (0.46s), 44 guard/audit and 4 table-manifest checks, source,
+  traceability and rights validation passed.
+  [Evidence](../evidence/P06-abstract-fuel-accounting-foundation.md).
+- #29–36 and #58 remain open; this independent stage does not exercise
+  their unverified full acceptance. No setup or Start change, no phase
+  graph unlock, no actual move or legal trace, no rule register status
+  change. Exact hosted CI pending; next work must integrate the accounting
+  with a lawful authoritative command, not trust UI previews.
+
+
 ## Current checkpoint — 2026-12-29 (P04-22/#58 conditional supply range)
 
 - Baseline `d4a4c1fd69616f1bd9743c3b6444c08c4fc7f901`; exact hosted CI passed.
