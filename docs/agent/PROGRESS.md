@@ -1,5 +1,32 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-29 (P04-01/02/22; #37/#38/#58 foot step)
+
+- Baseline `983438cbff29bea2affde685fe0c320ed5588300` passed exact Windows
+  and Ubuntu [CI 52648070773](https://github.com/Thomas-Austad/cna-main/actions/runs/52648070773).
+  Added a separate controlled Land-only first voluntary movement reducer,
+  composing the existing fuel/CP ledger with atomic adjacent-hex location
+  changes. Verified source OA/characteristic and static map cost; no
+  client-supplied CPA, charge, destination clearance or terrain cost.
+- Source fixture uses the 1-Ches profile (normal 3 TOE, CPA8, 1 SP) on
+  actual E1730 and E1830 geometry, known ordinary cells and no opposition.
+  Eight moves cost one CP each; reload after two and continue; reject at
+  CPA, wrong actor/stage/phase, stale origin/version, non-adjacent or
+  featured edge, occupancy/control uncertainty, contact/reserve/other
+  restrictions and forged ledger. Same-request retries are idempotent;
+  failed moves change neither position, CP nor durable saves.
+- Independent V2 patch byte match, format/clippy, 37 selected runtime tests
+  (two movement tests 17.83s), 44 guard/audit, four table checks and
+  source/trace/rights validation passed.
+  [Evidence](../evidence/P04-controlled-voluntary-foot-step.md).
+- Scope limited to source-verified independent foot counter within CPA,
+  first movement segment of a controlled seed, no mine, opposing
+  adjacency or dynamic terrain; not a complete movement or reaction
+  phase. Live Start and full prerequisites remain blocked. #29–36,
+  #37/#38/#58 open; no gate, producer, UI or trace status change.
+  Exact hosted CI pending.
+
+
 ## Current checkpoint — 2026-12-29 (P04-22/#58 durable fuel accounting)
 
 - Baseline `87d6942edc7a1cf0397d5b6c47c24fc60eaf9e73`; exact Windows and

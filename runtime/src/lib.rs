@@ -7,6 +7,7 @@
 
 pub mod abstract_fuel;
 pub mod cumulative_placement;
+pub mod foot_movement;
 pub mod formation_validation;
 pub mod inventory_transfer;
 pub mod map_geometry;

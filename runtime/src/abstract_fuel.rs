@@ -352,9 +352,22 @@ pub fn reduce_fuel_event(
     }
     let decoded: FuelEvent =
         serde_json::from_value(event.payload.clone()).map_err(|e| e.to_string())?;
-    let c = &decoded.command;
-    if decoded.policy_identity != policy.identity()
-        || c.stage != state.stage
+    if decoded.policy_identity != policy.identity() {
+        return Err("fuel event policy identity differs".into());
+    }
+    account_fuel_movement(state, &decoded.command, policy)
+}
+
+/// Internal deterministic accounting used by composed movement reducers.
+/// The caller must derive its verified movement, not accept player cost.
+pub(crate) fn account_fuel_movement(
+    state: &mut FuelStageState,
+    c: &FuelMovementCommand,
+    policy: &impl FuelMovementPolicy,
+) -> Result<(), String> {
+    validate_state(state, policy)?;
+
+    if c.stage != state.stage
         || c.phase != state.phase
         || !valid_side(&c.actor)
         || ![&c.unit, &c.permit].into_iter().all(|id| valid_id(id))
