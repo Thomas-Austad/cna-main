@@ -5559,10 +5559,94 @@ def _derive_hotseat_contract(
         body["opening_capabilities"] = _derive_opening_capabilities(
             bundle_manifest, root, body
         )
+    if "opening_capabilities" in body:
+        body["opening_fleet"] = _derive_opening_fleet(bundle_manifest, root)
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
     return body
+
+
+def _derive_opening_fleet(bundle, root):
+    """Exact historical port roster; ratings intentionally not projected."""
+    from itertools import combinations
+
+    paths = [
+        "data/scenarios/grazianis-offensive.json",
+        "data/tables/cw-fleet-schedule.json",
+        "rules/scenarios/10-the-italians.md",
+        "rulings/R-095.md",
+        "data/errata/INDEX.md",
+    ]
+    verified = {
+        p: _verified_bundle_bytes(bundle, root, p, "opening fleet") for p in paths
+    }
+    scenario = _strict_json_bytes(verified[paths[0]][0], paths[0])
+    fleet = scenario["sides"]["cw"]["fleet"]
+    table = _strict_json_bytes(verified[paths[1]][0], paths[1])
+    if (
+        fleet["total"] != {"battleship": 1, "cruiser": 3, "destroyer": 7}
+        or fleet["first_sail"] != {"game_turn": 2, "opstage": 1}
+        or table["default_port"] != "alexandria"
+        or table["malta_options"] != {"one-of-cruisers": 1, "two-of-destroyers": 2}
+    ):
+        raise SetupContractError("opening fleet source differs")
+    roster = [
+        {"ship": r["ship"], "type": r["type"], "malta_option": r.get("malta_option")}
+        for r in table["rows"]
+        if r["arrival"] == {"turn": 1, "stage": 1}
+    ]
+    expected = [
+        "valiant",
+        "arethusa",
+        "dido",
+        "euryalus",
+        "airedale",
+        "bedouin",
+        "jervis",
+        "lance",
+        "ledbury",
+        "mohawk",
+        "nubian",
+    ]
+    if [r["ship"] for r in roster] != expected:
+        raise SetupContractError("opening fleet roster differs")
+    cruisers = sorted(
+        r["ship"]
+        for r in roster
+        if r["malta_option"] == "one-of-cruisers" and r["type"] in ("CL", "CLAA")
+    )
+    destroyers = sorted(
+        r["ship"]
+        for r in roster
+        if r["malta_option"] == "two-of-destroyers" and r["type"] == "DD"
+    )
+    if (
+        len(cruisers) != 3
+        or len(destroyers) != 7
+        or roster[0]["type"] != "BB"
+        or roster[0]["malta_option"] is not None
+    ):
+        raise SetupContractError("opening fleet categories differ")
+    choices = []
+    for cruiser in [None] + cruisers:
+        for pair in [()] + list(combinations(destroyers, 2)):
+            selected = ([cruiser] if cruiser else []) + list(pair)
+            choices.append(
+                "valletta-" + "-".join(selected) if selected else "alexandria-all"
+            )
+    return {
+        "schema_version": 1,
+        "kind": "source-bound-opening-fleet",
+        "id": "setup.cw.opening.fleet-ports",
+        "roster": roster,
+        "choices": sorted(choices),
+        "first_sail": {"game_turn": 2, "opstage": 1},
+        "undamaged": True,
+        "may_fire_before_first_sail": True,
+        "ratings_status": "unverified-secondary-only",
+        "sources": [{"path": p, "sha256": verified[p][1]["sha256"]} for p in paths],
+    }
 
 
 def _derive_opening_motorisation(source, bundle, root, body, oa_records):
@@ -6832,7 +6916,18 @@ def _derive_opening_capabilities(bundle, root, body):
     }
 
 
+def _legacy_hotseat_before_opening_fleet(current):
+    if "opening_fleet" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("opening_fleet")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_opening_capabilities(current):
+    current = _legacy_hotseat_before_opening_fleet(current)
     if "opening_capabilities" not in current:
         return current
     old = copy.deepcopy(current)
@@ -7027,6 +7122,9 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    before_fleet = _legacy_hotseat_before_opening_fleet(expected)
+    if contract == before_fleet:
+        return before_fleet["contract_sha256"]
     before_capabilities = _legacy_hotseat_before_opening_capabilities(expected)
     if contract == before_capabilities:
         return before_capabilities["contract_sha256"]
@@ -11254,7 +11352,10 @@ def main(argv: list[str] | None = None) -> int:
             before_organisation = _legacy_hotseat_before_opening_organisation(computed)
             before_logistics = _legacy_hotseat_before_opening_logistics(computed)
             before_capabilities = _legacy_hotseat_before_opening_capabilities(computed)
-            if submitted == before_capabilities:
+            before_fleet = _legacy_hotseat_before_opening_fleet(computed)
+            if submitted == before_fleet:
+                verified = before_fleet
+            elif submitted == before_capabilities:
                 verified = before_capabilities
             elif submitted == before_logistics:
                 verified = before_logistics

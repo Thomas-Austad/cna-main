@@ -1,5 +1,29 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-30 (#86/#88 opening Commonwealth fleet ports)
+
+- Baseline `6406e6429e71124618bd864a7ef96ddb647c87c9` passed both
+  platforms [CI 52766292009](https://github.com/Thomas-Austad/cna-main/actions/runs/52766292009).
+  Added the actual CW opening fleet to source-bound hotseat setup, using the
+  11 GT1 OS1 schedule identities and 88 exact optional cruiser/destroyer-pair
+  assignments. The existing setup record is authoritative; no second ledger.
+  All Alexandria vs three selected Valletta ships can be saved and reopened.
+  No usable gun/AA ratings or invented hexes; undamaged and GT2 OS1 first sail
+  remain distinct source facts. [Evidence](../evidence/P07-01-opening-commonwealth-fleet-ports.md).
+- Root exact eight-file worker patch match; full compiled completion (117
+  requirements; 20 revisions), two real fleet choices, prior v35 views
+  byte-identical, actual loopback bridge command and reopen (8/3), 48
+  runtime regression tests, 99 repository checks, 11 table/schedule checks,
+  exact predecessor producer test, 27 client/13 bridge checks and build,
+  fmt/clippy/Ruff and source/rights/trace/SPI checks passed. Browser launch
+  blocked by cloud socket policy; no rendered-browser test claimed. CI
+  explicitly fetches the exact prior producer for the new compatibility test.
+- Added one actual CW requirement (117 current, 116 prior), view v36 owner
+  roster and UI choice via existing command bridge. No opponent port disclosure
+  before supported reveal. Preserve v35 and earlier source contract projections.
+  30.59 and 60.45 partial; source catalog retained. Full fleet movement/combat,
+  scenario Start and other setup blockers remain open. No release or issue closure.
+
 ## Current checkpoint — 2026-12-30 (#24/#27/#58 GT1 motorisation and replacements)
 
 - Baseline `2759f97375ae9ebe21d45c8861cc65298aa18f41` passed both

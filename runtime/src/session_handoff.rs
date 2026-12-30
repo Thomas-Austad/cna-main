@@ -400,6 +400,18 @@ impl SessionPolicy {
                 ));
             }
         }
+        if let Some(pool) = contract.document().get("opening_fleet") {
+            requirements.push(SetupRequirement::new(
+                SessionToken::new(pool["id"].as_str().unwrap())?,
+                cw.clone(),
+                pool["choices"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| SessionToken::new(v.as_str().unwrap()))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ));
+        }
         let first_choice_side = contract
             .opening_initiative()
             .map(|initiative| SessionToken::new(initiative.holder_side.clone()))
@@ -1207,6 +1219,8 @@ pub struct LocalHotseatOwnState {
     pub opening_logistics: Option<OpeningLogisticsSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opening_capabilities: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opening_fleet: Option<Value>,
     pub opening_headquarters: Vec<LocalHotseatOpeningHeadquarters>,
     pub scheduled_opening_arrivals: Vec<LocalHotseatScheduledOpeningArrival>,
 }
@@ -2925,6 +2939,16 @@ impl SessionState {
                 .is_some_and(|r| r.actor.as_str() == side && r.value.as_str() == "no-extra-cargo")
     }
 
+    /// Source-pinned fleet presence only after the explicit CW selection.
+    pub fn confirmed_opening_fleet(&self) -> Option<Value> {
+        let pool = self.policy.setup_contract.as_ref()?.get("opening_fleet")?;
+        let id = SessionToken::new(pool["id"].as_str()?).ok()?;
+        let record = self.records.get(&id)?;
+        if record.actor.as_str() != "cw" {
+            return None;
+        }
+        Some(fleet_view(pool, Some(record.value.as_str())))
+    }
     pub fn confirmed_opening_repair_facilities(&self, side: &str) -> Option<&Value> {
         let id = format!("setup.{side}.opening.repair-facilities");
         let (_, _, row) = completion_choice(&self.policy, &id)?;
@@ -3819,6 +3843,11 @@ impl SessionState {
             opening_organisation:self.opening_organisation_view(viewer_side.as_str())?,
             opening_logistics:self.opening_logistics_ledger(viewer_side.as_str())?.map(|l|l.summary()),
             opening_capabilities:self.opening_capability_view(viewer_side.as_str())?,
+            opening_fleet:contract.document().get("opening_fleet").map(|pool|{
+                if viewer_side.as_str()!="cw"{Value::Null}else{
+                    self.confirmed_opening_fleet().unwrap_or_else(||fleet_view(pool,None))
+                }
+            }),
             opening_unit_registry,
             opening_completion: contract.document().get("opening_completion").map(|pool|{
                 let mut row=pool["by_side"][viewer_side.as_str()].clone();
@@ -3951,7 +3980,9 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract.document().get("opening_capabilities").is_some() {
+                if contract.document().get("opening_fleet").is_some() {
+                    "cna-local-hotseat-view/v36"
+                } else if contract.document().get("opening_capabilities").is_some() {
                     "cna-local-hotseat-view/v35"
                 } else if contract.document().get("opening_logistics").is_some() {
                     "cna-local-hotseat-view/v34"
@@ -4413,6 +4444,33 @@ fn completion_choice<'a>(
     })
 }
 
+fn fleet_view(pool: &Value, recorded: Option<&str>) -> Value {
+    let selected = recorded
+        .and_then(|v| v.strip_prefix("valletta-"))
+        .map(|v| v.split('-').collect::<Vec<_>>())
+        .unwrap_or_default();
+    let roster = pool["roster"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let mut row = r.clone();
+            row["port"] = recorded
+                .map(|_| {
+                    if selected.contains(&r["ship"].as_str().unwrap()) {
+                        "valletta"
+                    } else {
+                        "alexandria"
+                    }
+                })
+                .map(Value::from)
+                .unwrap_or(Value::Null);
+            row
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({"id":pool["id"],"confirmed":recorded.is_some(),"roster":roster,
+        "first_sail":pool["first_sail"],"undamaged":pool["undamaged"],"may_fire_before_first_sail":pool["may_fire_before_first_sail"],"ratings_status":pool["ratings_status"]})
+}
 fn completion_choice_ready(
     state: &SessionState,
     policy: &SessionPolicy,
@@ -4420,6 +4478,21 @@ fn completion_choice_ready(
     actor: &str,
     value: &str,
 ) -> Option<bool> {
+    if let Some(pool) = policy
+        .setup_contract
+        .as_ref()
+        .and_then(|c| c.get("opening_fleet"))
+        && pool["id"] == id
+    {
+        return Some(
+            actor == "cw"
+                && pool["choices"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v == value),
+        );
+    }
     let (side, key, row) = completion_choice(policy, id)?;
     Some(
         actor == side
@@ -6689,6 +6762,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("opening_capabilities") {
         harbor_keys.push("opening_capabilities");
     }
+    if object.contains_key("opening_fleet") {
+        harbor_keys.push("opening_fleet");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -6784,6 +6860,7 @@ fn validate_hotseat_setup_contract(
         || !crate::source_setup_contract::valid_opening_organisation(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_logistics(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_capabilities(contract, scenario_id, mode)
+        || !crate::source_setup_contract::valid_opening_fleet(contract, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -8133,6 +8210,21 @@ fn validate_hotseat_setup_contract(
                 }
             }
         }
+    }
+    if let Some(pool) = contract.get("opening_fleet")
+        && expected_policy
+            .insert(
+                (pool["id"].as_str().unwrap().to_owned(), "cw".to_owned()),
+                pool["choices"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_str().unwrap().to_owned())
+                    .collect(),
+            )
+            .is_some()
+    {
+        return Err("duplicate opening fleet requirement".to_owned());
     }
     if let Some(pool) = contract.get("opening_unit_registry") {
         for side in ["axis", "cw"] {

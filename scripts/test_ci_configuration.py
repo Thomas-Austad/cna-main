@@ -202,6 +202,14 @@ def test_P07_01_workflow_fetches_the_exact_historical_hotseat_producer() -> None
         in content
     )
 
+    fleet_fetch = (
+        "git fetch --no-tags --depth=1 origin 6406e6429e71124618bd864a7ef96ddb647c87c9"
+    )
+    assert fleet_fetch in content
+    assert content.index(fleet_fetch) < content.index(
+        "Test source-bound setup contract producer"
+    )
+
 
 def test_P02_05_workflow_checks_the_locked_rust_clock_on_both_platforms() -> None:
     content = WORKFLOW.read_text(encoding="utf-8")

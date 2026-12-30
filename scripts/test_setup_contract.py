@@ -4044,3 +4044,22 @@ def test_opening_capabilities_actual_predecessor(tmp_path):
         tmp_path, "81f85d45d814c1296470b6a2b410a16afb32334d"
     )
     assert setup_contract._legacy_hotseat_before_opening_capabilities(current) == prior
+
+
+def test_opening_fleet_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    fleet = current["opening_fleet"]
+    assert len(fleet["roster"]) == 11
+    assert len(fleet["choices"]) == 88
+    assert "valletta-dido-jervis-nubian" in fleet["choices"]
+    assert "valletta-valiant" not in fleet["choices"]
+    assert all(
+        "gun_rating" not in row and "aa_rating" not in row for row in fleet["roster"]
+    )
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "6406e6429e71124618bd864a7ef96ddb647c87c9"
+    )
+    assert setup_contract._legacy_hotseat_before_opening_fleet(current) == prior

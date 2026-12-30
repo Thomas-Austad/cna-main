@@ -13,6 +13,7 @@ type HotseatSideViewBase = {
   own: {
     axis_free_placements?: {schema_version: number; kind: string; requirements: Array<{id:string;unit_id:string;source_pointer:string}>; cell_limits: Record<string,number>; sources: Array<{path:string;sha256:string}>} | null;
     opening_motorisation_distributions?: Array<{id:string;location:string;pool_points:number;previously_attached_points:number;distribution_points:number;prerequisites:Array<{id:string;value:string}>;recipients:Array<{unit_id:string;minimum_points:number;transport_toe_points:number;printed_cpa:number|string}>;allocations:null|Array<{unit_id:string;attached_points:number;transport_points:number;nontransport_attached_points:number}>}>;
+    opening_fleet?: {id:string;confirmed:boolean;roster:Array<{ship:string;type:string;malta_option:string|null;port:string|null}>;first_sail:{game_turn:number;opstage:number};undamaged:boolean;may_fire_before_first_sail:boolean;ratings_status:string}|null;
     opening_capabilities?: Array<null|[number|string,number|null,number|null,number|null,number|null,number]>;
     opening_logistics?: {first_line_points:number;transport_points:number;nontransport_points:number;unattached_points:number;regular_supply_count:number;known_fuel_points:number;known_ammo_points:number;unknown_ammo_supply_count:number;dummy_supply_count:number;repair_count:number;no_extra_cargo_confirmed:boolean};
     opening_organisation?: {id:string;value:string;prerequisites:string[];confirmed:boolean;dispositions:null|Array<[number|string|null,number|null,string,boolean]>};
@@ -452,7 +453,7 @@ export type HotseatSideView =
       };
     })
   | (HotseatSideViewBase & {
-      schema: "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15" | "cna-local-hotseat-view/v16" | "cna-local-hotseat-view/v17" | "cna-local-hotseat-view/v18" | "cna-local-hotseat-view/v19" | "cna-local-hotseat-view/v20" | "cna-local-hotseat-view/v21" | "cna-local-hotseat-view/v22" | "cna-local-hotseat-view/v23" | "cna-local-hotseat-view/v24" | "cna-local-hotseat-view/v25" | "cna-local-hotseat-view/v26" | "cna-local-hotseat-view/v27" | "cna-local-hotseat-view/v28" | "cna-local-hotseat-view/v29" | "cna-local-hotseat-view/v30" | "cna-local-hotseat-view/v31" | "cna-local-hotseat-view/v32" | "cna-local-hotseat-view/v33" | "cna-local-hotseat-view/v34" | "cna-local-hotseat-view/v35";
+      schema: "cna-local-hotseat-view/v14" | "cna-local-hotseat-view/v15" | "cna-local-hotseat-view/v16" | "cna-local-hotseat-view/v17" | "cna-local-hotseat-view/v18" | "cna-local-hotseat-view/v19" | "cna-local-hotseat-view/v20" | "cna-local-hotseat-view/v21" | "cna-local-hotseat-view/v22" | "cna-local-hotseat-view/v23" | "cna-local-hotseat-view/v24" | "cna-local-hotseat-view/v25" | "cna-local-hotseat-view/v26" | "cna-local-hotseat-view/v27" | "cna-local-hotseat-view/v28" | "cna-local-hotseat-view/v29" | "cna-local-hotseat-view/v30" | "cna-local-hotseat-view/v31" | "cna-local-hotseat-view/v32" | "cna-local-hotseat-view/v33" | "cna-local-hotseat-view/v34" | "cna-local-hotseat-view/v35" | "cna-local-hotseat-view/v36";
       session_binding: HotseatSessionBinding;
       own: HotseatSideViewBase["own"] & {
         fixed_groups: Array<{
@@ -628,3 +629,5 @@ export function prepareUnattachedMotorisationCommand(snapshot:HotseatSideView,si
 export function prepareOpeningCompletionCommand(snapshot:HotseatSideView,side:HotseatSide,choice:"cargo"|"repair",requestId:string): Omit<ReturnType<typeof prepareFirstLineTruckCommand>,"operation"> & {operation:"opening-completion-confirmation"};
 
 export function prepareOpeningOrganisationCommand(snapshot:HotseatSideView,side:HotseatSide,requestId:string): Omit<ReturnType<typeof prepareFirstLineTruckCommand>,"operation"> & {operation:"opening-completion-confirmation"};
+
+export function prepareOpeningFleetCommand(snapshot:HotseatSideView,side:HotseatSide,value:string,requestId:string):ReturnType<typeof prepareOpeningCompletionCommand>;

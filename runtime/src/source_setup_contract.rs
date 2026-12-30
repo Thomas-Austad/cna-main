@@ -959,17 +959,21 @@ impl VerifiedSetupHotseat {
     }
 
     pub fn has_opening_completion_requirement(&self, id: &str) -> bool {
-        self.document.get("opening_organisation").is_some_and(|p| {
-            ["axis", "cw"]
-                .iter()
-                .any(|side| p["by_side"][*side]["id"] == id)
-        }) || self.document.get("opening_completion").is_some_and(|p| {
-            ["axis", "cw"].iter().any(|side| {
-                ["cargo", "repair"]
+        self.document
+            .get("opening_fleet")
+            .is_some_and(|p| p["id"] == id)
+            || self.document.get("opening_organisation").is_some_and(|p| {
+                ["axis", "cw"]
                     .iter()
-                    .any(|key| p["by_side"][*side][*key]["id"] == id)
+                    .any(|side| p["by_side"][*side]["id"] == id)
             })
-        })
+            || self.document.get("opening_completion").is_some_and(|p| {
+                ["axis", "cw"].iter().any(|side| {
+                    ["cargo", "repair"]
+                        .iter()
+                        .any(|key| p["by_side"][*side][*key]["id"] == id)
+                })
+            })
     }
     pub fn has_unattached_motorisation(&self, id: &str) -> bool {
         self.document
@@ -1426,6 +1430,8 @@ struct HotseatContractDocument {
     opening_logistics: Option<Value>,
     #[serde(default)]
     opening_capabilities: Option<Value>,
+    #[serde(default)]
+    opening_fleet: Option<Value>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1762,6 +1768,15 @@ pub(crate) struct OpeningOrganisationRow {
     pub explicit_attachment: Option<String>,
 }
 
+pub(crate) fn valid_opening_fleet(document: &Value, scenario: &str, mode: &str) -> bool {
+    document.get("opening_fleet").is_none_or(|pool| {
+        scenario == "scenario:grazianis-offensive"
+            && mode == "land-only"
+            && document.get("opening_capabilities").is_some()
+            && canonical_state_hash(pool).ok().as_deref()
+                == Some("sha256:a891c1c40e3638443e1d10c41f372b795147a1b955253535b62fd7d7fa7dbdb4")
+    })
+}
 pub(crate) fn valid_opening_capabilities(document: &Value, scenario: &str, mode: &str) -> bool {
     document.get("opening_capabilities").is_none_or(|pool| {
         scenario == "scenario:grazianis-offensive"
@@ -4449,6 +4464,7 @@ fn validate_hotseat_contract_document(
         || !valid_opening_organisation(&document, scenario_id, mode)
         || !valid_opening_logistics(&document, scenario_id, mode)
         || !valid_opening_capabilities(&document, scenario_id, mode)
+        || !valid_opening_fleet(&document, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -4469,6 +4485,7 @@ fn validate_hotseat_contract_document(
     let _organisation = parsed.opening_organisation;
     let _logistics = parsed.opening_logistics;
     let _capabilities = parsed.opening_capabilities;
+    let _fleet = parsed.opening_fleet;
     if !valid_opening_harbor_extension(&document, scenario_id, mode) {
         return Err(
             "opening harbor and el Grein do not match the source-bound extension".to_owned(),

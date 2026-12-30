@@ -221,6 +221,11 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     reinforcement_cases = {"4.42", "20.11"}
     forward_supply_cases = {f"32.4{i}" for i in range(1, 8)}
     motorisation_cases = {"20.2", "20.66", "20.78", "32.51", "60.47", "60.92"}
+    fleet_cases = {"30.59", "60.45"}
+    fleet_owner = "P07-01/P07-03 (#86/#88; opening CW fleet port assignment only)"
+    fleet_code = "scripts/setup_contract.py::_derive_opening_fleet; runtime/src/session_handoff.rs; runtime/src/source_setup_contract.rs; client/src/HotseatSideView.tsx"
+    fleet_tests = "scripts/test_setup_contract.py; runtime/tests/source_bound_session.rs::compiled_opening_fleet_exact_choices_and_privacy"
+    fleet_evidence = "docs/evidence/P07-01-opening-commonwealth-fleet-ports.md"
     motorisation_owner = (
         "P04-22 (#58; controlled GT1 motorisation planning and TOE eligibility only)"
     )
@@ -248,6 +253,7 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         | reinforcement_cases
         | forward_supply_cases
         | motorisation_cases
+        | fleet_cases
         | {"32.11", "32.18", "59.2", "59.65", "60.92"}
     )
     assert {
@@ -335,6 +341,12 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     assert row["code_path"].endswith("; " + motorisation_code)
     assert row["tests"].endswith("; " + motorisation_tests)
     assert row["review_evidence"].endswith("; " + motorisation_evidence)
+    row = by_case["60.45"]
+    assert row["owner_or_issue"] == fleet_owner
+    assert row["code_path"] == fleet_code
+    assert row["tests"] == fleet_tests
+    assert row["review_evidence"] == fleet_evidence
+    assert row["ruling_or_errata"] == "R-095; E-034"
     for case in reinforcement_cases:
         row = by_case[case]
         prefix = "P01-07 (#14), source catalog only; " if case == "20.11" else ""
@@ -546,6 +558,11 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
             expected_code += "; " + motorisation_code
             expected_tests += "; " + motorisation_tests
             expected_evidence += "; " + motorisation_evidence
+        if case in fleet_cases:
+            expected_owner += "; " + fleet_owner
+            expected_code += "; " + fleet_code
+            expected_tests += "; " + fleet_tests
+            expected_evidence += "; " + fleet_evidence
         assert row["owner_or_issue"] == expected_owner
         assert row["code_path"] == expected_code
         assert row["tests"] == expected_tests
