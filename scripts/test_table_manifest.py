@@ -216,6 +216,7 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     opening_axis_attachment_cases = {"60.31"}
     opening_direct_supply_cases = {"32.16", "32.21", "32.24"}
     stage_weather_cases = {"29.1", "29.6", "29.7"}
+    organisation_cases = {"4.25", "6.3", "19.4"}
     partially_implemented = (
         clock_cases
         | opening_initiative_cases
@@ -223,6 +224,7 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         | opening_axis_attachment_cases
         | opening_direct_supply_cases
         | stage_weather_cases
+        | organisation_cases
         | {"32.11", "32.18", "59.2", "59.65", "60.92"}
     )
     assert {
@@ -272,6 +274,21 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         assert row["review_evidence"] == (
             "docs/evidence/P02-06-source-bound-opening-order-2026-12-20.md"
             "; docs/evidence/P02-controlled-stage-declaration-weather.md"
+        )
+    for case in organisation_cases - {"6.3"}:
+        row = by_case[case]
+        assert (
+            row["owner_or_issue"]
+            == "P04-06 (#42; controlled assigned-unit organisation only)"
+        )
+        assert (
+            row["code_path"]
+            == "runtime/src/stage_organisation.rs; runtime/src/stage_cursor.rs; runtime/src/abstract_fuel.rs"
+        )
+        assert row["tests"] == "runtime/tests/stage_organisation.rs"
+        assert (
+            row["review_evidence"]
+            == "docs/evidence/P04-controlled-assigned-organisation.md"
         )
     for case in opening_rail_terminal_cases:
         row = by_case[case]
@@ -397,6 +414,15 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
             expected_evidence += (
                 "; docs/data/schedule-manifest.json; "
                 "docs/evidence/P01-07-schedule-validation.md"
+            )
+        if case == "6.3":
+            expected_owner += (
+                "; P04-06 (#42; controlled assigned-unit organisation only)"
+            )
+            expected_code += "; runtime/src/stage_organisation.rs; runtime/src/stage_cursor.rs; runtime/src/abstract_fuel.rs"
+            expected_tests += "; runtime/tests/stage_organisation.rs"
+            expected_evidence += (
+                "; docs/evidence/P04-controlled-assigned-organisation.md"
             )
         if case in stage_weather_cases:
             expected_owner += (

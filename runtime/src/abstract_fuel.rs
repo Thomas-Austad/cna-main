@@ -98,6 +98,27 @@ impl FuelUnitAccount {
     pub fn land_charges(&self) -> u8 {
         self.land_charges
     }
+    /// Same quarter-CP account denomination as movement; nonmovement does
+    /// not consume fuel or increment land charge counters. Narrow no-overspend.
+    pub(crate) fn charge_nonmovement(&mut self, quarters: u32) -> Result<(), String> {
+        let next = self
+            .spent_quarters
+            .checked_add(quarters)
+            .ok_or("CP overflow")?;
+        if quarters == 0 || next > self.allowance_quarters {
+            return Err("unsupported nonmovement overspend".into());
+        }
+        self.spent_quarters = next;
+        Ok(())
+    }
+    pub(crate) fn valid_nonmovement_successor(&self, initial: &Self) -> bool {
+        let mut normalized = self.clone();
+        normalized.spent_quarters = initial.spent_quarters;
+        normalized == *initial
+            && self.spent_quarters >= initial.spent_quarters
+            && self.spent_quarters <= self.allowance_quarters
+            && (self.spent_quarters - initial.spent_quarters).is_multiple_of(4)
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]

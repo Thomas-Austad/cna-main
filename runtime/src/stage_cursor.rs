@@ -1,5 +1,9 @@
 //! Controlled GT1 operations-stage A -> B -> C cursor. Trusted callers
 //! attest prior completion; this does not start a live source scenario.
+use crate::stage_organisation::{
+    self, ControlledOrganisationBoard, OrganisationAuthority, OrganisationCommand,
+    OrganisationState,
+};
 use crate::{
     DurableCommandError, DurableEventStore, DurableTransactionReceipt,
     stage_weather::{
@@ -80,6 +84,7 @@ pub struct VerifiedStageEntry {
     initiative: Side,
     seed: [u8; 32],
     identity: String,
+    organisation: Option<OrganisationAuthority>,
 }
 impl VerifiedStageEntry {
     /// Controlled Graziani GT1 only; stages 2/3 additionally require the host's
@@ -129,7 +134,24 @@ impl VerifiedStageEntry {
             initiative,
             seed,
             identity,
+            organisation: None,
         })
+    }
+    /// Optional controlled C board, bound to authority before phase A.
+    pub fn with_controlled_organisation(
+        mut self,
+        board: ControlledOrganisationBoard,
+    ) -> Result<Self, String> {
+        if self.organisation.is_some() {
+            return Err("organisation authority already bound".into());
+        }
+        let mut h = Sha256::new();
+        h.update(b"cna-stage-organisation-entry-v1\0");
+        h.update(self.identity.as_bytes());
+        h.update(serde_json::to_vec(&board).map_err(|e| e.to_string())?);
+        self.identity = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        self.organisation = Some(OrganisationAuthority::new(board)?);
+        Ok(self)
     }
     fn weather(&self, order: PlayerOrder) -> Result<StageWeatherAuthority, String> {
         StageWeatherAuthority::after_verified_declaration(
@@ -149,6 +171,8 @@ pub struct StageCursor {
     phase: StagePhase,
     order: Option<PlayerOrder>,
     weather: Option<StageWeatherState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    organisation: Option<OrganisationState>,
 }
 impl StageCursor {
     pub fn new(a: &VerifiedStageEntry) -> Self {
@@ -159,6 +183,7 @@ impl StageCursor {
             phase: StagePhase::ADeclaration,
             order: None,
             weather: None,
+            organisation: a.organisation.as_ref().map(OrganisationAuthority::initial),
         }
     }
     pub fn phase(&self) -> StagePhase {
@@ -170,7 +195,21 @@ impl StageCursor {
     pub fn weather(&self) -> Option<&StageWeatherState> {
         self.weather.as_ref()
     }
+    pub fn organisation(&self) -> Option<&OrganisationState> {
+        self.organisation.as_ref()
+    }
     fn validate(&self, a: &VerifiedStageEntry) -> Result<(), String> {
+        match (&self.organisation, &a.organisation) {
+            (None, None) => (),
+            (Some(s), Some(p)) => {
+                s.validate(p)?;
+                if self.phase != StagePhase::COrganisation && *s != p.initial() {
+                    return Err("organisation mutated before C".into());
+                }
+            }
+            _ => return Err("organisation authority mismatch".into()),
+        }
+
         if self.authority_identity != a.identity
             || self.stage != a.stage
             || self.initiative != a.initiative
@@ -208,6 +247,12 @@ struct DeclareEvent {
     authority_identity: String,
     command: DeclareCommand,
 }
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OrganisationEvent {
+    authority_identity: String,
+    command: OrganisationCommand,
+}
 fn reduce(s: &mut StageCursor, event: &LoggedEvent, a: &VerifiedStageEntry) -> Result<(), String> {
     s.validate(a)?;
     match event.event_type.as_str() {
@@ -240,6 +285,24 @@ fn reduce(s: &mut StageCursor, event: &LoggedEvent, a: &VerifiedStageEntry) -> R
             )?;
             s.phase = StagePhase::COrganisation;
         }
+        stage_organisation::ORGANISE_EVENT => {
+            let e: OrganisationEvent =
+                serde_json::from_value(event.payload.clone()).map_err(|e| e.to_string())?;
+            if e.authority_identity != a.identity
+                || e.command.stage != s.stage
+                || e.command.phase != StagePhase::COrganisation
+                || s.phase != StagePhase::COrganisation
+            {
+                return Err("wrong organisation stage/phase/authority".into());
+            }
+            s.organisation
+                .as_mut()
+                .ok_or("no controlled organisation")?
+                .apply(
+                    a.organisation.as_ref().ok_or("missing authority")?,
+                    &e.command,
+                )?;
+        }
         _ => return Err("unexpected stage cursor event".into()),
     }
     Ok(())
@@ -257,6 +320,7 @@ fn validate_before(
         0 => StagePhase::ADeclaration,
         1 => StagePhase::BWeather,
         2 => StagePhase::COrganisation,
+        3.. if a.organisation.is_some() => StagePhase::COrganisation,
         _ => return Err(invariant("unexpected cursor version".into())),
     };
     if s.phase != expected {
@@ -311,6 +375,30 @@ pub fn resolve_stage_weather(
         |s| s.validate(a),
     )
 }
+pub fn organise_assigned(
+    store: &mut DurableEventStore<StageCursor>,
+    a: &VerifiedStageEntry,
+    request: impl Into<String>,
+    version: u64,
+    command: OrganisationCommand,
+) -> Result<DurableTransactionReceipt, DurableCommandError> {
+    validate_before(store, a)?;
+    let event = GameEvent::new(
+        stage_organisation::ORGANISE_EVENT,
+        serde_json::to_value(OrganisationEvent {
+            authority_identity: a.identity.clone(),
+            command,
+        })
+        .map_err(|e| invariant(e.to_string()))?,
+    );
+    store.transact(
+        request,
+        version,
+        vec![event],
+        |s, e| reduce(s, e, a),
+        |s| s.validate(a),
+    )
+}
 pub fn load_stage_cursor(
     json: &str,
     bundle: &BundleIdentity,
@@ -337,6 +425,7 @@ pub fn load_stage_cursor(
         0 => StagePhase::ADeclaration,
         1 => StagePhase::BWeather,
         2 => StagePhase::COrganisation,
+        3.. if a.organisation.is_some() => StagePhase::COrganisation,
         _ => {
             return Err(EventLogError::InvariantRejected(
                 "unexpected cursor version".into(),

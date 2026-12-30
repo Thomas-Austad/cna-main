@@ -1,5 +1,31 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-30 (#42/#24 assigned organisation in joint C)
+
+- Baseline `8fe8810789d583b52204bd10f77d457ae9556734` passed both
+  platforms [CI 52691833315](https://github.com/Thomas-Austad/cna-main/actions/runs/52691833315).
+  Extended the controlled stage cursor with an optional, trusted synthetic
+  three-battalion formation board. Both sides can attach or detach a
+  co-located assigned battalion in joint C while preserving paper assignment
+  and changing visible counters. Parent and child each spend exactly one CP
+  atomically, using the existing quarter-CP account type without fuel debit.
+- Pinned organisation and cost rows; stable non-shell formation, equal
+  known effective CPA, ordinary eligibility, source-map stack ceilings and
+  no overspend. Conservative stack restrictions are not a general phase C
+  stacking checkpoint. Actual scenario relationships/strengths and movement
+  integration are not inferred. Prior cursor without board remains unchanged.
+- Compiled durable A→B→C→attach/detach to revision 12, both sides;
+  replay after first pair and final CP exhaustion. Wrong actor/stage/phase,
+  stale, foreign, unknown CPA, shell, over-capacity, conflicting and forged
+  saves rejected without changing authoritative state. Root independent exact
+  patch match, 43 runtime tests (organisation 4.13s), 99 repository tests,
+  four table checks, format/clippy, Python lint/format and source/rights/
+  trace/SPI validation passed. Cases 4.25, 6.3, 19.4 now partial with original
+  catalog provenance retained. [Evidence](../evidence/P04-controlled-assigned-organisation.md).
+- #42/#24 remain open for broader organisation, actual scenario entry and
+  C completion. Exact commit CI pending; no release or gate changes.
+
+
 ## Current checkpoint — 2026-12-30 (#23/#24/#57 controlled stage declaration and weather)
 
 - Baseline `08dbcdc4384fd1f04adf4c492c8e3964924d7705` passed exact
