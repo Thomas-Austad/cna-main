@@ -1,5 +1,9 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-30 (#86/#88 fleet regression repair)
+
+- Exact fleet commit `930671d1a0f9a419d73d2915df828747a0d85781` [CI 52784480299](https://github.com/Thomas-Austad/cna-main/actions/runs/52784480299) passed both new fleet and completion tests, but two older compiled scenarios omitted the new requirement from their independent expected counts. Both affected full tests now pass locally after correcting their counts; format and all-target Clippy pass. No runtime change, weakened assertion, issue closure or release. Exact follow-up CI pending.
+
 ## Current checkpoint — 2026-12-30 (#86/#88 opening Commonwealth fleet ports)
 
 - Baseline `6406e6429e71124618bd864a7ef96ddb647c87c9` passed both

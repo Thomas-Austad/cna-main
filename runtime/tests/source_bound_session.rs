@@ -804,6 +804,8 @@ fn compiled_hotseat_records_both_sides_under_one_scenario_mode_and_bundle() {
         } else {
             0
         };
+    let initial_missing_count =
+        initial_missing_count + usize::from(contract_document.get("opening_fleet").is_some());
     let save_dir = temporary.path().join("two-side-session");
 
     let initialized = invoke_hotseat(
@@ -7060,6 +7062,8 @@ fn compiled_hotseat_records_fixed_group_as_one_durable_requirement() {
         } else {
             0
         };
+    let total_requirement_count =
+        total_requirement_count + usize::from(contract.get("opening_fleet").is_some());
     let save_dir = temporary.path().join("fixed-group-session");
     let initialized = invoke_hotseat_with_identity(
         &save_dir,
