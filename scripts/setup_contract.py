@@ -5561,6 +5561,20 @@ def _derive_hotseat_contract(
         )
     if "opening_capabilities" in body:
         body["opening_fleet"] = _derive_opening_fleet(bundle_manifest, root)
+        body["opening_unit_materialization"] = {
+            "schema_version": 1,
+            "kind": "source-bound-durable-opening-units",
+            "source_pool_sha256": {
+                field: content_bundle._sha256(
+                    content_bundle._canonical_json(body[field])
+                )
+                for field in (
+                    "opening_unit_registry",
+                    "opening_toe",
+                    "opening_toe_refinements",
+                )
+            },
+        }
     body["contract_sha256"] = content_bundle._sha256(
         content_bundle._canonical_json(body)
     )
@@ -6916,7 +6930,18 @@ def _derive_opening_capabilities(bundle, root, body):
     }
 
 
+def _legacy_hotseat_before_opening_unit_materialization(current):
+    if "opening_unit_materialization" not in current:
+        return current
+    old = copy.deepcopy(current)
+    old.pop("opening_unit_materialization")
+    old.pop("contract_sha256")
+    old["contract_sha256"] = content_bundle._sha256(content_bundle._canonical_json(old))
+    return old
+
+
 def _legacy_hotseat_before_opening_fleet(current):
+    current = _legacy_hotseat_before_opening_unit_materialization(current)
     if "opening_fleet" not in current:
         return current
     old = copy.deepcopy(current)
@@ -7122,6 +7147,11 @@ def verify_hotseat_contract(
     expected = _derive_hotseat_contract(selection, **source_inputs)
     if contract == expected:
         return expected["contract_sha256"]
+    before_materialization = _legacy_hotseat_before_opening_unit_materialization(
+        expected
+    )
+    if contract == before_materialization:
+        return before_materialization["contract_sha256"]
     before_fleet = _legacy_hotseat_before_opening_fleet(expected)
     if contract == before_fleet:
         return before_fleet["contract_sha256"]
@@ -11353,7 +11383,12 @@ def main(argv: list[str] | None = None) -> int:
             before_logistics = _legacy_hotseat_before_opening_logistics(computed)
             before_capabilities = _legacy_hotseat_before_opening_capabilities(computed)
             before_fleet = _legacy_hotseat_before_opening_fleet(computed)
-            if submitted == before_fleet:
+            before_materialization = (
+                _legacy_hotseat_before_opening_unit_materialization(computed)
+            )
+            if submitted == before_materialization:
+                verified = before_materialization
+            elif submitted == before_fleet:
                 verified = before_fleet
             elif submitted == before_capabilities:
                 verified = before_capabilities

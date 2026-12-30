@@ -1,5 +1,10 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-30 (#18/#19/#86/#88 durable opening roster)
+
+- Baseline `e9f8c5cd5b804833144aa527521bb713597d5b5c` passed [both hosted platforms](https://github.com/Thomas-Austad/cna-main/actions/runs/52814786187). Source-bound placement transactions now persist typed unit state and own strength evidence under an additive exact source gate. The existing registry consumes these records and independently verifies their census; legacy contract replay and v36 owner views remain compatible. No additional setup requirement or Start eligibility. [Evidence](../evidence/P07-03-durable-opening-unit-materialization.md).
+- Verified 285 durable counters (217/68; 222 whole-counter, 27 HQ own, 36 unknown), full 20-revision save/reload, actual prior v36 bytes unchanged, independent exact source census, 46-unit atomic/tamper test and paired-side/fixed-group regressions. 50 existing runtime, 99 repository, 11 table/schedule, predecessor producer, lint/format and source/rights/trace/SPI passed. Start stays fenced; #18/#19/#86/#88 remain open. Exact follow-up CI required.
+
 ## Current checkpoint — 2026-12-30 (#24/#27/#58 controlled opening naval allowance)
 
 - Baseline `b7c1e0217c57fdcdb048f36c49e8149e995d997d` passed [both hosted platforms, CI 52800879877](https://github.com/Thomas-Austad/cna-main/actions/runs/52800879877), including all 53 source-bound tests and fleet regressions. Added source-defined standalone Land-only hidden initial allowance to the existing controlled prelude before fixed initiative. Host-only unbiased stream, Axis count-only view, CW null, no later actions or damage and no live Start. [Evidence](../evidence/P04-controlled-opening-naval-allowance.md).

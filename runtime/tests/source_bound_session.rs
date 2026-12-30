@@ -11270,6 +11270,10 @@ fn remove_axis_dump_supply_group_extensions(contract: &mut Value) {
 }
 
 fn remove_tripolitania_box_extension(contract: &mut Value) {
+    contract
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     contract.as_object_mut().unwrap().remove("opening_fleet");
     contract
         .as_object_mut()
@@ -11949,6 +11953,10 @@ fn opening_harbor_and_el_grein_extension_are_atomic_in_raw_policy() {
     raw["setup_contract"]
         .as_object_mut()
         .unwrap()
+        .remove("opening_unit_materialization");
+    raw["setup_contract"]
+        .as_object_mut()
+        .unwrap()
         .remove("opening_fleet");
     raw["setup_contract"]
         .as_object_mut()
@@ -12347,6 +12355,10 @@ fn exact_pre_cw_free_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -12608,6 +12620,10 @@ fn exact_pre_saharan_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -12740,6 +12756,10 @@ fn exact_pre_cairo_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -13053,6 +13073,10 @@ fn exact_pre_alexandria_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -13333,6 +13357,10 @@ fn exact_pre_supplemental_rosters_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -13662,6 +13690,10 @@ fn exact_pre_opening_toe_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -14029,6 +14061,10 @@ fn exact_pre_toe_refinements_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -14401,6 +14437,10 @@ fn exact_pre_motorisation_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -14669,6 +14709,10 @@ fn exact_pre_motorisation_distribution_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -15036,6 +15080,10 @@ fn exact_pre_remaining_motorisation_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -15444,6 +15492,10 @@ fn exact_pre_unattached_motorisation_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -15727,6 +15779,10 @@ fn exact_pre_opening_completion_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -16015,6 +16071,43 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         assert_eq!(
             registry.units().len(),
             if side == "axis" { 217 } else { 285 }
+        );
+        assert_eq!(
+            store.store().state().materialized_opening_unit_count(),
+            registry.units().len()
+        );
+        let mut totals = [0, 0, 0];
+        for owner in ["axis", "cw"] {
+            for row in contract["opening_unit_registry"]["by_side"][owner]
+                .as_array()
+                .unwrap()
+            {
+                let uid = RuntimeUnitId::new(row["unit_id"].as_str().unwrap()).unwrap();
+                if let Some((unit, meta)) = registry.get(&uid) {
+                    let persisted = store
+                        .store()
+                        .state()
+                        .materialized_opening_unit(&uid)
+                        .unwrap();
+                    assert_eq!(&persisted.state, unit);
+                    assert_eq!(persisted.strength, meta.strength);
+                    assert_eq!(persisted.requirement_id, meta.requirement_id);
+                    totals[match persisted.strength {
+                        PromotedOpeningStrength::Counter(_)
+                        | PromotedOpeningStrength::RefinedCounter(_) => 0,
+                        PromotedOpeningStrength::HeadquartersOwnComponent(_) => 1,
+                        PromotedOpeningStrength::Unknown(_) => 2,
+                    }] += 1;
+                }
+            }
+        }
+        assert_eq!(
+            totals,
+            if side == "axis" {
+                [169, 22, 26]
+            } else {
+                [222, 27, 36]
+            }
         );
 
         if side == "cw" {
@@ -16944,6 +17037,10 @@ fn exact_pre_opening_unit_registry_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -17035,6 +17132,10 @@ fn exact_pre_opening_organisation_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -17122,6 +17223,10 @@ fn exact_pre_opening_logistics_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -17205,6 +17310,10 @@ fn exact_pre_opening_capabilities_producer_remains_compiled_replayable() {
     let selection =
         produce_public_hotseat(root, &current_path, Some("scenario:grazianis-offensive"));
     let mut projection: Value = serde_json::from_slice(&fs::read(&current_path).unwrap()).unwrap();
+    projection
+        .as_object_mut()
+        .unwrap()
+        .remove("opening_unit_materialization");
     projection.as_object_mut().unwrap().remove("opening_fleet");
     projection
         .as_object_mut()
@@ -17466,5 +17575,239 @@ fn compiled_opening_fleet_exact_choices_and_privacy() {
             }
             assert_eq!(view["start_eligible"], false);
         }
+    }
+}
+
+#[test]
+fn compiled_durable_opening_materialization_atomic_replay() {
+    use cna_clock::entities::{HexId, LocationNode, LocationNodeId, RuntimeUnitId, UnitLocation};
+    use cna_runtime::session_handoff::{
+        PromotedOpeningStrength, apply_setup_records, apply_start, load_session_state,
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let temp = TestDirectory::new();
+    let path = temp.path().join("materialized.json");
+    let selection = produce_public_hotseat(root, &path, Some("scenario:grazianis-offensive"));
+    let contract: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        contract["opening_unit_materialization"]["schema_version"],
+        1
+    );
+    let verified =
+        verify_setup_hotseat_contract(&path, &selection.scenario, &selection.mode).unwrap();
+    let policy = SessionPolicy::from_verified_setup_hotseat(&verified).unwrap();
+    let save = temp.path().join("materialized-save");
+    assert_success(
+        &invoke_hotseat(&save, &path, &selection, "source-hotseat-init", &[]),
+        "initialise materialized opening",
+    );
+    let repo = FileSaveRepository::new(&save).unwrap();
+    let (mut store, _) = load_session_store(&repo, &policy).unwrap();
+    let token = |s: &str| SessionToken::new(s).unwrap();
+    let id = |s: &str| RuntimeUnitId::new(s).unwrap();
+    assert_eq!(store.store().state().materialized_opening_unit_count(), 0);
+    assert!(
+        store
+            .store()
+            .state()
+            .materialized_opening_unit(&id("unit:cw:8-med"))
+            .is_none()
+    );
+    let axis = vec![
+        (
+            token("setup.axis.deployment.0.group.location"),
+            token("C4218"),
+        ),
+        (
+            token("setup.axis.deployment.0.supplemental-roster"),
+            token("C4218"),
+        ),
+        (
+            token("setup.axis.deployment.24.group.location"),
+            token("tripoli"),
+        ),
+    ];
+    let cw = vec![
+        (
+            token("setup.cw.deployment.11.alexandria-location"),
+            token("E3613"),
+        ),
+        (
+            token("setup.cw.deployment.14.unit.0.free-location"),
+            token("D0101"),
+        ),
+        (
+            token("setup.cw.deployment.1.unit.0.location"),
+            token("C3926"),
+        ),
+    ];
+    let mut bad = axis.clone();
+    bad[1].1 = token("C4219");
+    let before = capture_tree(&save).unwrap();
+    assert!(
+        apply_setup_records(&mut store, &policy, "bad-mid-batch", 0, token("axis"), &bad).is_err()
+    );
+    assert_eq!(capture_tree(&save).unwrap(), before);
+    assert_eq!(store.store().state().materialized_opening_unit_count(), 0);
+    assert!(apply_setup_records(&mut store, &policy, "foreign", 0, token("cw"), &axis).is_err());
+    assert_eq!(capture_tree(&save).unwrap(), before);
+    apply_setup_records(&mut store, &policy, "axis-confirm", 0, token("axis"), &axis).unwrap();
+    assert_eq!(store.store().state().materialized_opening_unit_count(), 36);
+    let before = capture_tree(&save).unwrap();
+    assert!(apply_setup_records(&mut store, &policy, "stale", 0, token("cw"), &cw).is_err());
+    assert_eq!(capture_tree(&save).unwrap(), before);
+    apply_setup_records(&mut store, &policy, "cw-confirm", 1, token("cw"), &cw).unwrap();
+    assert_eq!(store.store().state().materialized_opening_unit_count(), 46);
+    let registry = store
+        .store()
+        .state()
+        .opening_unit_registry()
+        .unwrap()
+        .unwrap();
+    assert_eq!(registry.units().len(), 46);
+    for (uid, side, points, cell) in [
+        ("unit:it:129th-infantry-bn", "axis", 5, "C4218"),
+        ("unit:cw:27-nz", "cw", 2, "E3613"),
+        ("unit:cw:8-med", "cw", 4, "D0101"),
+    ] {
+        let uid = id(uid);
+        let saved = store
+            .store()
+            .state()
+            .materialized_opening_unit(&uid)
+            .unwrap();
+        let (unit, meta) = registry.get(&uid).unwrap();
+        assert_eq!(&saved.state, unit);
+        assert_eq!(saved.strength, meta.strength);
+        assert_eq!(unit.side().as_str(), side);
+        assert_eq!(
+            unit.location(),
+            &UnitLocation::at(LocationNode::Hex(HexId::new(cell).unwrap()))
+        );
+        assert_eq!(saved.strength.counter_points(), Some(points));
+    }
+    let french = store
+        .store()
+        .state()
+        .materialized_opening_unit(&id("unit:cw:1-fr-mtr-marine"))
+        .unwrap();
+    // If refined source currently provides exact count, preserve that evidence;
+    // unknown HQs and counter strength remain explicitly differentiated below.
+    assert_eq!(french.state.side().as_str(), "cw");
+    let mut boxes = 0;
+    let mut hq = 0;
+    let mut unknown = 0;
+    for side in ["axis", "cw"] {
+        for row in contract["opening_unit_registry"]["by_side"][side]
+            .as_array()
+            .unwrap()
+        {
+            let uid = id(row["unit_id"].as_str().unwrap());
+            if let Some(saved) = store.store().state().materialized_opening_unit(&uid) {
+                if saved.state.location()
+                    == &UnitLocation::at(LocationNode::HoldingBox(
+                        LocationNodeId::new("tripoli").unwrap(),
+                    ))
+                {
+                    boxes += 1;
+                }
+                match &saved.strength {
+                    PromotedOpeningStrength::HeadquartersOwnComponent(_) => {
+                        hq += 1;
+                        assert_eq!(saved.strength.counter_points(), None);
+                    }
+                    PromotedOpeningStrength::Unknown(_) => {
+                        unknown += 1;
+                        assert_eq!(saved.strength.counter_points(), None);
+                    }
+                    _ => (),
+                }
+            }
+        }
+    }
+    assert_eq!(boxes, 22);
+    assert!(hq > 0 && unknown > 0);
+    let before = capture_tree(&save).unwrap();
+    assert!(apply_setup_records(&mut store, &policy, "duplicate", 2, token("cw"), &cw).is_err());
+    assert!(apply_start(&mut store, &policy, "still-fenced", 2).is_err());
+    assert_eq!(capture_tree(&save).unwrap(), before);
+    let snapshot = repo.load_latest_json().unwrap();
+    let raw: Value = serde_json::from_str(snapshot.json()).unwrap();
+    assert_eq!(
+        raw["state"]["materialized_opening_units"]
+            .as_object()
+            .unwrap()
+            .len(),
+        46
+    );
+    let key = "unit:cw:8-med";
+    let bundle = store.store().bundle_identity().clone();
+    for edit in 0..4 {
+        let mut forged = raw.clone();
+        match edit {
+            0 => {
+                forged["state"]["materialized_opening_units"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(key);
+            }
+            1 => {
+                forged["state"]["materialized_opening_units"]["forged-extra"] =
+                    raw["state"]["materialized_opening_units"][key].clone();
+            }
+            2 => {
+                forged["state"]["materialized_opening_units"][key]["strength"]["evidence"]["current_toe_points"] =
+                    json!(99);
+            }
+            _ => {
+                forged["state"]["materialized_opening_units"][key]["state"]["location"] =
+                    serde_json::to_value(UnitLocation::at(LocationNode::Hex(
+                        HexId::new("D0102").unwrap(),
+                    )))
+                    .unwrap();
+            }
+        }
+        forged["state_hash"] = json!(canonical_state_hash(&forged["state"]).unwrap());
+        assert!(load_session_state(&forged.to_string(), &bundle, &policy).is_err());
+    }
+    let mut forged_seed = raw.clone();
+    forged_seed["initial_state"] = raw["state"].clone();
+    forged_seed["transactions"] = json!([]);
+    forged_seed["version"] = json!(0);
+    forged_seed["next_event_sequence"] = json!(1);
+    assert!(load_session_state(&forged_seed.to_string(), &bundle, &policy).is_err());
+    let (reopened, _) = load_session_store(&repo, &policy).unwrap();
+    assert_eq!(
+        reopened.store().state().materialized_opening_unit_count(),
+        46
+    );
+    assert_eq!(
+        reopened.store().state().materialized_opening_unit(&id(key)),
+        store.store().state().materialized_opening_unit(&id(key))
+    );
+    for side in ["axis", "cw"] {
+        let out = invoke_hotseat(
+            &save,
+            &path,
+            &selection,
+            "source-hotseat-view",
+            &viewer_side_arguments(side),
+        );
+        assert_success(&out, "materialized owner view");
+        let view: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            view["own"]["opening_unit_registry"]["confirmed_units"],
+            if side == "axis" { 36 } else { 10 }
+        );
+        assert!(!view.to_string().contains(if side == "axis" {
+            key
+        } else {
+            "unit:it:129th-infantry-bn"
+        }));
+        assert_eq!(
+            validate_client_hotseat_view(root, &view.to_string(), side),
+            view
+        );
+        assert_eq!(view["start_eligible"], false);
     }
 }

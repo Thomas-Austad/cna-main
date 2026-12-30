@@ -1118,6 +1118,8 @@ pub struct SessionState {
     records: BTreeMap<SessionToken, RecordedSetupChoice>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     promoted_player_supply_groups: BTreeMap<SessionToken, PlayerSupplyGroupPromotion>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    materialized_opening_units: BTreeMap<RuntimeUnitId, MaterializedOpeningUnit>,
     started: bool,
     first_order: Option<FirstOrderResult>,
 }
@@ -1234,7 +1236,13 @@ pub struct LocalHotseatOpeningToe {
 }
 
 /// The strength of a promoted counter is never silently inferred from its maximum.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "scope",
+    content = "evidence",
+    rename_all = "kebab-case",
+    deny_unknown_fields
+)]
 pub enum PromotedOpeningStrength {
     Counter(OpeningToeEvidence),
     RefinedCounter(OpeningToeRefinement),
@@ -1254,6 +1262,15 @@ impl PromotedOpeningStrength {
     }
 }
 
+/// Durable identity/location and own source strength. This is not an
+/// operational readiness, shell, morale, or formation-aggregate claim.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MaterializedOpeningUnit {
+    pub state: UnitState,
+    pub strength: PromotedOpeningStrength,
+    pub requirement_id: String,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromotedOpeningActiveParent {
     Explicit(ExplicitOpeningRelation),
@@ -1827,6 +1844,81 @@ pub struct CoarseSetupReadiness {
     pub complete: bool,
 }
 
+fn source_opening_unit_entry(
+    row: OpeningUnitRosterRow,
+    record: &RecordedSetupChoice,
+    side: &str,
+    base: &BTreeMap<&str, &Value>,
+    refined: &BTreeMap<&str, &Value>,
+) -> Result<(RuntimeUnitId, UnitState, PromotedOpeningUnitMetadata), String> {
+    if record.actor.as_str() != side {
+        return Err("opening registry record owner differs".to_owned());
+    }
+    let id = RuntimeUnitId::new(row.unit_id.clone()).map_err(|e| e.to_string())?;
+    let definition = UnitDefinitionId::new(row.unit_id.clone()).map_err(|e| e.to_string())?;
+    let nation = NationId::new(row.nation).map_err(|e| e.to_string())?;
+    let node = match row.location_kind {
+        OpeningRegistryLocationKind::Hex => {
+            LocationNode::Hex(HexId::new(record.value.as_str()).map_err(|e| e.to_string())?)
+        }
+        OpeningRegistryLocationKind::HoldingBox => LocationNode::HoldingBox(
+            LocationNodeId::new(record.value.as_str()).map_err(|e| e.to_string())?,
+        ),
+    };
+    let unit = UnitState::new(
+        id.clone(),
+        definition,
+        SideId::new(side).map_err(|e| e.to_string())?,
+        nation,
+        UnitLocation::at(node),
+    );
+    let prior: OpeningToeEvidence = serde_json::from_value(
+        (*base
+            .get(row.unit_id.as_str())
+            .ok_or("missing opening TOE evidence")?)
+        .clone(),
+    )
+    .map_err(|e| e.to_string())?;
+    if prior.requirement_id != row.requirement_id {
+        return Err("opening strength placement differs".to_owned());
+    }
+    let strength = if let Some(e) = refined.get(row.unit_id.as_str()) {
+        let e: OpeningToeRefinement =
+            serde_json::from_value((*e).clone()).map_err(|e| e.to_string())?;
+        if e.requirement_id != row.requirement_id
+            || row.headquarters != (e.scope == OpeningToeRefinementScope::HeadquartersOwnComponent)
+        {
+            return Err("opening refinement scope differs".to_owned());
+        }
+        if row.headquarters {
+            PromotedOpeningStrength::HeadquartersOwnComponent(e)
+        } else {
+            PromotedOpeningStrength::RefinedCounter(e)
+        }
+    } else if prior.current_toe_points.is_some() {
+        if row.headquarters {
+            return Err("headquarters counter strength is not verified".to_owned());
+        }
+        PromotedOpeningStrength::Counter(prior)
+    } else {
+        PromotedOpeningStrength::Unknown(prior)
+    };
+    let metadata = PromotedOpeningUnitMetadata {
+        requirement_id: row.requirement_id,
+        nominal_parent: row
+            .nominal_parent
+            .map(UnitDefinitionId::new)
+            .transpose()
+            .map_err(|e| e.to_string())?,
+        active_parent: row.explicit_active_relation.map_or(
+            PromotedOpeningActiveParent::Unresolved,
+            PromotedOpeningActiveParent::Explicit,
+        ),
+        strength,
+        organisation: None,
+    };
+    Ok((id, unit, metadata))
+}
 impl SessionState {
     pub fn new(policy: SessionPolicy) -> Result<Self, EventLogError> {
         let machine = SessionMachine::new(&policy)?;
@@ -1835,6 +1927,7 @@ impl SessionState {
             phase: PhaseState::new(&machine, phase_id(SETUP_PHASE)?)?,
             records: BTreeMap::new(),
             promoted_player_supply_groups: BTreeMap::new(),
+            materialized_opening_units: BTreeMap::new(),
             started: false,
             first_order: None,
         };
@@ -1863,6 +1956,67 @@ impl SessionState {
         self.records.get(requirement).map(|record| &record.value)
     }
 
+    /// Durable host state, available only for the new source-bound contract.
+    /// Caller must perform existing side and phase checks before any action.
+    pub fn materialized_opening_unit(
+        &self,
+        id: &RuntimeUnitId,
+    ) -> Option<&MaterializedOpeningUnit> {
+        self.materialized_opening_units.get(id)
+    }
+    pub fn materialized_opening_unit_count(&self) -> usize {
+        self.materialized_opening_units.len()
+    }
+    fn materialize_opening_record(&mut self, requirement: &SessionToken) -> Result<(), String> {
+        let Some(contract) = self.policy.setup_contract.as_ref() else {
+            return Ok(());
+        };
+        if contract.get("opening_unit_materialization").is_none() {
+            return Ok(());
+        }
+        let record = self
+            .records
+            .get(requirement)
+            .ok_or("missing placement record")?;
+        let side = record.actor.as_str();
+        let rows = contract["opening_unit_registry"]["by_side"][side]
+            .as_array()
+            .ok_or("missing source roster")?;
+        let selected = rows
+            .iter()
+            .filter(|row| row["requirement_id"] == requirement.as_str())
+            .collect::<Vec<_>>();
+        if selected.is_empty() {
+            return Ok(());
+        }
+        let base = contract["opening_toe"]["by_side"][side]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["unit_id"].as_str().unwrap(), r))
+            .collect::<BTreeMap<_, _>>();
+        let refined = contract["opening_toe_refinements"]["by_side"][side]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["unit_id"].as_str().unwrap(), r))
+            .collect::<BTreeMap<_, _>>();
+        for raw in selected {
+            let row: OpeningUnitRosterRow =
+                serde_json::from_value(raw.clone()).map_err(|e| e.to_string())?;
+            let (id, state, metadata) =
+                source_opening_unit_entry(row, record, side, &base, &refined)?;
+            let unit = MaterializedOpeningUnit {
+                state,
+                strength: metadata.strength,
+                requirement_id: metadata.requirement_id,
+            };
+            if self.materialized_opening_units.insert(id, unit).is_some() {
+                return Err("duplicate durable opening unit".into());
+            }
+        }
+        Ok(())
+    }
     /// Authoritative identity/location registry of confirmed source placements.
     /// Derived from the durable records on every replay; historical policies
     /// without the additive registry extension retain their original state.
@@ -1895,79 +2049,34 @@ impl SessionState {
                 let Some(record) = self.records.get(&requirement) else {
                     continue;
                 };
-                if record.actor.as_str() != side {
-                    return Err("opening registry record owner differs".to_owned());
-                }
-                let id = RuntimeUnitId::new(row.unit_id.clone()).map_err(|e| e.to_string())?;
-                let definition =
-                    UnitDefinitionId::new(row.unit_id.clone()).map_err(|e| e.to_string())?;
-                let nation = NationId::new(row.nation).map_err(|e| e.to_string())?;
-                let node = match row.location_kind {
-                    OpeningRegistryLocationKind::Hex => LocationNode::Hex(
-                        HexId::new(record.value.as_str()).map_err(|e| e.to_string())?,
-                    ),
-                    OpeningRegistryLocationKind::HoldingBox => LocationNode::HoldingBox(
-                        LocationNodeId::new(record.value.as_str()).map_err(|e| e.to_string())?,
-                    ),
-                };
-                let unit = UnitState::new(
-                    id.clone(),
-                    definition,
-                    SideId::new(side).map_err(|e| e.to_string())?,
-                    nation,
-                    UnitLocation::at(node),
-                );
-                let prior: OpeningToeEvidence = serde_json::from_value(
-                    (*base
-                        .get(row.unit_id.as_str())
-                        .ok_or("missing opening TOE evidence")?)
-                    .clone(),
-                )
-                .map_err(|e| e.to_string())?;
-                if prior.requirement_id != row.requirement_id {
-                    return Err("opening strength placement differs".to_owned());
-                }
-                let strength = if let Some(e) = refined.get(row.unit_id.as_str()) {
-                    let e: OpeningToeRefinement =
-                        serde_json::from_value((*e).clone()).map_err(|e| e.to_string())?;
-                    if e.requirement_id != row.requirement_id
-                        || row.headquarters
-                            != (e.scope == OpeningToeRefinementScope::HeadquartersOwnComponent)
+                let (id, mut unit, mut metadata) =
+                    source_opening_unit_entry(row, record, side, &base, &refined)?;
+                if contract.get("opening_unit_materialization").is_some() {
+                    let saved = self
+                        .materialized_opening_units
+                        .get(&id)
+                        .ok_or("confirmed opening unit absent from durable roster")?;
+                    if saved.state != unit
+                        || saved.strength != metadata.strength
+                        || saved.requirement_id != metadata.requirement_id
                     {
-                        return Err("opening refinement scope differs".to_owned());
+                        return Err("durable opening unit differs from source placement".into());
                     }
-                    if row.headquarters {
-                        PromotedOpeningStrength::HeadquartersOwnComponent(e)
-                    } else {
-                        PromotedOpeningStrength::RefinedCounter(e)
-                    }
-                } else if prior.current_toe_points.is_some() {
-                    if row.headquarters {
-                        return Err("headquarters counter strength is not verified".to_owned());
-                    }
-                    PromotedOpeningStrength::Counter(prior)
-                } else {
-                    PromotedOpeningStrength::Unknown(prior)
-                };
-                let metadata = PromotedOpeningUnitMetadata {
-                    requirement_id: row.requirement_id,
-                    nominal_parent: row
-                        .nominal_parent
-                        .map(UnitDefinitionId::new)
-                        .transpose()
-                        .map_err(|e| e.to_string())?,
-                    active_parent: row.explicit_active_relation.map_or(
-                        PromotedOpeningActiveParent::Unresolved,
-                        PromotedOpeningActiveParent::Explicit,
-                    ),
-                    strength,
-                    organisation: None,
-                };
+                    unit = saved.state.clone();
+                    metadata.strength = saved.strength.clone();
+                }
                 registry.units.insert(unit).map_err(|e| e.to_string())?;
                 if registry.metadata.insert(id, metadata).is_some() {
                     return Err("duplicate promoted opening identity".to_owned());
                 }
             }
+        }
+        if contract.get("opening_unit_materialization").is_some() {
+            if self.materialized_opening_units.len() != registry.metadata.len() {
+                return Err("unexpected durable opening unit census".into());
+            }
+        } else if !self.materialized_opening_units.is_empty() {
+            return Err("legacy contract cannot materialize opening units".into());
         }
         for (id, m) in &registry.metadata {
             if let PromotedOpeningActiveParent::Explicit(a) = &m.active_parent {
@@ -4393,12 +4502,37 @@ pub fn load_session_state(
         .validate()
         .map_err(EventLogError::InvariantRejected)?;
     let machine = SessionMachine::new(policy)?;
+    let mut first = true;
+    let expected_initial = if policy
+        .setup_contract
+        .as_ref()
+        .is_some_and(|c| c.get("opening_unit_materialization").is_some())
+    {
+        Some(SessionState::new(policy.clone())?)
+    } else {
+        None
+    };
     EventStore::load_json(
         json,
         expected_bundle,
         &MigrationRegistry::new(),
         |state, event| reduce_session_event(state, event, policy, &machine),
-        |state| validate_session_state(state, policy, &machine),
+        |state| {
+            validate_session_state(state, policy, &machine)?;
+            if first {
+                first = false;
+                if expected_initial
+                    .as_ref()
+                    .is_some_and(|expected| state != expected)
+                {
+                    return Err(
+                        "durable opening initial state differs from empty source policy seed"
+                            .into(),
+                    );
+                }
+            }
+            Ok(())
+        },
     )
 }
 
@@ -4925,6 +5059,7 @@ fn reduce_session_event(
                     "opening dummy supply requires {groups_required} to be recorded and promoted, with the chosen cell still empty"
                 ));
             }
+            let requirement = payload.requirement.clone();
             state.records.insert(
                 payload.requirement,
                 RecordedSetupChoice {
@@ -4932,6 +5067,7 @@ fn reduce_session_event(
                     value: payload.value,
                 },
             );
+            state.materialize_opening_record(&requirement)?;
             Ok(())
         }
         PLAYER_SUPPLY_GROUP_PROMOTED_EVENT => {
@@ -5142,6 +5278,15 @@ fn validate_session_state(
         {
             return Err("opening completion choice is not ready".to_owned());
         }
+    }
+    if state
+        .policy
+        .setup_contract
+        .as_ref()
+        .is_none_or(|c| c.get("opening_unit_materialization").is_none())
+        && !state.materialized_opening_units.is_empty()
+    {
+        return Err("unauthorized durable opening units".into());
     }
     if let Some(registry) = state.opening_unit_registry()? {
         for side in ["axis", "cw"] {
@@ -6765,6 +6910,9 @@ fn validate_hotseat_setup_contract(
     if object.contains_key("opening_fleet") {
         harbor_keys.push("opening_fleet");
     }
+    if object.contains_key("opening_unit_materialization") {
+        harbor_keys.push("opening_unit_materialization");
+    }
     let expected_keys: &[&str] =
         if is_current_with_rail_terminal && object.contains_key("opening_harbor") {
             &harbor_keys
@@ -6861,6 +7009,11 @@ fn validate_hotseat_setup_contract(
         || !crate::source_setup_contract::valid_opening_logistics(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_capabilities(contract, scenario_id, mode)
         || !crate::source_setup_contract::valid_opening_fleet(contract, scenario_id, mode)
+        || !crate::source_setup_contract::valid_opening_unit_materialization(
+            contract,
+            scenario_id,
+            mode,
+        )
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }

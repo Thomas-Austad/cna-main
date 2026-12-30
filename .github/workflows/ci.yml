@@ -55,6 +55,9 @@ jobs:
       - name: Fetch exact pre-opening-fleet producer for compatibility
         run: git fetch --no-tags --depth=1 origin 6406e6429e71124618bd864a7ef96ddb647c87c9
 
+      - name: Fetch exact pre-opening-materialization producer for compatibility
+        run: git fetch --no-tags --depth=1 origin e9f8c5cd5b804833144aa527521bb713597d5b5c
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

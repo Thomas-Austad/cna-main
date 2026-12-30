@@ -4063,3 +4063,23 @@ def test_opening_fleet_actual_predecessor(tmp_path):
         tmp_path, "6406e6429e71124618bd864a7ef96ddb647c87c9"
     )
     assert setup_contract._legacy_hotseat_before_opening_fleet(current) == prior
+
+
+def test_opening_unit_materialization_actual_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    current, _ = setup_contract._produce_hotseat_from_project(selection)
+    gate = current["opening_unit_materialization"]
+    assert gate["schema_version"] == 1
+    for field, digest in gate["source_pool_sha256"].items():
+        assert digest == content_bundle._sha256(
+            content_bundle._canonical_json(current[field])
+        )
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "e9f8c5cd5b804833144aa527521bb713597d5b5c"
+    )
+    assert (
+        setup_contract._legacy_hotseat_before_opening_unit_materialization(current)
+        == prior
+    )

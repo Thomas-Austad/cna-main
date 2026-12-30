@@ -1432,6 +1432,8 @@ struct HotseatContractDocument {
     opening_capabilities: Option<Value>,
     #[serde(default)]
     opening_fleet: Option<Value>,
+    #[serde(default)]
+    opening_unit_materialization: Option<Value>,
     coverage: HotseatContractCoverage,
     contract_sha256: String,
 }
@@ -1768,6 +1770,22 @@ pub(crate) struct OpeningOrganisationRow {
     pub explicit_attachment: Option<String>,
 }
 
+pub(crate) fn valid_opening_unit_materialization(
+    document: &Value,
+    scenario: &str,
+    mode: &str,
+) -> bool {
+    document.get("opening_unit_materialization").is_none_or(|pool|{
+        if scenario!="scenario:grazianis-offensive"||mode!="land-only"||document.get("opening_fleet").is_none(){return false}
+        let mut pins=BTreeMap::new();
+        for field in ["opening_unit_registry","opening_toe","opening_toe_refinements"]{
+            let Some(hash)=document.get(field).and_then(|v|canonical_state_hash(v).ok()) else{return false};
+            let Some(hash)=hash.strip_prefix("sha256:") else{return false};
+            pins.insert(field,hash.to_owned());
+        }
+        *pool==serde_json::json!({"schema_version":1,"kind":"source-bound-durable-opening-units","source_pool_sha256":pins})
+    })
+}
 pub(crate) fn valid_opening_fleet(document: &Value, scenario: &str, mode: &str) -> bool {
     document.get("opening_fleet").is_none_or(|pool| {
         scenario == "scenario:grazianis-offensive"
@@ -4465,6 +4483,7 @@ fn validate_hotseat_contract_document(
         || !valid_opening_logistics(&document, scenario_id, mode)
         || !valid_opening_capabilities(&document, scenario_id, mode)
         || !valid_opening_fleet(&document, scenario_id, mode)
+        || !valid_opening_unit_materialization(&document, scenario_id, mode)
     {
         return Err("invalid source-bound free placement pool".to_owned());
     }
@@ -4486,6 +4505,7 @@ fn validate_hotseat_contract_document(
     let _logistics = parsed.opening_logistics;
     let _capabilities = parsed.opening_capabilities;
     let _fleet = parsed.opening_fleet;
+    let _materialization = parsed.opening_unit_materialization;
     if !valid_opening_harbor_extension(&document, scenario_id, mode) {
         return Err(
             "opening harbor and el Grein do not match the source-bound extension".to_owned(),

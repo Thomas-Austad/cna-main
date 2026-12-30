@@ -214,6 +214,13 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     opening_initiative_cases = {"7.11", "60.6"}
     opening_rail_terminal_cases = {"60.7"}
     opening_axis_attachment_cases = {"60.31"}
+    materialization_cases = {"60.3", "60.31", "60.4", "60.41"}
+    materialization_owner = "P07-01/P07-03 (#18/#19/#86/#88; confirmed opening unit identity/location/own-strength materialization only)"
+    materialization_code = "scripts/setup_contract.py; runtime/src/session_handoff.rs; runtime/src/source_setup_contract.rs"
+    materialization_tests = "scripts/test_setup_contract.py::test_opening_unit_materialization_actual_predecessor; runtime/tests/source_bound_session.rs::compiled_durable_opening_materialization_atomic_replay; runtime/tests/source_bound_session.rs::compiled_opening_completion_all_modeled_records_and_source_blockers"
+    materialization_evidence = (
+        "docs/evidence/P07-03-durable-opening-unit-materialization.md"
+    )
     opening_direct_supply_cases = {"32.16", "32.21", "32.24"}
     stage_weather_cases = {"29.1", "29.6", "29.7"}
     organisation_cases = {"4.25", "6.3", "19.4"}
@@ -247,6 +254,7 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         | opening_initiative_cases
         | opening_rail_terminal_cases
         | opening_axis_attachment_cases
+        | materialization_cases
         | opening_direct_supply_cases
         | stage_weather_cases
         | organisation_cases
@@ -445,11 +453,15 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
             "opening tank battalions; the separate two-point Autoblinda alternative "
             "and complete formation state remain unresolved; the pre-Matruh v10 "
             "attachment projection is replay compatibility only)"
+            + "; "
+            + materialization_owner
         )
         assert row["code_path"] == (
             "scripts/setup_contract.py::_project_direct_opening_attachment; "
             "scripts/setup_contract.py::_derive_atomic_fixed_groups; "
             "runtime/src/source_setup_contract.rs::verify_setup_hotseat_contract"
+            + "; "
+            + materialization_code
         )
         assert row["tests"] == (
             "scripts/test_setup_contract.py::"
@@ -462,11 +474,21 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
             "compiled_hotseat_records_all_source_verified_axis_attachment_groups; "
             "runtime/tests/source_bound_session.rs::"
             "compiled_hotseat_reopens_exact_sixec_five_axis_attachment_contract"
+            + "; "
+            + materialization_tests
         )
         assert row["review_evidence"] == (
             "docs/evidence/P07-01-axis-fixed-opening-attachments-2026-12-27.md; "
             "docs/evidence/P07-01-legacy-v10-five-axis-attachment-reopen-2026-12-27.md"
+            + "; "
+            + materialization_evidence
         )
+    for case in materialization_cases - opening_axis_attachment_cases:
+        row = by_case[case]
+        assert row["owner_or_issue"] == materialization_owner
+        assert row["code_path"] == materialization_code
+        assert row["tests"] == materialization_tests
+        assert row["review_evidence"] == materialization_evidence
     for case in opening_direct_supply_cases:
         row = by_case[case]
         assert row["owner_or_issue"] == (
