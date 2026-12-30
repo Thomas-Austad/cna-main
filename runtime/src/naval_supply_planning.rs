@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::Path;
+pub const OPENING_NAVAL_ALLOWANCE_EVENT: &str = "land.opening-secret-naval-allowance";
 pub const FIXED_INITIATIVE_EVENT: &str = "land.turn-fixed-initiative";
 pub const PLAN_MOTORISATION_EVENT: &str = "land.turn-forward-motorisation-plan";
 pub const PLAN_SUPPLY_EVENT: &str = "land.turn-forward-supply-plan";
@@ -119,6 +120,7 @@ impl ForwardSupplyTables {
         let calendar = data(5)?;
         let scenario = data(6)?;
         if scenario["id"] != "scenario:grazianis-offensive"
+            || scenario["end"] != serde_json::json!({"game_turn":6,"opstage":3})
             || scenario["start"] != serde_json::json!({"game_turn":1,"opstage":1})
             || scenario["initiative"]
                 != serde_json::json!({"side":"axis","through":{"game_turn":1,"opstage":3}})
@@ -239,6 +241,31 @@ impl ForwardSupplyAuthority {
     pub fn motorisation_tables(&self) -> &MotorisationPlanningTables {
         &self.motorisation_tables
     }
+    // Independent opening-only stream; keep existing supply, motorisation,
+    // weather streams and authority digest byte-compatible with prior saves.
+    fn opening_naval_allowance(&self) -> Result<OpeningNavalAllowance, String> {
+        let mut counter = 0u64;
+        let die = loop {
+            let mut h = Sha256::new();
+            h.update(b"cna-graziani-opening-naval-allowance-v1\0");
+            h.update(b"die\0");
+            h.update(self.seed);
+            h.update(self.identity.as_bytes());
+            h.update(counter.to_be_bytes());
+            counter = counter.checked_add(1).ok_or("random counter exhausted")?;
+            let b = h.finalize()[0];
+            if b < 252 {
+                break b % 6 + 1;
+            }
+        };
+        // §32.71 standalone scenario count is a single die. The campaign
+        // modifier is not applicable to this source-pinned Graziani scenario.
+        Ok(OpeningNavalAllowance {
+            owner: Side::Axis,
+            initial_allowance: die,
+            random_counter: counter,
+        })
+    }
     fn plan_motorisation(&self) -> Result<MotorisationEntitlement, String> {
         let mut counter = 0u64;
         let die = loop {
@@ -298,6 +325,21 @@ pub enum PreludePhase {
     #[serde(rename = "ii-naval-supply-planning")]
     IINavalSupplyPlanning,
 }
+// Authoritative private saved record, never sent in the opponent projection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpeningNavalAllowance {
+    owner: Side,
+    initial_allowance: u8,
+    random_counter: u64,
+}
+/// Only the Axis player's abstract opening allowance; no future action,
+/// combat effect, RNG counter, seed, or other private state is projected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpeningNavalAllowanceView {
+    pub initial_allowance: u8,
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ForwardSupplyState {
@@ -309,6 +351,8 @@ pub struct ForwardSupplyState {
     cw: Option<SupplyEntitlement>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cw_motorisation: Option<MotorisationEntitlement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    axis_opening_naval_allowance: Option<OpeningNavalAllowance>,
 }
 impl ForwardSupplyState {
     pub fn new(a: &ForwardSupplyAuthority) -> Self {
@@ -320,6 +364,7 @@ impl ForwardSupplyState {
             axis: None,
             cw: None,
             cw_motorisation: None,
+            axis_opening_naval_allowance: None,
         }
     }
     pub fn phase(&self) -> PreludePhase {
@@ -340,13 +385,35 @@ impl ForwardSupplyState {
     pub fn motorisation(&self) -> Option<&MotorisationEntitlement> {
         self.cw_motorisation.as_ref()
     }
+    /// Side-filtered projection for a host-authorised hotseat handoff.
+    /// CW gets the same null before/after regardless of the secret roll.
+    /// This host save is not itself a player snapshot.
+    pub fn opening_naval_allowance_view(&self, viewer: Side) -> Option<OpeningNavalAllowanceView> {
+        if viewer != Side::Axis {
+            return None;
+        }
+        self.axis_opening_naval_allowance
+            .as_ref()
+            .map(|r| OpeningNavalAllowanceView {
+                initial_allowance: r.initial_allowance,
+            })
+    }
     fn validate(&self, a: &ForwardSupplyAuthority) -> Result<(), String> {
         if self.authority_identity != a.identity || self.game_turn != 1 {
             return Err("trusted prelude authority mismatch".into());
         }
+        if let Some(r) = &self.axis_opening_naval_allowance
+            && *r != a.opening_naval_allowance()?
+        {
+            return Err("forged private opening naval allowance".into());
+        }
         match self.phase {
             PreludePhase::IInitiative => {
-                if *self != Self::new(a) {
+                // Optional scenario-start roll may precede the fixed initiative
+                // transition. Prior saves lacking it remain legacy/fenced.
+                let mut normalized = self.clone();
+                normalized.axis_opening_naval_allowance = None;
+                if normalized != Self::new(a) {
                     return Err("invalid fixed initiative seed".into());
                 }
             }
@@ -375,6 +442,7 @@ impl ForwardSupplyState {
             + u64::from(self.axis.is_some())
             + u64::from(self.cw.is_some())
             + u64::from(self.cw_motorisation.is_some())
+            + u64::from(self.axis_opening_naval_allowance.is_some())
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -403,6 +471,23 @@ fn reduce(
 ) -> Result<(), String> {
     s.validate(a)?;
     match e.event_type.as_str() {
+        OPENING_NAVAL_ALLOWANCE_EVENT => {
+            let event: PreludeEvent<PlanSupplyCommand> =
+                serde_json::from_value(e.payload.clone()).map_err(|e| e.to_string())?;
+            let c = event.command;
+            if event.authority_identity != a.identity
+                || c.actor != Side::Axis
+                || c.game_turn != 1
+                || c.phase != PreludePhase::IInitiative
+                || s.phase != c.phase
+                || s.axis_opening_naval_allowance.is_some()
+            {
+                return Err(
+                    "opening naval allowance wrong owner/turn/phase or already recorded".into(),
+                );
+            }
+            s.axis_opening_naval_allowance = Some(a.opening_naval_allowance()?);
+        }
         FIXED_INITIATIVE_EVENT => {
             let event: PreludeEvent<FixedInitiativeCommand> =
                 serde_json::from_value(e.payload.clone()).map_err(|e| e.to_string())?;
@@ -486,6 +571,8 @@ fn transact<T: Serialize>(
     )
 }
 /// Host records fixed source initiative, never a player-selectable choice.
+/// Legacy saves may enter controlled II without the opening allowance. This
+/// remains a fenced, incomplete prelude, not source-complete scenario entry.
 pub fn record_fixed_initiative(
     store: &mut DurableEventStore<ForwardSupplyState>,
     a: &ForwardSupplyAuthority,
@@ -522,6 +609,28 @@ pub fn plan_forward_motorisation(
         return Err(invariant("foreign motorisation actor".into()));
     }
     transact(store, a, request, version, PLAN_MOTORISATION_EVENT, command)
+}
+/// Host dispatcher accepts only the authenticated Axis actor at initial
+/// scenario entry. No roll value or campaign modifier in the command.
+pub fn record_opening_naval_allowance(
+    store: &mut DurableEventStore<ForwardSupplyState>,
+    a: &ForwardSupplyAuthority,
+    authenticated_actor: Side,
+    request: impl Into<String>,
+    version: u64,
+    command: PlanSupplyCommand,
+) -> Result<DurableTransactionReceipt, DurableCommandError> {
+    if authenticated_actor != Side::Axis || command.actor != authenticated_actor {
+        return Err(invariant("foreign opening naval allowance actor".into()));
+    }
+    transact(
+        store,
+        a,
+        request,
+        version,
+        OPENING_NAVAL_ALLOWANCE_EVENT,
+        command,
+    )
 }
 pub fn load_forward_supply(
     json: &str,

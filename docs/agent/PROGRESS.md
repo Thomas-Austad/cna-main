@@ -1,5 +1,10 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-30 (#24/#27/#58 controlled opening naval allowance)
+
+- Baseline `b7c1e0217c57fdcdb048f36c49e8149e995d997d` passed [both hosted platforms, CI 52800879877](https://github.com/Thomas-Austad/cna-main/actions/runs/52800879877), including all 53 source-bound tests and fleet regressions. Added source-defined standalone Land-only hidden initial allowance to the existing controlled prelude before fixed initiative. Host-only unbiased stream, Axis count-only view, CW null, no later actions or damage and no live Start. [Evidence](../evidence/P04-controlled-opening-naval-allowance.md).
+- Exact V2 worker patch independently verified: all six faces and rejection sampling, actual predecessor save byte hash, unchanged prior entitlements across seven seeds, both compiled tests, 48 existing runtime tests, 99 repository tests, 11 table/schedule checks, fmt/Clippy/Ruff and trace/rights/source/SPI passed. Source group 32.71–75 partial for the initial allowance only. No issue closure or release.
+
 ## Current checkpoint — 2026-12-30 (#86/#88 fleet regression repair)
 
 - Exact fleet commit `930671d1a0f9a419d73d2915df828747a0d85781` [CI 52784480299](https://github.com/Thomas-Austad/cna-main/actions/runs/52784480299) passed both new fleet and completion tests, but two older compiled scenarios omitted the new requirement from their independent expected counts. Both affected full tests now pass locally after correcting their counts; format and all-target Clippy pass. No runtime change, weakened assertion, issue closure or release. Exact follow-up CI pending.
