@@ -1,5 +1,25 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-30 (#24/#27/#58/#86/#88 opening forward supply)
+
+- Baseline `7118d25c22d6878f466b26d3eb4fcb3318d90279` passed both
+  platforms [CI 52732294822](https://github.com/Thomas-Austad/cna-main/actions/runs/52732294822).
+  Source-pinned GT1 Land Game I/II ledger records fixed Axis initiative
+  and one deterministic forward supply entitlement per side. Actual Axis
+  planning-month B and Commonwealth arrival-period I result in future
+  commitments due GT3 and GT5 respectively. Eight controlled seed fixtures
+  cover every source face, both command orders, rejected RNG bytes, replay
+  and invalid actions. [Evidence](../evidence/P04-controlled-opening-forward-supply.md).
+- Root independently verified the exact three-file worker patch, Rust
+  fmt/clippy, 47 compiled runtime tests (both naval tests 0.36s), 99
+  repository tests, 11 table/schedule tests, Python lint/format and
+  source/rights/trace/SPI validators.
+- Existing setup and stage cursor formats remain unchanged. Initial cargo,
+  destinations, actual arrivals, remaining naval work and linkage to the live
+  scenario are unresolved. No full II completion or live Start; all parent
+  issues remain open. Cases 32.41–47 partial, existing 5.2 and 60.6 evidence
+  extended; no source assets or release changes. Exact commit CI pending.
+
 ## Current checkpoint — 2026-12-30 (#14/#24/#58 source-scheduled reinforcement)
 
 - Baseline `672b17b6b768139cc155905291dac1819228336d` passed both

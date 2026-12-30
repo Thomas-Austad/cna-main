@@ -11,6 +11,7 @@ pub mod foot_movement;
 pub mod formation_validation;
 pub mod inventory_transfer;
 pub mod map_geometry;
+pub mod naval_supply_planning;
 pub mod opening_stacking;
 pub mod opening_supply;
 pub mod opening_supply_trace;

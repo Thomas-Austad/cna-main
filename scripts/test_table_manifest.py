@@ -219,6 +219,12 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     organisation_cases = {"4.25", "6.3", "19.4"}
     training_cases = {"17.3", "17.32", "17.35"}
     reinforcement_cases = {"4.42", "20.11"}
+    forward_supply_cases = {f"32.4{i}" for i in range(1, 8)}
+    prelude_owner = "controlled GT1 I/II forward supply prelude (#24/#27/#58)"
+    supply_owner = "P04-22 (#58; controlled opening forward supply entitlement only)"
+    prelude_code = "runtime/src/naval_supply_planning.rs"
+    prelude_tests = "runtime/tests/naval_supply_planning.rs"
+    prelude_evidence = "docs/evidence/P04-controlled-opening-forward-supply.md"
     partially_implemented = (
         clock_cases
         | opening_initiative_cases
@@ -229,6 +235,7 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         | organisation_cases
         | training_cases
         | reinforcement_cases
+        | forward_supply_cases
         | {"32.11", "32.18", "59.2", "59.65", "60.92"}
     )
     assert {
@@ -244,25 +251,29 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     for case in clock_cases:
         row = by_case[case]
         suffix = (
-            "; controlled GT1 A-B-C cursor (#23/#24/#57); controlled joint C completion (#24/#55)"
+            "; controlled GT1 A-B-C cursor (#23/#24/#57); controlled joint C completion (#24/#55); "
+            + prelude_owner
             if case == "5.2"
             else ""
         )
         assert row["owner_or_issue"] == "P02-05 (#22)" + suffix
         assert row["code_path"] == "engine/src/lib.rs" + (
-            "; runtime/src/stage_cursor.rs; runtime/src/stage_joint_c.rs"
+            "; runtime/src/stage_cursor.rs; runtime/src/stage_joint_c.rs; "
+            + prelude_code
             if case == "5.2"
             else ""
         )
         assert row["tests"] == "engine/tests/clock.rs" + (
-            "; runtime/tests/stage_cursor.rs; runtime/tests/stage_joint_c.rs"
+            "; runtime/tests/stage_cursor.rs; runtime/tests/stage_joint_c.rs; "
+            + prelude_tests
             if case == "5.2"
             else ""
         )
         assert row[
             "review_evidence"
         ] == "docs/evidence/P02-05-turn-clock-2026-12-04.md" + (
-            "; docs/evidence/P02-controlled-stage-declaration-weather.md; docs/evidence/P02-controlled-joint-c-completion.md"
+            "; docs/evidence/P02-controlled-stage-declaration-weather.md; docs/evidence/P02-controlled-joint-c-completion.md; "
+            + prelude_evidence
             if case == "5.2"
             else ""
         )
@@ -279,14 +290,28 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         assert all(token in row["code_path"] for token in expected_code_tokens[case])
         assert row["owner_or_issue"].endswith(
             "; controlled GT1 A-B-C cursor (#23/#24/#57)"
+            + ("; " + prelude_owner if case == "60.6" else "")
         )
-        assert row["code_path"].endswith("; runtime/src/stage_cursor.rs")
+        assert row["code_path"].endswith(
+            "; runtime/src/stage_cursor.rs"
+            + ("; " + prelude_code if case == "60.6" else "")
+        )
         assert "source_bound_session.rs" in row["tests"]
-        assert row["tests"].endswith("; runtime/tests/stage_cursor.rs")
+        assert row["tests"].endswith(
+            "; runtime/tests/stage_cursor.rs"
+            + ("; " + prelude_tests if case == "60.6" else "")
+        )
         assert row["review_evidence"] == (
             "docs/evidence/P02-06-source-bound-opening-order-2026-12-20.md"
             "; docs/evidence/P02-controlled-stage-declaration-weather.md"
+            + ("; " + prelude_evidence if case == "60.6" else "")
         )
+    for case in forward_supply_cases - {"32.46", "32.47"}:
+        row = by_case[case]
+        assert row["owner_or_issue"] == supply_owner
+        assert row["code_path"] == prelude_code
+        assert row["tests"] == prelude_tests
+        assert row["review_evidence"] == prelude_evidence
     for case in reinforcement_cases:
         row = by_case[case]
         prefix = "P01-07 (#14), source catalog only; " if case == "20.11" else ""
@@ -488,6 +513,11 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
                 row["ruling_or_errata"]
                 == {"29.1": "E-024", "29.6": "E-025", "29.7": ""}[case]
             )
+        if case in forward_supply_cases:
+            expected_owner += "; " + supply_owner
+            expected_code += "; " + prelude_code
+            expected_tests += "; " + prelude_tests
+            expected_evidence += "; " + prelude_evidence
         assert row["owner_or_issue"] == expected_owner
         assert row["code_path"] == expected_code
         assert row["tests"] == expected_tests
