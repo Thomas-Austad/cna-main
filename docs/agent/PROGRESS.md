@@ -1,5 +1,32 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-30 (#24/#55 joint C completion and training)
+
+- Baseline `bd7a1af0d305ecb72beef27db340f877d870bbaa` passed both
+  platforms [CI 52704648110](https://github.com/Thomas-Austad/cna-main/actions/runs/52704648110).
+  The controlled cursor accepts each side's completion of reorganisation,
+  construction and training in any order. All six must be recorded before
+  advancing atomically to D convoy arrival. Known due or unknown mandatory
+  work blocks the relevant completion; no actual eligible-work inventory
+  is inferred from setup, and D processing remains unimplemented.
+- Added a controlled CW infantry brigade training choice at verified Cairo
+  with a qualified co-located detached infantry instructor, known morale,
+  TOE and zero CP on participants. Persisted training locks incompatible
+  organisation actions; neither CP nor morale changes on declaration.
+  This is a conservative subset, not accumulated stage training or a
+  live scenario action.
+- Root exact patch match, 44 compiled runtime tests (joint C 6.36s),
+  99 repository tests, four table checks, Rust format/clippy and Python
+  format/lint/source/rights/trace/SPI validations passed. Both initiative
+  choices pass the nine-revision durable flow through D; due and unknown
+  work, stale/duplicate/invalid commands and tamper cases tested. Prior
+  saves without the optional joint inventory are preserved. Appended 5.2
+  and marked 17.3/17.32/17.35 partial for declaration only.
+  [Evidence](../evidence/P02-controlled-joint-c-completion.md).
+- #24/#55 remain open. No live Start, phase D completion, subsequent stage,
+  deployment or release changes. Exact commit CI pending.
+
+
 ## Current checkpoint — 2026-12-30 (#42/#24 assigned organisation in joint C)
 
 - Baseline `8fe8810789d583b52204bd10f77d457ae9556734` passed both

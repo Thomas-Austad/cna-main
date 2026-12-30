@@ -217,6 +217,7 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     opening_direct_supply_cases = {"32.16", "32.21", "32.24"}
     stage_weather_cases = {"29.1", "29.6", "29.7"}
     organisation_cases = {"4.25", "6.3", "19.4"}
+    training_cases = {"17.3", "17.32", "17.35"}
     partially_implemented = (
         clock_cases
         | opening_initiative_cases
@@ -225,6 +226,7 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         | opening_direct_supply_cases
         | stage_weather_cases
         | organisation_cases
+        | training_cases
         | {"32.11", "32.18", "59.2", "59.65", "60.92"}
     )
     assert {
@@ -239,18 +241,26 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     )
     for case in clock_cases:
         row = by_case[case]
-        suffix = "; controlled GT1 A-B-C cursor (#23/#24/#57)" if case == "5.2" else ""
+        suffix = (
+            "; controlled GT1 A-B-C cursor (#23/#24/#57); controlled joint C completion (#24/#55)"
+            if case == "5.2"
+            else ""
+        )
         assert row["owner_or_issue"] == "P02-05 (#22)" + suffix
         assert row["code_path"] == "engine/src/lib.rs" + (
-            "; runtime/src/stage_cursor.rs" if case == "5.2" else ""
+            "; runtime/src/stage_cursor.rs; runtime/src/stage_joint_c.rs"
+            if case == "5.2"
+            else ""
         )
         assert row["tests"] == "engine/tests/clock.rs" + (
-            "; runtime/tests/stage_cursor.rs" if case == "5.2" else ""
+            "; runtime/tests/stage_cursor.rs; runtime/tests/stage_joint_c.rs"
+            if case == "5.2"
+            else ""
         )
         assert row[
             "review_evidence"
         ] == "docs/evidence/P02-05-turn-clock-2026-12-04.md" + (
-            "; docs/evidence/P02-controlled-stage-declaration-weather.md"
+            "; docs/evidence/P02-controlled-stage-declaration-weather.md; docs/evidence/P02-controlled-joint-c-completion.md"
             if case == "5.2"
             else ""
         )
@@ -274,6 +284,21 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         assert row["review_evidence"] == (
             "docs/evidence/P02-06-source-bound-opening-order-2026-12-20.md"
             "; docs/evidence/P02-controlled-stage-declaration-weather.md"
+        )
+    for case in training_cases:
+        row = by_case[case]
+        assert (
+            row["owner_or_issue"]
+            == "P04-19 (#55; controlled CW training declaration only)"
+        )
+        assert (
+            row["code_path"]
+            == "runtime/src/stage_joint_c.rs; runtime/src/stage_cursor.rs"
+        )
+        assert row["tests"] == "runtime/tests/stage_joint_c.rs"
+        assert (
+            row["review_evidence"]
+            == "docs/evidence/P02-controlled-joint-c-completion.md"
         )
     for case in organisation_cases - {"6.3"}:
         row = by_case[case]

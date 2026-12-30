@@ -20,6 +20,7 @@ pub mod session_handoff;
 pub mod source_scheduled_arrival;
 pub mod source_setup_contract;
 pub mod stage_cursor;
+pub mod stage_joint_c;
 pub mod stage_organisation;
 pub mod stage_weather;
 

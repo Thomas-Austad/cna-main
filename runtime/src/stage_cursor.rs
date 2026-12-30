@@ -1,5 +1,9 @@
-//! Controlled GT1 operations-stage A -> B -> C cursor. Trusted callers
+//! Controlled GT1 operations-stage A -> B -> C -> D cursor. Trusted callers
 //! attest prior completion; this does not start a live source scenario.
+use crate::stage_joint_c::{
+    self, ControlledJointInventory, FinishSegmentCommand, JointAuthority, JointCState,
+    TrainingCommand,
+};
 use crate::stage_organisation::{
     self, ControlledOrganisationBoard, OrganisationAuthority, OrganisationCommand,
     OrganisationState,
@@ -38,6 +42,7 @@ pub enum StagePhase {
     ADeclaration,
     BWeather,
     COrganisation,
+    DConvoyArrival,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -85,6 +90,7 @@ pub struct VerifiedStageEntry {
     seed: [u8; 32],
     identity: String,
     organisation: Option<OrganisationAuthority>,
+    joint: Option<JointAuthority>,
 }
 impl VerifiedStageEntry {
     /// Controlled Graziani GT1 only; stages 2/3 additionally require the host's
@@ -135,6 +141,7 @@ impl VerifiedStageEntry {
             seed,
             identity,
             organisation: None,
+            joint: None,
         })
     }
     /// Optional controlled C board, bound to authority before phase A.
@@ -151,6 +158,26 @@ impl VerifiedStageEntry {
         h.update(serde_json::to_vec(&board).map_err(|e| e.to_string())?);
         self.identity = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
         self.organisation = Some(OrganisationAuthority::new(board)?);
+        Ok(self)
+    }
+    pub fn with_controlled_joint_inventory(
+        mut self,
+        inventory: ControlledJointInventory,
+    ) -> Result<Self, String> {
+        if self.joint.is_some() {
+            return Err("joint inventory already bound".into());
+        }
+        let org = self
+            .organisation
+            .as_ref()
+            .ok_or("joint inventory requires controlled organisation board")?
+            .initial();
+        let mut h = Sha256::new();
+        h.update(b"cna-stage-joint-entry-v1\0");
+        h.update(self.identity.as_bytes());
+        h.update(serde_json::to_vec(&inventory).map_err(|e| e.to_string())?);
+        self.identity = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        self.joint = Some(JointAuthority::new(inventory, &org)?);
         Ok(self)
     }
     fn weather(&self, order: PlayerOrder) -> Result<StageWeatherAuthority, String> {
@@ -173,6 +200,8 @@ pub struct StageCursor {
     weather: Option<StageWeatherState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     organisation: Option<OrganisationState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    joint: Option<JointCState>,
 }
 impl StageCursor {
     pub fn new(a: &VerifiedStageEntry) -> Self {
@@ -184,6 +213,7 @@ impl StageCursor {
             order: None,
             weather: None,
             organisation: a.organisation.as_ref().map(OrganisationAuthority::initial),
+            joint: a.joint.as_ref().map(|_| JointCState::new()),
         }
     }
     pub fn phase(&self) -> StagePhase {
@@ -198,12 +228,37 @@ impl StageCursor {
     pub fn organisation(&self) -> Option<&OrganisationState> {
         self.organisation.as_ref()
     }
+    pub fn joint(&self) -> Option<&JointCState> {
+        self.joint.as_ref()
+    }
     fn validate(&self, a: &VerifiedStageEntry) -> Result<(), String> {
+        match (&self.joint, &a.joint) {
+            (None, None) => {
+                if self.phase == StagePhase::DConvoyArrival {
+                    return Err("D requires completed joint inventory".into());
+                }
+            }
+            (Some(j), Some(p)) => {
+                j.validate(p, self.organisation.as_ref().ok_or("missing organisation")?)?;
+                if matches!(self.phase, StagePhase::ADeclaration | StagePhase::BWeather)
+                    && *j != JointCState::new()
+                {
+                    return Err("joint state mutated before C".into());
+                }
+                if (self.phase == StagePhase::DConvoyArrival) != j.all_complete() {
+                    return Err("joint completion phase mismatch".into());
+                }
+            }
+            _ => return Err("joint inventory authority mismatch".into()),
+        }
+
         match (&self.organisation, &a.organisation) {
             (None, None) => (),
             (Some(s), Some(p)) => {
                 s.validate(p)?;
-                if self.phase != StagePhase::COrganisation && *s != p.initial() {
+                if matches!(self.phase, StagePhase::ADeclaration | StagePhase::BWeather)
+                    && *s != p.initial()
+                {
                     return Err("organisation mutated before C".into());
                 }
             }
@@ -219,12 +274,17 @@ impl StageCursor {
         match (self.phase, self.order, self.weather.as_ref()) {
             (StagePhase::ADeclaration, None, None) => Ok(()),
             (StagePhase::BWeather, Some(o), Some(w))
-            | (StagePhase::COrganisation, Some(o), Some(w)) => {
+            | (StagePhase::COrganisation, Some(o), Some(w))
+            | (StagePhase::DConvoyArrival, Some(o), Some(w)) => {
                 if o.player_a == o.player_b {
                     return Err("invalid player order".into());
                 }
                 w.validate(&a.weather(o)?)?;
-                if (self.phase == StagePhase::COrganisation) != w.outcome().is_some() {
+                if matches!(
+                    self.phase,
+                    StagePhase::COrganisation | StagePhase::DConvoyArrival
+                ) != w.outcome().is_some()
+                {
                     return Err("weather/cursor mismatch".into());
                 }
                 Ok(())
@@ -252,6 +312,12 @@ struct DeclareEvent {
 struct OrganisationEvent {
     authority_identity: String,
     command: OrganisationCommand,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JointEvent<T> {
+    authority_identity: String,
+    command: T,
 }
 fn reduce(s: &mut StageCursor, event: &LoggedEvent, a: &VerifiedStageEntry) -> Result<(), String> {
     s.validate(a)?;
@@ -295,11 +361,55 @@ fn reduce(s: &mut StageCursor, event: &LoggedEvent, a: &VerifiedStageEntry) -> R
             {
                 return Err("wrong organisation stage/phase/authority".into());
             }
+            if let Some(j) = &s.joint {
+                j.may_organise(
+                    &e.command,
+                    s.organisation.as_ref().ok_or("missing organisation")?,
+                )?;
+            }
             s.organisation
                 .as_mut()
                 .ok_or("no controlled organisation")?
                 .apply(
                     a.organisation.as_ref().ok_or("missing authority")?,
+                    &e.command,
+                )?;
+        }
+        stage_joint_c::FINISH_SEGMENT_EVENT => {
+            let e: JointEvent<FinishSegmentCommand> =
+                serde_json::from_value(event.payload.clone()).map_err(|e| e.to_string())?;
+            if e.authority_identity != a.identity
+                || e.command.stage != s.stage
+                || e.command.phase != StagePhase::COrganisation
+                || s.phase != StagePhase::COrganisation
+            {
+                return Err("wrong segment stage/phase/authority".into());
+            }
+            let joint = s.joint.as_mut().ok_or("no joint inventory")?;
+            joint.finish(
+                a.joint.as_ref().ok_or("missing joint authority")?,
+                &e.command,
+            )?;
+            if joint.all_complete() {
+                s.phase = StagePhase::DConvoyArrival
+            }
+        }
+        stage_joint_c::TRAINING_EVENT => {
+            let e: JointEvent<TrainingCommand> =
+                serde_json::from_value(event.payload.clone()).map_err(|e| e.to_string())?;
+            if e.authority_identity != a.identity
+                || e.command.stage != s.stage
+                || e.command.phase != StagePhase::COrganisation
+                || s.phase != StagePhase::COrganisation
+            {
+                return Err("wrong training stage/phase/authority".into());
+            }
+            s.joint
+                .as_mut()
+                .ok_or("no joint inventory")?
+                .declare_training(
+                    a.joint.as_ref().ok_or("missing joint authority")?,
+                    s.organisation.as_ref().ok_or("missing organisation")?,
                     &e.command,
                 )?;
         }
@@ -320,7 +430,13 @@ fn validate_before(
         0 => StagePhase::ADeclaration,
         1 => StagePhase::BWeather,
         2 => StagePhase::COrganisation,
-        3.. if a.organisation.is_some() => StagePhase::COrganisation,
+        3.. if a.organisation.is_some() => {
+            if a.joint.is_some() && s.phase == StagePhase::DConvoyArrival {
+                StagePhase::DConvoyArrival
+            } else {
+                StagePhase::COrganisation
+            }
+        }
         _ => return Err(invariant("unexpected cursor version".into())),
     };
     if s.phase != expected {
@@ -399,6 +515,63 @@ pub fn organise_assigned(
         |s| s.validate(a),
     )
 }
+fn joint_command<T: Serialize>(
+    store: &mut DurableEventStore<StageCursor>,
+    a: &VerifiedStageEntry,
+    request: impl Into<String>,
+    version: u64,
+    event_type: &str,
+    command: T,
+) -> Result<DurableTransactionReceipt, DurableCommandError> {
+    validate_before(store, a)?;
+    let event = GameEvent::new(
+        event_type,
+        serde_json::to_value(JointEvent {
+            authority_identity: a.identity.clone(),
+            command,
+        })
+        .map_err(|e| invariant(e.to_string()))?,
+    );
+    store.transact(
+        request,
+        version,
+        vec![event],
+        |s, e| reduce(s, e, a),
+        |s| s.validate(a),
+    )
+}
+pub fn finish_organisation_segment(
+    store: &mut DurableEventStore<StageCursor>,
+    a: &VerifiedStageEntry,
+    request: impl Into<String>,
+    version: u64,
+    command: FinishSegmentCommand,
+) -> Result<DurableTransactionReceipt, DurableCommandError> {
+    joint_command(
+        store,
+        a,
+        request,
+        version,
+        stage_joint_c::FINISH_SEGMENT_EVENT,
+        command,
+    )
+}
+pub fn declare_training(
+    store: &mut DurableEventStore<StageCursor>,
+    a: &VerifiedStageEntry,
+    request: impl Into<String>,
+    version: u64,
+    command: TrainingCommand,
+) -> Result<DurableTransactionReceipt, DurableCommandError> {
+    joint_command(
+        store,
+        a,
+        request,
+        version,
+        stage_joint_c::TRAINING_EVENT,
+        command,
+    )
+}
 pub fn load_stage_cursor(
     json: &str,
     bundle: &BundleIdentity,
@@ -425,7 +598,13 @@ pub fn load_stage_cursor(
         0 => StagePhase::ADeclaration,
         1 => StagePhase::BWeather,
         2 => StagePhase::COrganisation,
-        3.. if a.organisation.is_some() => StagePhase::COrganisation,
+        3.. if a.organisation.is_some() => {
+            if a.joint.is_some() && store.state().phase == StagePhase::DConvoyArrival {
+                StagePhase::DConvoyArrival
+            } else {
+                StagePhase::COrganisation
+            }
+        }
         _ => {
             return Err(EventLogError::InvariantRejected(
                 "unexpected cursor version".into(),
