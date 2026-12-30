@@ -1,5 +1,26 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-30 (#24/#27/#58 GT1 motorisation and replacements)
+
+- Baseline `2759f97375ae9ebe21d45c8861cc65298aa18f41` passed both
+  platforms [CI 52751543171](https://github.com/Thomas-Austad/cna-main/actions/runs/52751543171).
+  The existing controlled naval prelude now records the Commonwealth medium
+  truck roll as a future one-for-one Land-only motorisation entitlement
+  (GT5 October III), using source quantities 10/12/15/15/18/20. All Axis
+  pool and Commonwealth TOE production start dates disallow GT1 TOE plans;
+  no Axis medium truck roll. The scenario's November TOE arrival restriction
+  remains intact. No actual October arrival is admitted by this receipt.
+- Seven controlled seed fixtures cover all medium faces and rejection
+  sampling, both relative supply/motorisation plan orders, old-format
+  byte-equal reopen, replay and invalid receipt/action checks. Prior supply
+  RNG and authority identity unchanged. [Evidence](../evidence/P04-controlled-opening-motorisation-planning.md).
+- Root exact four-file worker patch match, 48 compiled runtime tests
+  (new combined test 0.82s), 99 repository tests, 11 table/schedule tests,
+  Rust fmt/clippy, Python lint/format and source/rights/trace/SPI checks passed.
+- Cases 20.2, 20.66, 20.78, 32.51, 60.47 partial; existing 60.92 evidence
+  extended, source catalog preserved. Other work in II and actual live
+  scenario entry remain unresolved. No release or issue closure; exact CI pending.
+
 ## Current checkpoint — 2026-12-30 (#24/#27/#58/#86/#88 opening forward supply)
 
 - Baseline `7118d25c22d6878f466b26d3eb4fcb3318d90279` passed both

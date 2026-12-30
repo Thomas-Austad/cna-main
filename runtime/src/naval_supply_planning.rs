@@ -1,5 +1,6 @@
 //! Controlled GT1 Land Game I/II forward supply entitlement ledger. No
 //! initial convoy import, port allocation, arrival, or full II completion.
+use crate::motorisation_planning::{MotorisationEntitlement, MotorisationPlanningTables};
 use crate::{
     DurableCommandError, DurableEventStore, DurableTransactionReceipt, stage_weather::Side,
 };
@@ -11,6 +12,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 pub const FIXED_INITIATIVE_EVENT: &str = "land.turn-fixed-initiative";
+pub const PLAN_MOTORISATION_EVENT: &str = "land.turn-forward-motorisation-plan";
 pub const PLAN_SUPPLY_EVENT: &str = "land.turn-forward-supply-plan";
 const DOMAIN: &[u8] = b"cna-forward-naval-supply-v1\0";
 const PINS: [(&str, &str); 7] = [
@@ -208,6 +210,7 @@ pub struct ForwardSupplyAuthority {
     identity: String,
     seed: [u8; 32],
     tables: ForwardSupplyTables,
+    motorisation_tables: MotorisationPlanningTables,
 }
 impl ForwardSupplyAuthority {
     pub fn controlled_graziani_gt1_after_verified_entry(
@@ -218,6 +221,8 @@ impl ForwardSupplyAuthority {
             return Err("missing trusted scenario entry receipt".into());
         }
         let tables = ForwardSupplyTables::verified()?;
+        let motorisation_tables =
+            MotorisationPlanningTables::verified(tables.planned, tables.cw_due)?;
         let mut h = Sha256::new();
         h.update(DOMAIN);
         h.update(b"authority\0");
@@ -228,7 +233,29 @@ impl ForwardSupplyAuthority {
             identity,
             seed,
             tables,
+            motorisation_tables,
         })
+    }
+    pub fn motorisation_tables(&self) -> &MotorisationPlanningTables {
+        &self.motorisation_tables
+    }
+    fn plan_motorisation(&self) -> Result<MotorisationEntitlement, String> {
+        let mut counter = 0u64;
+        let die = loop {
+            let mut h = Sha256::new();
+            h.update(b"cna-forward-motorisation-v1\0");
+            h.update(b"die\0");
+            h.update(self.seed);
+            h.update(self.identity.as_bytes());
+            h.update([1u8]);
+            h.update(counter.to_be_bytes());
+            counter = counter.checked_add(1).ok_or("random counter exhausted")?;
+            let b = h.finalize()[0];
+            if b < 252 {
+                break b % 6 + 1;
+            }
+        };
+        self.motorisation_tables.entitlement(die, counter)
     }
     fn plan(&self, side: Side) -> Result<SupplyEntitlement, String> {
         let mut counter = 0u64;
@@ -280,6 +307,8 @@ pub struct ForwardSupplyState {
     initiative: Option<Side>,
     axis: Option<SupplyEntitlement>,
     cw: Option<SupplyEntitlement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cw_motorisation: Option<MotorisationEntitlement>,
 }
 impl ForwardSupplyState {
     pub fn new(a: &ForwardSupplyAuthority) -> Self {
@@ -290,6 +319,7 @@ impl ForwardSupplyState {
             initiative: None,
             axis: None,
             cw: None,
+            cw_motorisation: None,
         }
     }
     pub fn phase(&self) -> PreludePhase {
@@ -307,6 +337,9 @@ impl ForwardSupplyState {
     pub fn both_forward_entitlements_recorded(&self) -> bool {
         self.axis.is_some() && self.cw.is_some()
     }
+    pub fn motorisation(&self) -> Option<&MotorisationEntitlement> {
+        self.cw_motorisation.as_ref()
+    }
     fn validate(&self, a: &ForwardSupplyAuthority) -> Result<(), String> {
         if self.authority_identity != a.identity || self.game_turn != 1 {
             return Err("trusted prelude authority mismatch".into());
@@ -320,6 +353,11 @@ impl ForwardSupplyState {
             PreludePhase::IINavalSupplyPlanning => {
                 if self.initiative != Some(Side::Axis) {
                     return Err("wrong fixed initiative".into());
+                }
+                if let Some(r) = &self.cw_motorisation
+                    && *r != a.plan_motorisation()?
+                {
+                    return Err("forged motorisation entitlement".into());
                 }
                 for side in [Side::Axis, Side::Cw] {
                     if let Some(r) = self.entitlement(side)
@@ -336,6 +374,7 @@ impl ForwardSupplyState {
         u64::from(self.phase == PreludePhase::IINavalSupplyPlanning)
             + u64::from(self.axis.is_some())
             + u64::from(self.cw.is_some())
+            + u64::from(self.cw_motorisation.is_some())
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -394,6 +433,21 @@ fn reduce(
                 Side::Axis => s.axis = Some(plan),
                 Side::Cw => s.cw = Some(plan),
             }
+        }
+        PLAN_MOTORISATION_EVENT => {
+            let event: PreludeEvent<PlanSupplyCommand> =
+                serde_json::from_value(e.payload.clone()).map_err(|e| e.to_string())?;
+            let c = event.command;
+            if event.authority_identity != a.identity
+                || c.actor != Side::Cw
+                || c.game_turn != 1
+                || c.phase != PreludePhase::IINavalSupplyPlanning
+                || s.phase != c.phase
+                || s.cw_motorisation.is_some()
+            {
+                return Err("motorisation wrong owner/phase/turn or already planned".into());
+            }
+            s.cw_motorisation = Some(a.plan_motorisation()?);
         }
         _ => return Err("unexpected prelude event".into()),
     }
@@ -455,6 +509,19 @@ pub fn plan_forward_supply(
         return Err(invariant("foreign forward supply actor".into()));
     }
     transact(store, a, request, version, PLAN_SUPPLY_EVENT, command)
+}
+pub fn plan_forward_motorisation(
+    store: &mut DurableEventStore<ForwardSupplyState>,
+    a: &ForwardSupplyAuthority,
+    authenticated_actor: Side,
+    request: impl Into<String>,
+    version: u64,
+    command: PlanSupplyCommand,
+) -> Result<DurableTransactionReceipt, DurableCommandError> {
+    if authenticated_actor != command.actor {
+        return Err(invariant("foreign motorisation actor".into()));
+    }
+    transact(store, a, request, version, PLAN_MOTORISATION_EVENT, command)
 }
 pub fn load_forward_supply(
     json: &str,

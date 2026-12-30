@@ -220,6 +220,17 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     training_cases = {"17.3", "17.32", "17.35"}
     reinforcement_cases = {"4.42", "20.11"}
     forward_supply_cases = {f"32.4{i}" for i in range(1, 8)}
+    motorisation_cases = {"20.2", "20.66", "20.78", "32.51", "60.47", "60.92"}
+    motorisation_owner = (
+        "P04-22 (#58; controlled GT1 motorisation planning and TOE eligibility only)"
+    )
+    motorisation_code = (
+        "runtime/src/motorisation_planning.rs; runtime/src/naval_supply_planning.rs"
+    )
+    motorisation_tests = "runtime/tests/motorisation_planning.rs"
+    motorisation_evidence = (
+        "docs/evidence/P04-controlled-opening-motorisation-planning.md"
+    )
     prelude_owner = "controlled GT1 I/II forward supply prelude (#24/#27/#58)"
     supply_owner = "P04-22 (#58; controlled opening forward supply entitlement only)"
     prelude_code = "runtime/src/naval_supply_planning.rs"
@@ -236,6 +247,7 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         | training_cases
         | reinforcement_cases
         | forward_supply_cases
+        | motorisation_cases
         | {"32.11", "32.18", "59.2", "59.65", "60.92"}
     )
     assert {
@@ -312,6 +324,17 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         assert row["code_path"] == prelude_code
         assert row["tests"] == prelude_tests
         assert row["review_evidence"] == prelude_evidence
+    for case in motorisation_cases - {"20.66", "20.78", "60.92"}:
+        row = by_case[case]
+        assert row["owner_or_issue"] == motorisation_owner
+        assert row["code_path"] == motorisation_code
+        assert row["tests"] == motorisation_tests
+        assert row["review_evidence"] == motorisation_evidence
+    row = by_case["60.92"]
+    assert row["owner_or_issue"].endswith("; " + motorisation_owner)
+    assert row["code_path"].endswith("; " + motorisation_code)
+    assert row["tests"].endswith("; " + motorisation_tests)
+    assert row["review_evidence"].endswith("; " + motorisation_evidence)
     for case in reinforcement_cases:
         row = by_case[case]
         prefix = "P01-07 (#14), source catalog only; " if case == "20.11" else ""
@@ -518,6 +541,11 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
             expected_code += "; " + prelude_code
             expected_tests += "; " + prelude_tests
             expected_evidence += "; " + prelude_evidence
+        if case in motorisation_cases:
+            expected_owner += "; " + motorisation_owner
+            expected_code += "; " + motorisation_code
+            expected_tests += "; " + motorisation_tests
+            expected_evidence += "; " + motorisation_evidence
         assert row["owner_or_issue"] == expected_owner
         assert row["code_path"] == expected_code
         assert row["tests"] == expected_tests
