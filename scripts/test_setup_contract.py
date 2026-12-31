@@ -4139,3 +4139,71 @@ def test_effective_land_only_opening_matches_prior_and_conserves_eligible(tmp_pa
             p["distribution_points"]
             for p in legacy["remaining_motorisation_distributions"]["by_side"][side]
         )
+
+
+def test_reviewed_opening_strength_actual_v38_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    legacy, bundle = setup_contract._produce_hotseat_from_project(selection)
+    effective = setup_contract._effective_land_only_opening(legacy, bundle, ROOT)
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "7d5a6ed922ec2301de5b53f676fafeba6b82abad"
+    )
+    assert effective == prior
+    current = setup_contract._refine_reviewed_opening_strength(effective, bundle, ROOT)
+    gate = current["opening_unit_materialization"]
+    assert gate["schema_version"] == 4
+    assert len(gate["reviewed_numeric_toe"]) == 5
+    points = {
+        r["unit_id"]: (r["scope"], r["current_toe_points"])
+        for side in ("axis", "cw")
+        for r in current["opening_toe_refinements"]["by_side"][side]
+        if r["unit_id"] in gate["reviewed_numeric_toe"]
+    }
+    assert points == {
+        "unit:cw:1-a-s": ("counter-strength", 6),
+        "unit:cw:17-aus-hq": ("headquarters-own-component", 1),
+        "unit:it:8th-gaf-s-di-c-arty-regt": ("counter-strength", 4),
+        "unit:it:9th-gaf-s-di-c-arty-regt": ("counter-strength", 6),
+        "unit:it:10th-gaf-s-di-c-arty-regt": ("counter-strength", 7),
+    }
+    assert current["opening_toe"] == prior["opening_toe"]
+    assert current["opening_capabilities"] == prior["opening_capabilities"]
+    for side, pool_id, new_ids in (
+        (
+            "axis",
+            "setup.axis.deployment.9.motorisation-distribution",
+            {
+                "unit:it:8th-gaf-s-di-c-arty-regt",
+                "unit:it:9th-gaf-s-di-c-arty-regt",
+                "unit:it:10th-gaf-s-di-c-arty-regt",
+            },
+        ),
+        ("cw", "setup.cw.deployment.10.motorisation-distribution", {"unit:cw:1-a-s"}),
+    ):
+        old_pool = next(
+            r
+            for r in prior["remaining_motorisation_distributions"]["by_side"][side]
+            if r["id"] == pool_id
+        )
+        new_pool = next(
+            r
+            for r in current["remaining_motorisation_distributions"]["by_side"][side]
+            if r["id"] == pool_id
+        )
+        assert new_pool["distribution_points"] == old_pool["distribution_points"] == 20
+        additions = {
+            r["unit_id"]: r for r in new_pool["recipients"] if r["unit_id"] in new_ids
+        }
+        assert set(additions) == new_ids
+        assert all(
+            r["minimum_points"] == 0
+            and r["transport_toe_points"] == (6 if side == "cw" else 0)
+            for r in additions.values()
+        )
+
+    assert [
+        len(current["opening_completion"]["by_side"][side]["unresolved_toe"])
+        for side in ("axis", "cw")
+    ] == [23, 8]

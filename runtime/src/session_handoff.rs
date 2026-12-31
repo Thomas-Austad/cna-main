@@ -4126,7 +4126,9 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if crate::source_setup_contract::effective_land_mode(contract.document()) {
+                if contract.document()["opening_unit_materialization"]["schema_version"] == 4 {
+                    "cna-local-hotseat-view/v39"
+                } else if crate::source_setup_contract::effective_land_mode(contract.document()) {
                     "cna-local-hotseat-view/v38"
                 } else if contract.document()["opening_unit_materialization"]["schema_version"] == 2
                 {

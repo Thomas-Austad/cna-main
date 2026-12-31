@@ -64,6 +64,9 @@ jobs:
       - name: Fetch exact pre-Land-only AA mode producer for compatibility
         run: git fetch --no-tags --depth=1 origin 29722620da27e7ce790fa9acf60794df9cb0bc20
 
+      - name: Fetch exact pre-reviewed-opening-strength producer for compatibility
+        run: git fetch --no-tags --depth=1 origin 7d5a6ed922ec2301de5b53f676fafeba6b82abad
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

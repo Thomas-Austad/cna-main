@@ -1,5 +1,12 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-31 (#18/#19/#86/#88 reviewed opening strengths)
+
+- Baseline `7d5a6ed922ec2301de5b53f676fafeba6b82abad` [exact hosted Windows/Ubuntu CI](https://github.com/Thomas-Austad/cna-main/actions/runs/52902852462) passed all 55 source-bound and 60 producer checks, correcting the prior v38 Windows source-matrix line-ending fingerprint. New schema-4/v39 source-derived setup retains both historical v38 digest variants and adds four exact whole strengths and one intrinsic HQ component, plus four colocated recipients in two existing first-line pools. [Evidence](../evidence/P07-03-reviewed-opening-strength.md).
+- Complete modeled setup: 276 durable counters, 217 whole strengths, 28 intrinsic numeric HQ components, eight HQ own-component non-applications and 23 unknown. Actual full placement/save/replay and independent census show exactly the five strength changes and two allocation records changed, zero roster/location changes. New v39 owner views, actual LF and CRLF focused checks, old v38 complete save and CLI replay, and unchanged archived file checks pass. No new pool quantities, no unconditional conditional-strength inference.
+- Local compiled full/target/atomic/motorisation tests 4/4, historical v38 regression, CRLF focused, 50 runtime, 99 repository, 11 table/schedule, 27 client/13 bridge, build and source/rights/trace/SPI pass. Rules §3.5, §32.53/54 and §59.63/66 remain partial in this narrow opening scope. Exact hosted CI pending; no legal Start, first full turn, issue closure or distribution.
+
+
 ## Current checkpoint — 2026-12-31 (#18/#19/#86/#88 Land-only opening AA eligibility)
 
 - Baseline `29722620da27e7ce790fa9acf60794df9cb0bc20` passed [exact Windows/Ubuntu hosted CI](https://github.com/Thomas-Austad/cna-main/actions/runs/52872986942), including 54 source-bound tests, all nine repaired assertions and 59 source producer checks. Land-only source-mode projection now excludes nine standalone AA counters (47 assigned points) and 26 AA points from seven eligible Italian mixed counters, preserves the original transport pools and filters excluded placement and recipient records before materialization. New v38 effective roster: 211 Axis, 65 Commonwealth; historic v37 source and save path retained. [Evidence](../evidence/P07-03-land-only-opening-aa-mode.md).

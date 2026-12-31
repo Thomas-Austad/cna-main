@@ -5776,6 +5776,298 @@ def _effective_land_only_opening(legacy, bundle, root):
     return body
 
 
+def _refine_reviewed_opening_strength(effective, bundle, root):
+    """Narrow reviewed source readings; legacy base evidence remains immutable."""
+    if effective.get("opening_unit_materialization", {}).get("schema_version") != 3:
+        return effective
+    body = copy.deepcopy(effective)
+    paths = [r["path"] for r in body["opening_toe_refinements"]["sources"]]
+    pinned = {
+        p: _verified_bundle_bytes(bundle, root, p, "reviewed numeric opening TOE")
+        for p in paths
+    }
+
+    def read(p):
+        return _strict_json_bytes(pinned[p][0], p)
+
+    oa = {
+        u["id"]: u
+        for nation in ("it", "cw")
+        for f in read(f"data/oa/{nation}.json")["formations"]
+        for u in f["units"]
+    }
+    chart = {
+        (r["nation"], r["id_code"]): r
+        for r in read("data/tables/unit-characteristics.json")["rows"]
+    }
+    weapon_doc = read("data/tables/weapon-systems.json")
+    weapons = {r["id"]: r for r in weapon_doc["rows"]}
+    scenario = read("data/scenarios/grazianis-offensive.json")
+    if (
+        "59.2" not in pinned["rules/scenarios/00-reading-scenarios.md"][0].decode()
+        or "status: accepted" not in pinned["rulings/R-096.md"][0].decode()
+    ):
+        raise SetupContractError("reviewed deployment authority differs")
+    specs = [
+        (
+            "unit:cw:1-a-s",
+            "m",
+            6,
+            "counter-strength",
+            "scenario-deployment-normal-mark",
+            "setup.cw.deployment.10.supplemental-roster",
+            'uncertain: arrives printed lower-case "d", read as D',
+            [],
+            "cw",
+            9,
+        ),
+        (
+            "unit:cw:17-aus-hq",
+            "e",
+            1,
+            "headquarters-own-component",
+            "reviewed-hq-own-normal-mark",
+            "setup.cw.deployment.12.city-location",
+            "uncertain: ID code e",
+            [],
+            "cw",
+            13,
+        ),
+        (
+            "unit:it:8th-gaf-s-di-c-arty-regt",
+            "ll",
+            4,
+            "counter-strength",
+            "reviewed-artillery-explicit-lines",
+            "setup.axis.deployment.9.group.location",
+            "uncertain: ID code printed like '11', read as 'll'",
+            [("100/17 Howitzer", 4)],
+            "axis",
+            13,
+        ),
+        (
+            "unit:it:9th-gaf-s-di-c-arty-regt",
+            "ll",
+            6,
+            "counter-strength",
+            "reviewed-artillery-explicit-lines",
+            "setup.axis.deployment.9.group.location",
+            "uncertain: ID code printed like '11', read as 'll'",
+            [("100/17 Howitzer", 4), ("75/27 Gun", 2)],
+            "axis",
+            13,
+        ),
+        (
+            "unit:it:10th-gaf-s-di-c-arty-regt",
+            "ll",
+            7,
+            "counter-strength",
+            "reviewed-artillery-explicit-lines",
+            "setup.axis.deployment.9.group.location",
+            "uncertain: ID code printed like '11', read as 'll'",
+            [("105/28 Gun", 4), ("100/17 Howitzer", 3)],
+            "axis",
+            13,
+        ),
+    ]
+    citations = {}
+    for uid, code, points, scope, basis, req, note, lines, side, page in specs:
+        nation = "cw" if side == "cw" else "it"
+        unit = oa[uid]
+        c = chart[nation, code]
+        prior = next(
+            r for r in body["opening_toe"]["by_side"][side] if r["unit_id"] == uid
+        )
+        registry = next(
+            r
+            for r in body["opening_unit_registry"]["by_side"][side]
+            if r["unit_id"] == uid
+        )
+        approved_notes = (
+            [note]
+            if side == "cw"
+            else [
+                note,
+                "listed under the heading '30 Gaf S di C Artiglieri', which has no counter",
+            ]
+        )
+        expected_max = 9 if lines else points
+        if (
+            unit["id_code"] != code
+            or unit["arrives"] != "deployed"
+            or unit["notes"] != approved_notes
+            or unit.get("toe_mark") != ("N" if not lines else None)
+            or unit["toe"]
+            != [{"weapon": name, "points": count} for name, count in lines]
+            or c["max_toe"] != expected_max
+            or prior["printed_maximum_toe"] != expected_max
+            or prior["current_toe_points"] is not None
+            or prior["requirement_id"] != req
+            or registry["requirement_id"] != req
+            or registry["headquarters"] != (scope == "headquarters-own-component")
+            or any(
+                r["unit_id"] == uid
+                for r in body["opening_toe_refinements"]["by_side"][side]
+            )
+        ):
+            raise SetupContractError("reviewed opening TOE source row differs")
+        if uid == "unit:cw:1-a-s":
+            row = scenario["sides"]["cw"]["deployments"][10]
+            if (
+                row["placement"] != {"hexes": ["E1829"]}
+                or row["units"] != [{"unit": unit["parent"]}]
+                or unit["parent"] != "unit:cw:16th-infantry-bde-hq"
+                or c["unit_type"] != "Infantry Bn-Eq"
+            ):
+                raise SetupContractError("reviewed infantry deployment differs")
+        if scope == "headquarters-own-component" and c["equivalent"] != "hq":
+            raise SetupContractError("reviewed headquarters own component differs")
+        weapon_points = []
+        for name, count in lines:
+            wid = weapon_doc["oa_names"][nation][name]
+            if (
+                weapons[wid]["class"] != "artillery"
+                or weapons[wid]["cpa"] != c["cpa"]
+                or c["unit_type"] != "Artillery Bn-Eq"
+            ):
+                raise SetupContractError(
+                    "reviewed artillery weapon identity or CPA differs"
+                )
+            weapon_points.append({"weapon_id": wid, "points": count})
+        if lines and sum(w["points"] for w in weapon_points) != points:
+            raise SetupContractError("reviewed artillery totals differ")
+        role = (
+            "hq-own-toe"
+            if scope == "headquarters-own-component"
+            else ("artillery-toe" if lines else "counter-toe")
+        )
+        body["opening_toe_refinements"]["by_side"][side].append(
+            {
+                "unit_id": uid,
+                "requirement_id": req,
+                "scope": scope,
+                "basis": basis,
+                "current_toe_points": points,
+                "printed_maximum_toe": expected_max,
+                "component_limits": [
+                    {"role": role, "current": points, "maximum": expected_max}
+                ],
+                "weapon_system_points": weapon_points,
+                "weapon_system_points_status": "verified" if lines else "not-derived",
+            }
+        )
+        body["opening_completion"]["by_side"][side]["unresolved_toe"] = [
+            r
+            for r in body["opening_completion"]["by_side"][side]["unresolved_toe"]
+            if r["unit_id"] != uid
+        ]
+        # Citations identify the independently reviewed original chart, not
+        # copied images or a new upstream data edition.
+        original = "CW" if side == "cw" else "Axis"
+        url = f"https://www.spigames.net/PDFv10/CNA_Charts{original}Player.pdf"
+        citations[uid] = {
+            "oa_page": f"{url}#page={page}",
+            "characteristics_page": f"{url}#page=27"
+            if side == "axis"
+            else "CNA1979:4.46 (scan p132)",
+            "reading": basis,
+        }
+
+    # Newly verified, co-located recipients of already existing first-line
+    # pools. §59.63 allows attachment in the hex, §59.66 distinguishes
+    # nontransport attachment, §32.53/54 and R123 distinguish full transport.
+    for path, terms in (
+        ("rules/scenarios/00-reading-scenarios.md", ("59.63", "59.66")),
+        ("rules/95-abstract-logistics-and-air.md", ("32.53", "32.54")),
+        ("rulings/R-123.md", ("status: accepted",)),
+    ):
+        raw = _verified_bundle_bytes(
+            bundle, root, path, "reviewed opening motorisation"
+        )[0].decode()
+        if not all(term in raw for term in terms):
+            raise SetupContractError("reviewed transport source differs")
+    for side, pool_id, location, names, capacity, cpa in (
+        (
+            "axis",
+            "setup.axis.deployment.9.motorisation-distribution",
+            "C4321",
+            [
+                "unit:it:8th-gaf-s-di-c-arty-regt",
+                "unit:it:9th-gaf-s-di-c-arty-regt",
+                "unit:it:10th-gaf-s-di-c-arty-regt",
+            ],
+            0,
+            15,
+        ),
+        (
+            "cw",
+            "setup.cw.deployment.10.motorisation-distribution",
+            "E1829",
+            ["unit:cw:1-a-s"],
+            6,
+            10,
+        ),
+    ):
+        pool = next(
+            r
+            for r in body["remaining_motorisation_distributions"]["by_side"][side]
+            if r["id"] == pool_id
+        )
+        if (
+            pool["location"] != location
+            or pool["pool_points"] != 20
+            or pool["distribution_points"] != 20
+        ):
+            raise SetupContractError("reviewed first-line pool differs")
+        for uid in names:
+            r = next(
+                r
+                for r in body["opening_toe_refinements"]["by_side"][side]
+                if r["unit_id"] == uid
+            )
+            unit = next(
+                r
+                for r in body["opening_unit_registry"]["by_side"][side]
+                if r["unit_id"] == uid
+            )
+            if unit["requirement_id"] != r["requirement_id"] or not any(
+                q["id"] == unit["requirement_id"] and q.get("value") == location
+                for q in pool["prerequisites"]
+            ):
+                raise SetupContractError("reviewed recipient placement differs")
+            if (
+                any(v["unit_id"] == uid for v in pool["recipients"])
+                or r["scope"] != "counter-strength"
+                or (capacity and r["current_toe_points"] != capacity)
+            ):
+                raise SetupContractError("reviewed recipient strength differs")
+            pool["recipients"].append(
+                {
+                    "unit_id": uid,
+                    "minimum_points": 0,
+                    "transport_toe_points": capacity,
+                    "printed_cpa": cpa,
+                }
+            )
+        pool["recipients"].sort(key=lambda r: r["unit_id"])
+    for side in SIDES:
+        body["opening_toe_refinements"]["by_side"][side].sort(
+            key=lambda r: r["unit_id"]
+        )
+    gate = body["opening_unit_materialization"]
+    gate["schema_version"] = 4
+    gate["reviewed_numeric_toe"] = citations
+    gate["source_pool_sha256"] = {
+        field: content_bundle._sha256(content_bundle._canonical_json(body[field]))
+        for field in gate["source_pool_sha256"]
+    }
+    body.pop("contract_sha256")
+    body["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(body)
+    )
+    return body
+
+
 def _derive_opening_hq_na(bundle, root, body):
     """Source dash is non-applicability, not zero or an unknown TOE."""
     paths = (
@@ -7419,6 +7711,11 @@ def verify_hotseat_contract(
     effective = _effective_land_only_opening(
         expected, source_inputs["bundle_manifest"], source_inputs.get("root", ROOT)
     )
+    reviewed = _refine_reviewed_opening_strength(
+        effective, source_inputs["bundle_manifest"], source_inputs.get("root", ROOT)
+    )
+    if contract == reviewed:
+        return reviewed["contract_sha256"]
     if contract == effective:
         return effective["contract_sha256"]
     if contract == expected:
@@ -11607,6 +11904,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="derive the previous fenced contract for save compatibility tests",
     )
+    produce_hotseat.add_argument(
+        "--historical-v38",
+        action="store_true",
+        help="derive the previous effective fenced contract for save compatibility tests",
+    )
     verify_hotseat = subparsers.add_parser(
         "verify-hotseat",
         help="recompute and verify both sides for one scenario and mode",
@@ -11627,6 +11929,10 @@ def main(argv: list[str] | None = None) -> int:
                 contract, _bundle = _produce_hotseat_from_project(selection)
                 if not args.historical_v37:
                     contract = _effective_land_only_opening(contract, _bundle, ROOT)
+                    if not args.historical_v38:
+                        contract = _refine_reviewed_opening_strength(
+                            contract, _bundle, ROOT
+                        )
                 _write_contract(args.out, contract, ROOT)
                 print(
                     f"Produced schema v{HOTSEAT_CONTRACT_SCHEMA_VERSION} partial two-side setup contract; "
@@ -11642,6 +11948,7 @@ def main(argv: list[str] | None = None) -> int:
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
             effective = _effective_land_only_opening(computed, bundle, ROOT)
+            reviewed = _refine_reviewed_opening_strength(effective, bundle, ROOT)
             verified = computed
             before_refinements = _legacy_hotseat_before_toe_refinements(computed)
             before_toe = _legacy_hotseat_before_opening_toe(before_refinements)
@@ -11674,7 +11981,9 @@ def main(argv: list[str] | None = None) -> int:
                 _legacy_hotseat_before_opening_unit_materialization(computed)
             )
             before_hq_na = _legacy_hotseat_before_opening_hq_na(computed)
-            if submitted == effective:
+            if submitted == reviewed:
+                verified = reviewed
+            elif submitted == effective:
                 verified = effective
             elif submitted == before_hq_na:
                 verified = before_hq_na

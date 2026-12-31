@@ -255,7 +255,7 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         | opening_rail_terminal_cases
         | opening_axis_attachment_cases
         | materialization_cases
-        | {"3.5", "32.81", "32.83"}
+        | {"3.5", "32.81", "32.83", "32.53", "32.54", "59.63", "59.66"}
         | opening_direct_supply_cases
         | stage_weather_cases
         | organisation_cases
@@ -492,20 +492,44 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         assert row["review_evidence"] == materialization_evidence
     hq_applicability = by_case["3.5"]
     assert hq_applicability["owner_or_issue"] == (
-        "P07-03 (#18/#19/#86/#88; Commonwealth HQ intrinsic TOE applicability only)"
+        "P07-03 (#18/#19/#86/#88; HQ intrinsic TOE applicability and five reviewed opening strengths only)"
     )
     assert hq_applicability["code_path"] == (
         "scripts/setup_contract.py::_derive_opening_hq_na; "
-        "runtime/src/session_handoff.rs; runtime/src/source_setup_contract.rs"
+        "runtime/src/session_handoff.rs; runtime/src/source_setup_contract.rs; "
+        "scripts/setup_contract.py::_refine_reviewed_opening_strength"
     )
     assert hq_applicability["tests"] == (
         "scripts/test_setup_contract.py::test_opening_hq_na_actual_predecessor; "
         "runtime/tests/source_bound_session.rs::compiled_durable_opening_materialization_atomic_replay; "
+        "runtime/tests/source_bound_session.rs::compiled_opening_completion_all_modeled_records_and_source_blockers; "
+        "scripts/test_setup_contract.py::test_reviewed_opening_strength_actual_v38_predecessor; "
+        "runtime/tests/source_bound_session.rs::effective_land_mode_rehashed_tamper_rejected_by_raw_policy; "
         "runtime/tests/source_bound_session.rs::compiled_opening_completion_all_modeled_records_and_source_blockers"
     )
     assert hq_applicability["review_evidence"] == (
-        "docs/evidence/P07-03-opening-hq-own-toe-applicability.md"
+        "docs/evidence/P07-03-opening-hq-own-toe-applicability.md; "
+        "docs/evidence/P07-03-reviewed-opening-strength.md"
     )
+    for case in ("32.53", "32.54", "59.63", "59.66"):
+        row = by_case[case]
+        assert row["owner_or_issue"] == (
+            "P07-03 (#18/#19/#86/#88; reviewed opening strength and four eligible first-line recipients only)"
+        )
+        assert row["code_path"] == (
+            "scripts/setup_contract.py::_refine_reviewed_opening_strength; "
+            "runtime/src/source_setup_contract.rs; runtime/src/session_handoff.rs"
+        )
+        assert row["tests"] == (
+            "scripts/test_setup_contract.py::test_reviewed_opening_strength_actual_v38_predecessor; "
+            "runtime/tests/source_bound_session.rs::effective_land_mode_rehashed_tamper_rejected_by_raw_policy; "
+            "runtime/tests/source_bound_session.rs::compiled_opening_completion_all_modeled_records_and_source_blockers"
+        )
+        assert row["ruling_or_errata"] == "R-123"
+        assert (
+            row["review_evidence"]
+            == "docs/evidence/P07-03-reviewed-opening-strength.md"
+        )
     for case in ("32.81", "32.83"):
         row = by_case[case]
         assert row["owner_or_issue"] == (

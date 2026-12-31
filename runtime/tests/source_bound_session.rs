@@ -9531,6 +9531,7 @@ fn assert_hotseat_side_view(
             | "cna-local-hotseat-view/v36"
             | "cna-local-hotseat-view/v37"
             | "cna-local-hotseat-view/v38"
+            | "cna-local-hotseat-view/v39"
     ) {
         expected_own_keys.insert("fixed_units".to_owned());
     }
@@ -9741,6 +9742,7 @@ fn assert_hotseat_side_view(
                 | "cna-local-hotseat-view/v36"
                 | "cna-local-hotseat-view/v37"
                 | "cna-local-hotseat-view/v38"
+                | "cna-local-hotseat-view/v39"
         ) {
             visible_keys.insert("location_kind".to_owned());
             assert_eq!(visible["location_kind"], group["location"]["kind"]);
@@ -15893,6 +15895,103 @@ fn exact_pre_opening_completion_producer_remains_compiled_replayable() {
 }
 
 #[test]
+fn exact_v38_effective_contract_remains_compiled_replayable() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let temp = TestDirectory::new();
+    let path = temp.path().join("v38.json");
+    let result = Command::new(venv_python(root))
+        .current_dir(root.join("vendor/cna"))
+        .env_remove("PYTHONPATH")
+        .env_remove("PYTHONHOME")
+        .arg(root.join("scripts/setup_contract.py"))
+        .args([
+            "produce-hotseat",
+            "--scenario",
+            "scenario:grazianis-offensive",
+            "--mode",
+            "land-only",
+            "--historical-v38",
+            "--out",
+        ])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_success(&result, "produce historical effective v38");
+    let contract: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        contract["opening_unit_materialization"]["schema_version"],
+        3
+    );
+    assert!(matches!(
+        contract["contract_sha256"].as_str(),
+        Some(
+            "580fc707417868896dde6c8ddd7207bfd1e1343a72b62a97eea2d8c94ea79bc0"
+                | "30196e868c4e225379befe56037b7fac64f6de25223aeeb13748c037b415b635"
+        )
+    ));
+    let selection = HotseatSelection {
+        scenario: "scenario:grazianis-offensive".to_owned(),
+        other_scenario: String::new(),
+        mode: "land-only".to_owned(),
+        requirements: Vec::new(),
+        initial_supplies: Vec::new(),
+        conditional_reserve_candidates: Vec::new(),
+        scheduled_arrivals: Vec::new(),
+    };
+    let verified =
+        verify_setup_hotseat_contract(&path, &selection.scenario, &selection.mode).unwrap();
+    let policy = SessionPolicy::from_verified_setup_hotseat(&verified).unwrap();
+    let save = temp.path().join("v38-save");
+    assert_success(
+        &invoke_hotseat(&save, &path, &selection, "source-hotseat-init", &[]),
+        "init original v38",
+    );
+    let repo = FileSaveRepository::new(&save).unwrap();
+    let (mut store, _) = load_session_store(&repo, &policy).unwrap();
+    cna_runtime::session_handoff::apply_setup_record(
+        &mut store,
+        &policy,
+        "v38-retained-bardia",
+        0,
+        SessionToken::new("axis").unwrap(),
+        SessionToken::new("setup.axis.deployment.9.group.location").unwrap(),
+        SessionToken::new("C4321").unwrap(),
+    )
+    .unwrap();
+    let (reopened, _) = load_session_store(&repo, &policy).unwrap();
+    let id = cna_clock::entities::RuntimeUnitId::new("unit:it:8th-gaf-s-di-c-arty-regt").unwrap();
+    assert!(matches!(
+        &reopened
+            .store()
+            .state()
+            .materialized_opening_unit(&id)
+            .unwrap()
+            .strength,
+        cna_runtime::session_handoff::PromotedOpeningStrength::Unknown(_)
+    ));
+    let before = capture_tree(&save).unwrap();
+    for side in ["axis", "cw"] {
+        let result = invoke_hotseat(
+            &save,
+            &path,
+            &selection,
+            "source-hotseat-view",
+            &viewer_side_arguments(side),
+        );
+        assert_success(&result, "reopen exact v38");
+        let view: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(view["schema"], "cna-local-hotseat-view/v38");
+        assert_eq!(view["session_binding"]["store_version"], 1);
+        assert_eq!(view["start_eligible"], false);
+        assert_eq!(
+            validate_client_hotseat_view(root, &view.to_string(), side),
+            view
+        );
+    }
+    assert_eq!(capture_tree(&save).unwrap(), before);
+}
+
+#[test]
 fn effective_land_mode_rehashed_tamper_rejected_by_raw_policy() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let temp = TestDirectory::new();
@@ -15910,12 +16009,12 @@ fn effective_land_mode_rehashed_tamper_rejected_by_raw_policy() {
         (
             9112,
             "acde2009fcfd9c5ee2e24d2b79d516a63248bbe26084edc4903361fd407eb668",
-            "580fc707417868896dde6c8ddd7207bfd1e1343a72b62a97eea2d8c94ea79bc0",
+            "27d3a6e1b2d481b2edb6d809f5cf7c7631d9c8dfc4291f71e80a8b9ebf56dd7d",
         ),
         (
             9184,
             "b5e285a3d4c30c9522dc1cba83be3b487fc59fc31f403166ae5729b37fd5bc42",
-            "30196e868c4e225379befe56037b7fac64f6de25223aeeb13748c037b415b635",
+            "886f20804d2a6c160a54a20fcda714038c73a6a113fd1332d51eb38869c561da",
         ),
     ] {
         let mut raw = original.clone();
@@ -15937,6 +16036,27 @@ fn effective_land_mode_rehashed_tamper_rejected_by_raw_policy() {
         assert!(SessionState::new(rejected).is_err());
     }
 
+    for (side, uid) in [
+        ("axis", "unit:it:8th-gaf-s-di-c-arty-regt"),
+        ("cw", "unit:cw:17-aus-hq"),
+    ] {
+        let mut raw = original.clone();
+        let refinements = raw["setup_contract"]["opening_toe_refinements"]["by_side"][side]
+            .as_array_mut()
+            .unwrap();
+        let row = refinements
+            .iter_mut()
+            .find(|r| r["unit_id"] == uid)
+            .unwrap();
+        row["current_toe_points"] = json!(99);
+        let digest =
+            canonical_state_hash(&raw["setup_contract"]["opening_toe_refinements"]).unwrap();
+        raw["setup_contract"]["opening_unit_materialization"]["source_pool_sha256"]["opening_toe_refinements"] =
+            json!(digest.strip_prefix("sha256:").unwrap());
+        refresh_hotseat_contract_digest(&mut raw["setup_contract"]);
+        let rejected: SessionPolicy = serde_json::from_value(raw).unwrap();
+        assert!(SessionState::new(rejected).is_err());
+    }
     for (field, unit, claimed) in [
         ("excluded_counters", "unit:it:benina-aa-battery", 0),
         ("removed_mixed_toe", "unit:it:201st-artillery-regt", 0),
@@ -15957,6 +16077,120 @@ fn effective_land_mode_rehashed_tamper_rejected_by_raw_policy() {
             verify_setup_hotseat_contract(&invalid, &selection.scenario, &selection.mode).is_err()
         );
     }
+    // Actual opening placements promote the reviewed refinements, never a
+    // guessed HQ aggregate. Verify owner snapshots and a freshly loaded save.
+    use cna_clock::entities::RuntimeUnitId;
+    use cna_runtime::session_handoff::{
+        PromotedOpeningStrength, apply_setup_record, apply_setup_records,
+    };
+    let save = temp.path().join("reviewed-strength-save");
+    assert_success(
+        &invoke_hotseat(&save, &path, &selection, "source-hotseat-init", &[]),
+        "initialize reviewed strength",
+    );
+    let repo = FileSaveRepository::new(&save).unwrap();
+    let (mut store, _) = load_session_store(&repo, &policy).unwrap();
+    let token = |s: &str| SessionToken::new(s).unwrap();
+    let id = |s: &str| RuntimeUnitId::new(s).unwrap();
+    let expected = [
+        ("unit:it:8th-gaf-s-di-c-arty-regt", 4),
+        ("unit:it:9th-gaf-s-di-c-arty-regt", 6),
+        ("unit:it:10th-gaf-s-di-c-arty-regt", 7),
+        ("unit:cw:1-a-s", 6),
+    ];
+    for (uid, _) in expected {
+        assert!(
+            store
+                .store()
+                .state()
+                .materialized_opening_unit(&id(uid))
+                .is_none()
+        );
+    }
+    let axis = [(
+        token("setup.axis.deployment.9.group.location"),
+        token("C4321"),
+    )];
+    apply_setup_record(
+        &mut store,
+        &policy,
+        "reviewed-axis",
+        0,
+        token("axis"),
+        axis[0].0.clone(),
+        axis[0].1.clone(),
+    )
+    .unwrap();
+    let cw = [
+        (
+            token("setup.cw.deployment.10.unit.0.location"),
+            token("E1829"),
+        ),
+        (
+            token("setup.cw.deployment.10.supplemental-roster"),
+            token("E1829"),
+        ),
+        (
+            token("setup.cw.deployment.12.city-location"),
+            token("E1430"),
+        ),
+    ];
+    let version = store.store().version();
+    apply_setup_records(
+        &mut store,
+        &policy,
+        "reviewed-cw",
+        version,
+        token("cw"),
+        &cw,
+    )
+    .unwrap();
+    let (reopened, _) = load_session_store(&repo, &policy).unwrap();
+    for (uid, points) in expected {
+        let saved = reopened
+            .store()
+            .state()
+            .materialized_opening_unit(&id(uid))
+            .unwrap();
+        assert_eq!(saved.strength.counter_points(), Some(points));
+        assert_eq!(
+            Some(saved),
+            store.store().state().materialized_opening_unit(&id(uid))
+        );
+    }
+    let hq = reopened
+        .store()
+        .state()
+        .materialized_opening_unit(&id("unit:cw:17-aus-hq"))
+        .unwrap();
+    assert!(
+        matches!(&hq.strength,PromotedOpeningStrength::HeadquartersOwnComponent(e) if e.current_toe_points==1)
+    );
+    assert_eq!(hq.strength.counter_points(), None);
+    let before = capture_tree(&save).unwrap();
+    for side in ["axis", "cw"] {
+        let out = invoke_hotseat(
+            &save,
+            &path,
+            &selection,
+            "source-hotseat-view",
+            &viewer_side_arguments(side),
+        );
+        assert_success(&out, "reopen reviewed owner view");
+        let view: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(view["schema"], "cna-local-hotseat-view/v39");
+        assert_eq!(
+            validate_client_hotseat_view(root, &view.to_string(), side),
+            view
+        );
+        assert_eq!(view["start_eligible"], false);
+        assert!(!view.to_string().contains(if side == "axis" {
+            "unit:cw:17-aus-hq"
+        } else {
+            "unit:it:8th-gaf-s-di-c-arty-regt"
+        }));
+    }
+    assert_eq!(capture_tree(&save).unwrap(), before);
 }
 
 #[test]
@@ -16218,9 +16452,9 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         assert_eq!(
             totals,
             if side == "axis" {
-                [163, 22, 26, 0]
+                [166, 22, 23, 0]
             } else {
-                [213, 27, 28, 8]
+                [217, 28, 23, 8]
             }
         );
 
@@ -16267,6 +16501,15 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
                     .iter()
                     .map(|r| r["minimum_points"].as_u64().unwrap())
                     .collect::<Vec<_>>();
+                for (index, recipient) in r["recipients"].as_array().unwrap().iter().enumerate() {
+                    pts[index] += match recipient["unit_id"].as_str().unwrap() {
+                        "unit:cw:1-a-s" => 6,
+                        "unit:it:8th-gaf-s-di-c-arty-regt" => 1,
+                        "unit:it:9th-gaf-s-di-c-arty-regt" => 2,
+                        "unit:it:10th-gaf-s-di-c-arty-regt" => 3,
+                        _ => 0,
+                    };
+                }
                 let rem = r["distribution_points"].as_u64().unwrap() - pts.iter().sum::<u64>();
                 *pts.last_mut().unwrap() += rem;
                 motors.push((
@@ -16297,7 +16540,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
                 .iter_mut()
                 .find(|(id, _)| id == "setup.axis.deployment.9.motorisation-distribution")
                 .unwrap();
-            row.1.push_str("-0"); // old roster had one additional AA recipient
+            row.1.push_str("-0"); // extra slot is not in effective recipient whitelist
             let invalid = bad
                 .iter()
                 .map(|(id, value)| (token(id), token(value)))
@@ -16524,6 +16767,30 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
             .opening_logistics_ledger(side)
             .unwrap()
             .unwrap();
+        let expected_allocations = if side == "axis" {
+            vec![
+                ("unit:it:8th-gaf-s-di-c-arty-regt", 1, 0),
+                ("unit:it:9th-gaf-s-di-c-arty-regt", 2, 0),
+                ("unit:it:10th-gaf-s-di-c-arty-regt", 3, 0),
+            ]
+        } else {
+            vec![("unit:cw:1-a-s", 6, 6), ("unit:cw:2-qns", 14, 6)]
+        };
+        for (uid, attached, transport) in expected_allocations {
+            let actual = ledger
+                .attached
+                .iter()
+                .find(|r| r.unit.as_str() == uid)
+                .unwrap();
+            assert_eq!(
+                (
+                    actual.attached_points,
+                    actual.transport_points,
+                    actual.nontransport_points
+                ),
+                (attached, transport, attached - transport)
+            );
+        }
         let l = ledger.summary();
         assert_eq!(
             (
@@ -16535,7 +16802,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
             if side == "axis" {
                 (305, 25, 280, 305)
             } else {
-                (147, 31, 116, 115)
+                (147, 37, 110, 115)
             }
         );
         assert_eq!(
@@ -16854,6 +17121,9 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
     assert!(cw[&krrc].flags & OpeningCapability::MOTORISED != 0);
     let scots = RuntimeUnitId::new("unit:cw:2-sctgds").unwrap();
     assert_eq!(cw[&scots].movement_cpa, Some(10));
+    let as_id = RuntimeUnitId::new("unit:cw:1-a-s").unwrap();
+    assert_eq!(cw[&as_id].movement_cpa, Some(20));
+    assert!(cw[&as_id].flags & OpeningCapability::MOTORISED != 0);
     let id = RuntimeUnitId::new("unit:cw:1-fr-mtr-marine").unwrap();
     let preview = store
         .store()
@@ -16904,7 +17174,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         );
         assert_success(&out, "reopen complete modeled records");
         let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(view["schema"], "cna-local-hotseat-view/v38");
+        assert_eq!(view["schema"], "cna-local-hotseat-view/v39");
         assert!(out.stdout.len() < 256 * 1024);
         assert_eq!(
             validate_client_hotseat_view(root, &view.to_string(), side),
@@ -16972,7 +17242,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         assert_eq!(c["repair"]["confirmed"], true);
         assert_eq!(
             c["unresolved_toe"].as_array().unwrap().len(),
-            if side == "axis" { 26 } else { 10 }
+            if side == "axis" { 23 } else { 8 }
         );
         assert_eq!(
             c["actual_state"]["recorded_regular_supply_count"],
@@ -16988,9 +17258,9 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         );
         let summary = &view["own"]["opening_unit_registry"];
         let (total, counter, hq, unknown, explicit, holding, legacy) = if side == "axis" {
-            (211, 163, 22, 26, 5, 23, 2)
+            (211, 166, 22, 23, 5, 23, 2)
         } else {
-            (65, 50, 5, 2, 5, 0, 0)
+            (65, 51, 6, 0, 5, 0, 0)
         };
         assert_eq!(
             *summary,
@@ -17038,6 +17308,23 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         .unwrap();
     let id = |s: &str| RuntimeUnitId::new(s).unwrap();
     assert_eq!(registry.units().len(), 276);
+    for (uid, points) in [
+        ("unit:cw:1-a-s", 6),
+        ("unit:it:8th-gaf-s-di-c-arty-regt", 4),
+        ("unit:it:9th-gaf-s-di-c-arty-regt", 6),
+        ("unit:it:10th-gaf-s-di-c-arty-regt", 7),
+    ] {
+        assert_eq!(registry.counter_strength_for_action(&id(uid)), Some(points));
+    }
+    let (_, hq_meta) = registry.get(&id("unit:cw:17-aus-hq")).unwrap();
+    assert!(
+        matches!(&hq_meta.strength,PromotedOpeningStrength::HeadquartersOwnComponent(e) if e.current_toe_points==1)
+    );
+    assert_eq!(
+        registry.counter_strength_for_action(&id("unit:cw:17-aus-hq")),
+        None
+    );
+
     for uid in excluded.keys() {
         assert!(registry.get(&id(uid)).is_none());
     }

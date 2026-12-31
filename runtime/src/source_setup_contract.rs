@@ -1504,7 +1504,10 @@ pub(crate) fn valid_axis_free_placements(document: &Value, scenario: &str, mode:
 }
 
 pub(crate) fn effective_land_mode(document: &Value) -> bool {
-    document["opening_unit_materialization"]["schema_version"] == 3
+    matches!(
+        document["opening_unit_materialization"]["schema_version"].as_u64(),
+        Some(3 | 4)
+    )
 }
 
 fn valid_effective_land_mode(document: &Value) -> bool {
@@ -1526,6 +1529,8 @@ fn valid_effective_land_mode(document: &Value) -> bool {
         Some(
             "sha256:580fc707417868896dde6c8ddd7207bfd1e1343a72b62a97eea2d8c94ea79bc0"
                 | "sha256:30196e868c4e225379befe56037b7fac64f6de25223aeeb13748c037b415b635"
+                | "sha256:27d3a6e1b2d481b2edb6d809f5cf7c7631d9c8dfc4291f71e80a8b9ebf56dd7d"
+                | "sha256:886f20804d2a6c160a54a20fcda714038c73a6a113fd1332d51eb38869c561da"
         )
     )
 }
@@ -1747,6 +1752,9 @@ pub enum OpeningToeRefinementBasis {
     ItalianArtilleryAaCompound,
     ItalianCoastalArtilleryAa,
     ExplicitDeployedToeException,
+    ScenarioDeploymentNormalMark,
+    ReviewedHqOwnNormalMark,
+    ReviewedArtilleryExplicitLines,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -1919,7 +1927,7 @@ pub(crate) fn valid_opening_completion(document: &Value, scenario: &str, mode: &
         scenario == "scenario:grazianis-offensive"
             && mode == "land-only"
             && document.get("unattached_motorisation_pools").is_some()
-            && (canonical_state_hash(pool).ok().as_deref()==Some("sha256:143dd50419df7444a08ca52b924790391f720d1d129a3ec6ac59c094ff6b9c27") || (effective_land_mode(document) && canonical_state_hash(pool).ok().as_deref()==Some("sha256:b0e5a7385a4ed62c1a4cab36bec6aef7d714bc1ca546c6a92b668cd8b45fc793")))
+            && (canonical_state_hash(pool).ok().as_deref()==Some("sha256:143dd50419df7444a08ca52b924790391f720d1d129a3ec6ac59c094ff6b9c27") || (effective_land_mode(document) && canonical_state_hash(pool).ok().as_deref()==Some("sha256:b0e5a7385a4ed62c1a4cab36bec6aef7d714bc1ca546c6a92b668cd8b45fc793")) || (document["opening_unit_materialization"]["schema_version"]==4 && canonical_state_hash(pool).ok().as_deref()==Some("sha256:e7fa6c9d69dfd628dea91b1f0ea01a3ab923eab125f069fee43211ac057154a0")))
     })
 }
 
@@ -1950,7 +1958,7 @@ pub(crate) fn valid_remaining_motorisation_distributions(
             scenario == "scenario:grazianis-offensive"
                 && mode == "land-only"
                 && document.get("opening_motorisation_distributions").is_some()
-                && (canonical_state_hash(pool).ok().as_deref()==Some("sha256:8ddb3740b21b85199572da18a8614b4444150db05722e90f9e9d54f8e4a0580d") || (effective_land_mode(document) && canonical_state_hash(pool).ok().as_deref()==Some("sha256:9d7abcfeafedebd9d638eaeb1c4ad9623d8aeb0bb3229f0e44739307ece6fdb4")))
+                && (canonical_state_hash(pool).ok().as_deref()==Some("sha256:8ddb3740b21b85199572da18a8614b4444150db05722e90f9e9d54f8e4a0580d") || (effective_land_mode(document) && canonical_state_hash(pool).ok().as_deref()==Some("sha256:9d7abcfeafedebd9d638eaeb1c4ad9623d8aeb0bb3229f0e44739307ece6fdb4")) || (document["opening_unit_materialization"]["schema_version"]==4 && canonical_state_hash(pool).ok().as_deref()==Some("sha256:d004b6ad66c51980a39c1163dbc8298e00e8a15891db3901e54b8ab6bb764ada")))
         })
 }
 
@@ -1997,13 +2005,36 @@ pub(crate) fn valid_opening_toe_refinements(document: &Value, scenario: &str, mo
                         && canonical_state_hash(pool).ok().as_deref()
                             == Some(
                                 "sha256:ef791666fca964a30dbd9ddb34681a17d7337d6e7d46496096e15ccfd8f015a9",
+                            ))
+                    || (document["opening_unit_materialization"]["schema_version"] == 4
+                        && canonical_state_hash(pool).ok().as_deref()
+                            == Some(
+                                "sha256:6d2a1545a45ce87c2a90f129b084f6924748a1b04aa57464f56bbc516357ae72",
                             )))
                 && serde_json::from_value::<OpeningToeRefinementPool>(pool.clone()).is_ok_and(|p| {
                     p.schema_version == 1
                         && p.kind == "source-verified-opening-toe-refinements"
                         && p.by_side.len() == 2
-                        && p.by_side.get("axis").is_some_and(|v| v.len() == 43)
-                        && p.by_side.get("cw").is_some_and(|v| v.len() == 10)
+                        && p.by_side.get("axis").is_some_and(|v| {
+                            v.len()
+                                == if document["opening_unit_materialization"]["schema_version"]
+                                    == 4
+                                {
+                                    46
+                                } else {
+                                    43
+                                }
+                        })
+                        && p.by_side.get("cw").is_some_and(|v| {
+                            v.len()
+                                == if document["opening_unit_materialization"]["schema_version"]
+                                    == 4
+                                {
+                                    12
+                                } else {
+                                    10
+                                }
+                        })
                         && p.sources.len() == 8
                         && p.sources
                             .iter()
