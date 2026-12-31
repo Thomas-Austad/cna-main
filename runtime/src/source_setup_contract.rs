@@ -1516,8 +1516,18 @@ fn valid_effective_land_mode(document: &Value) -> bool {
         return false;
     };
     fields.remove("contract_sha256");
-    canonical_state_hash(&body).ok().as_deref()
-        == Some("sha256:580fc707417868896dde6c8ddd7207bfd1e1343a72b62a97eea2d8c94ea79bc0")
+    // The product scope matrix is a checked source authority, not a vendored
+    // byte-pinned file. Git's CRLF checkout changes its exact digest and size,
+    // while every effective roster, strength and allocation field is identical.
+    // Accept both complete, source-produced bodies; never normalize untrusted
+    // authority fields or accept a submitted digest without recomputing it.
+    matches!(
+        canonical_state_hash(&body).ok().as_deref(),
+        Some(
+            "sha256:580fc707417868896dde6c8ddd7207bfd1e1343a72b62a97eea2d8c94ea79bc0"
+                | "sha256:30196e868c4e225379befe56037b7fac64f6de25223aeeb13748c037b415b635"
+        )
+    )
 }
 
 pub(crate) fn valid_cw_free_placements(document: &Value, scenario: &str, mode: &str) -> bool {

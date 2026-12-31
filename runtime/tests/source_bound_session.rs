@@ -15902,6 +15902,41 @@ fn effective_land_mode_rehashed_tamper_rejected_by_raw_policy() {
     let verified =
         verify_setup_hotseat_contract(&path, &selection.scenario, &selection.mode).unwrap();
     let policy = SessionPolicy::from_verified_setup_hotseat(&verified).unwrap();
+    // Exercise both exact source-produced authority variants on every CI host.
+    // A real Git autocrlf checkout changes only this file's size and SHA-256.
+    let original = serde_json::to_value(&policy).unwrap();
+    let mut variants = Vec::new();
+    for (size, authority, effective_digest) in [
+        (
+            9112,
+            "acde2009fcfd9c5ee2e24d2b79d516a63248bbe26084edc4903361fd407eb668",
+            "580fc707417868896dde6c8ddd7207bfd1e1343a72b62a97eea2d8c94ea79bc0",
+        ),
+        (
+            9184,
+            "b5e285a3d4c30c9522dc1cba83be3b487fc59fc31f403166ae5729b37fd5bc42",
+            "30196e868c4e225379befe56037b7fac64f6de25223aeeb13748c037b415b635",
+        ),
+    ] {
+        let mut raw = original.clone();
+        raw["setup_contract"]["mode_authority"]["size_bytes"] = json!(size);
+        raw["setup_contract"]["mode_authority"]["sha256"] = json!(authority);
+        refresh_hotseat_contract_digest(&mut raw["setup_contract"]);
+        assert_eq!(raw["setup_contract"]["contract_sha256"], effective_digest);
+        let alternate: SessionPolicy = serde_json::from_value(raw.clone()).unwrap();
+        assert!(SessionState::new(alternate).is_ok());
+        variants.push(raw);
+    }
+    assert!(variants.iter().any(|raw| raw == &original));
+    // A rehashed authority with the other platform's size or an arbitrary
+    // digest is not either authenticated complete body.
+    for mut raw in variants {
+        raw["setup_contract"]["mode_authority"]["size_bytes"] = json!(9113);
+        refresh_hotseat_contract_digest(&mut raw["setup_contract"]);
+        let rejected: SessionPolicy = serde_json::from_value(raw).unwrap();
+        assert!(SessionState::new(rejected).is_err());
+    }
+
     for (field, unit, claimed) in [
         ("excluded_counters", "unit:it:benina-aa-battery", 0),
         ("removed_mixed_toe", "unit:it:201st-artillery-regt", 0),
