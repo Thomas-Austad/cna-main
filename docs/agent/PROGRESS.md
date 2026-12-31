@@ -1,5 +1,11 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-31 (#18/#19/#86/#88 v37 regression repair)
+
+- Exact prior `83a6fb235906b5a04dc0f4528d4eadd761329519` [hosted CI](https://github.com/Thomas-Austad/cna-main/actions/runs/52861485222) passed 45 source-bound tests on both platforms but failed nine older literal v36 assertions against the new v37 contract. Each now asserts the exact contract-specific view schema using the existing helper; exact v37 full completion and historical v36 expectations remain intact. No runtime or client behavior change.
+- All nine affected compiled tests pass independently (587.91 s); all 59 source producer tests including historical exact predecessors pass (784.53 s). Rust fmt and all-target Clippy pass. No skipped or weakened checks; exact follow-up hosted CI pending. Next is the Land-only AA mode-projection correction, not a release or closure.
+
+
 ## Current checkpoint — 2026-12-30 (#18/#19/#86/#88 HQ own-component applicability)
 
 - Baseline `7d8d95ca9f0543369e258bdf6a2a7e68973898e2` passed [exact hosted Windows and Ubuntu CI](https://github.com/Thomas-Austad/cna-main/actions/runs/52839233329). Eight Commonwealth type-a HQs (including Matruh) have source-confirmed intrinsic TOE non-applicability, distinct from zero, unresolved strength and formation aggregate. The existing placement transaction persists the class; v37 shows individual owner-only pending/confirmed evidence. Historical v36 and raw source pools remain compatible. [Evidence](../evidence/P07-03-opening-hq-own-toe-applicability.md).

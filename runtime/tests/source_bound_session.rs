@@ -12566,7 +12566,7 @@ fn compiled_saharan_group_location_is_atomic_private_and_replayable() {
     assert!(!record(1, "C0415", "axis", "duplicate").status.success());
     assert_eq!(capture_tree(&save).unwrap(), after);
     let axis = view("axis");
-    assert_eq!(axis["schema"], "cna-local-hotseat-view/v36");
+    assert_eq!(axis["schema"], expected_hotseat_view_schema(&contract));
     assert_eq!(axis["own"]["saharan_opening_placement"], *group);
     assert!(
         axis["own"]["requirements"]
@@ -13287,7 +13287,7 @@ fn compiled_alexandria_roster_and_marker_can_share_or_separate_city_hexes() {
                 .success()
         );
         let cw = view("cw");
-        assert_eq!(cw["schema"], "cna-local-hotseat-view/v36");
+        assert_eq!(cw["schema"], expected_hotseat_view_schema(&contract));
         assert_eq!(cw["own"]["alexandria_opening_placements"], *pool);
         assert_eq!(cw["session_binding"]["store_version"], 2);
         assert_eq!(cw["start_eligible"], false);
@@ -13628,7 +13628,7 @@ fn compiled_supplemental_fixed_rosters_require_base_and_persist_all_ten() {
         );
         assert_success(&output, "reopen supplemental rosters");
         let view: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(view["schema"], "cna-local-hotseat-view/v36");
+        assert_eq!(view["schema"], expected_hotseat_view_schema(&contract));
         assert_eq!(view["own"]["supplemental_fixed_rosters"], pool[side]);
         assert_eq!(view["session_binding"]["store_version"], 20);
         assert_eq!(view["start_eligible"], false);
@@ -13984,7 +13984,7 @@ fn compiled_opening_toe_is_confirmed_only_by_saved_placement_and_private() {
     for side in ["axis", "cw"] {
         let other = if side == "axis" { "cw" } else { "axis" };
         let snapshot = view(side);
-        assert_eq!(snapshot["schema"], "cna-local-hotseat-view/v36");
+        assert_eq!(snapshot["schema"], expected_hotseat_view_schema(&contract));
         assert_eq!(snapshot["session_binding"]["store_version"], 6);
         assert_eq!(snapshot["start_eligible"], false);
         let rows = snapshot["own"]["opening_toe"].as_array().unwrap();
@@ -14367,7 +14367,7 @@ fn compiled_toe_refinements_confirm_special_bounds_and_hq_own_components() {
     for side in ["axis", "cw"] {
         let other = if side == "axis" { "cw" } else { "axis" };
         let snapshot = view(side);
-        assert_eq!(snapshot["schema"], "cna-local-hotseat-view/v36");
+        assert_eq!(snapshot["schema"], expected_hotseat_view_schema(&contract));
         assert_eq!(snapshot["session_binding"]["store_version"], 7);
         assert_eq!(snapshot["start_eligible"], false);
         let rows = snapshot["own"]["opening_toe_refinements"]
@@ -14672,7 +14672,7 @@ fn compiled_opening_motorisation_conserves_points_after_base() {
         );
         assert_success(&out, "reopen motorisation");
         let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(view["schema"], "cna-local-hotseat-view/v36");
+        assert_eq!(view["schema"], expected_hotseat_view_schema(&contract));
         assert_eq!(
             validate_client_hotseat_view(root, &view.to_string(), side),
             view
@@ -15051,7 +15051,7 @@ fn compiled_motorisation_distributions_conserve_and_enforce_priority() {
             );
             assert_success(&out, "reopen distribution");
             let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(view["schema"], "cna-local-hotseat-view/v36");
+            assert_eq!(view["schema"], expected_hotseat_view_schema(&contract));
             assert_eq!(
                 validate_client_hotseat_view(root, &view.to_string(), side),
                 view
@@ -15451,7 +15451,7 @@ fn compiled_remaining_motorisation_pools_conserve_and_bind_location() {
             );
             assert_success(&out, "reopen remaining");
             let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(view["schema"], "cna-local-hotseat-view/v36");
+            assert_eq!(view["schema"], expected_hotseat_view_schema(&contract));
             assert!(out.stdout.len() < 256 * 1024);
             assert_eq!(
                 validate_client_hotseat_view(root, &view.to_string(), side),
@@ -15740,7 +15740,7 @@ fn compiled_unattached_motorisation_all_pools_conserved_and_private() {
             );
             assert_success(&out, "reopen unattached");
             let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(view["schema"], "cna-local-hotseat-view/v36");
+            assert_eq!(view["schema"], expected_hotseat_view_schema(&contract));
             assert!(out.stdout.len() < 256 * 1024);
             assert_eq!(
                 validate_client_hotseat_view(root, &view.to_string(), side),
