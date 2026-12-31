@@ -6,6 +6,7 @@
 //! chooses whether it or the other side acts first. No game-specific setup
 //! rules, phase sequence, or source values are defined here.
 
+pub use crate::opening_conditional_defense::ConditionalDefenseStatus;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
@@ -1248,6 +1249,8 @@ pub enum PromotedOpeningStrength {
     RefinedCounter(OpeningToeRefinement),
     HeadquartersOwnComponent(OpeningToeRefinement),
     HeadquartersOwnComponentNotApplicable(OpeningToeEvidence),
+    ConditionalHeadquartersNormalOne(OpeningToeEvidence),
+    ConditionalEngineerNormalOne(OpeningToeEvidence),
     Unknown(OpeningToeEvidence),
 }
 
@@ -1260,6 +1263,8 @@ impl PromotedOpeningStrength {
             Self::RefinedCounter(e) => Some(e.current_toe_points),
             Self::HeadquartersOwnComponent(_)
             | Self::HeadquartersOwnComponentNotApplicable(_)
+            | Self::ConditionalHeadquartersNormalOne(_)
+            | Self::ConditionalEngineerNormalOne(_)
             | Self::Unknown(_) => None,
         }
     }
@@ -1353,6 +1358,12 @@ pub struct OpeningUnitRegistrySummary {
     pub headquarters_own_component_not_applicable: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub headquarters_own_component_not_applicable_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conditional_normal_one: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conditional_headquarters_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conditional_engineer_ids: Option<Vec<String>>,
     pub explicit_active_relations: usize,
     pub unresolved_active_relations: usize,
     pub holding_box_units: usize,
@@ -1919,6 +1930,31 @@ fn source_opening_unit_entry(
             return Err("opening HQ non-applicable strength differs".into());
         }
         PromotedOpeningStrength::HeadquartersOwnComponentNotApplicable(prior)
+    } else if let Some(classes) =
+        contract["opening_unit_materialization"].get("conditional_normal_one")
+    {
+        let listed = |class: &str| {
+            classes[class].as_array().is_some_and(|ids| {
+                ids.iter()
+                    .any(|id| id.as_str() == Some(row.unit_id.as_str()))
+            })
+        };
+        if listed("headquarters") || listed("engineers") {
+            if prior.printed_maximum_toe != "(1)"
+                || prior.printed_toe_mark.as_deref() != Some("N")
+                || !prior.weapon_system_points.is_empty()
+                || row.headquarters != listed("headquarters")
+            {
+                return Err("conditional normal-one source scope differs".into());
+            }
+            if row.headquarters {
+                PromotedOpeningStrength::ConditionalHeadquartersNormalOne(prior)
+            } else {
+                PromotedOpeningStrength::ConditionalEngineerNormalOne(prior)
+            }
+        } else {
+            PromotedOpeningStrength::Unknown(prior)
+        }
     } else {
         PromotedOpeningStrength::Unknown(prior)
     };
@@ -2260,6 +2296,56 @@ impl SessionState {
         ))
     }
 
+    /// Source classification is not an authenticated attack. No setup
+    /// caller can request or activate the conditional defensive fallback.
+    pub fn opening_conditional_defense_status(
+        &self,
+        side: &str,
+        id: &RuntimeUnitId,
+    ) -> Result<Option<ConditionalDefenseStatus>, String> {
+        use crate::opening_conditional_defense::{
+            self, AttackContext, ConditionalContext, ConditionalSubject, FriendlyPresence,
+        };
+        let Some(registry) = self.opening_unit_registry()? else {
+            return Ok(None);
+        };
+        let Some((unit, metadata)) = registry.get(id) else {
+            return Ok(None);
+        };
+        if unit.side().as_str() != side {
+            return Err("conditional opening defense owner differs".into());
+        }
+        let subject = match &metadata.strength {
+            PromotedOpeningStrength::ConditionalHeadquartersNormalOne(_) => {
+                ConditionalSubject::Headquarters
+            }
+            PromotedOpeningStrength::ConditionalEngineerNormalOne(_) => {
+                ConditionalSubject::Engineer
+            }
+            _ => return Ok(None),
+        };
+        let resolved = matches!(unit.location(), UnitLocation::At(LocationNode::Hex(_)))
+            && metadata
+                .organisation
+                .as_ref()
+                .is_some_and(|o| o.physical_attachment_resolved());
+        let bare = resolved
+            && !registry.metadata.values().any(|m| {
+                m.organisation
+                    .as_ref()
+                    .is_some_and(|o| o.attached_to.as_ref() == Some(id))
+            });
+        Ok(Some(opening_conditional_defense::evaluate(
+            subject,
+            ConditionalContext {
+                attack: AttackContext::NoAuthenticatedAttack,
+                resolved_on_map: resolved,
+                bare_hq: bare,
+                friendly: FriendlyPresence::Unresolved,
+            },
+        )))
+    }
+
     pub fn opening_unit_registry_summary(
         &self,
         side: &str,
@@ -2269,7 +2355,26 @@ impl SessionState {
         };
         let pool =
             &self.policy.setup_contract.as_ref().unwrap()["opening_unit_registry"]["by_side"][side];
+        let classes = self.policy.setup_contract.as_ref().unwrap()["opening_unit_materialization"]
+            .get("conditional_normal_one");
+        let conditional_ids = |class: &str| {
+            classes.map(|c| {
+                if side == "axis" {
+                    c[class]
+                        .as_array()
+                        .expect("verified conditional roster")
+                        .iter()
+                        .map(|id| id.as_str().expect("verified conditional ID").to_owned())
+                        .collect()
+                } else {
+                    Vec::new()
+                }
+            })
+        };
         let mut summary = OpeningUnitRegistrySummary {
+            conditional_normal_one:classes.map(|_|0),
+            conditional_headquarters_ids:conditional_ids("headquarters"),
+            conditional_engineer_ids:conditional_ids("engineers"),
             expected_units: pool.as_array().ok_or("unknown side")?.len(),
             headquarters_own_component_not_applicable: (self
                 .policy
@@ -2298,6 +2403,13 @@ impl SessionState {
                         .headquarters_own_component_not_applicable
                         .as_mut()
                         .expect("versioned N/A count") += 1
+                }
+                PromotedOpeningStrength::ConditionalHeadquartersNormalOne(_)
+                | PromotedOpeningStrength::ConditionalEngineerNormalOne(_) => {
+                    *summary
+                        .conditional_normal_one
+                        .as_mut()
+                        .expect("versioned conditional count") += 1
                 }
                 PromotedOpeningStrength::Unknown(_) => summary.unknown_strength += 1,
             }
@@ -2364,6 +2476,8 @@ impl SessionState {
                 m.strength,
                 PromotedOpeningStrength::Unknown(_)
                     | PromotedOpeningStrength::HeadquartersOwnComponentNotApplicable(_)
+                    | PromotedOpeningStrength::ConditionalHeadquartersNormalOne(_)
+                    | PromotedOpeningStrength::ConditionalEngineerNormalOne(_)
             ) {
                 flags |= OpeningCapability::UNKNOWN_STRENGTH;
             }
@@ -4126,7 +4240,10 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract.document()["opening_unit_materialization"]["schema_version"] == 4 {
+                if contract.document()["opening_unit_materialization"]["schema_version"] == 5 {
+                    "cna-local-hotseat-view/v40"
+                } else if contract.document()["opening_unit_materialization"]["schema_version"] == 4
+                {
                     "cna-local-hotseat-view/v39"
                 } else if crate::source_setup_contract::effective_land_mode(contract.document()) {
                     "cna-local-hotseat-view/v38"

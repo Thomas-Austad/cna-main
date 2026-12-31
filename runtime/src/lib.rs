@@ -13,6 +13,7 @@ pub mod inventory_transfer;
 pub mod map_geometry;
 pub mod motorisation_planning;
 pub mod naval_supply_planning;
+mod opening_conditional_defense;
 pub mod opening_stacking;
 pub mod opening_supply;
 pub mod opening_supply_trace;

@@ -6068,6 +6068,97 @@ def _refine_reviewed_opening_strength(effective, bundle, root):
     return body
 
 
+def _classify_conditional_opening_one(reviewed, bundle, root):
+    """Preserve printed N/(1) as conditional fallback, not ordinary strength."""
+    if reviewed.get("opening_unit_materialization", {}).get("schema_version") != 4:
+        return reviewed
+    body = copy.deepcopy(reviewed)
+    paths = (
+        "data/oa/it.json",
+        "data/tables/unit-characteristics.json",
+        "rules/10-units-and-state.md",
+        "rules/80-engineering.md",
+        "data/errata/INDEX.md",
+    )
+    sources = {
+        p: _verified_bundle_bytes(bundle, root, p, "conditional opening strength")
+        for p in paths
+    }
+    oa, chart = (_strict_json_bytes(sources[p][0], p) for p in paths[:2])
+    units = {
+        u["id"]: (u, f"/formations/{fi}/units/{ui}")
+        for fi, f in enumerate(oa["formations"])
+        for ui, u in enumerate(f["units"])
+    }
+    chars = {r["id_code"]: r for r in chart["rows"] if r["nation"] == "it"}
+    if (
+        not any("TOE 'N' = the unit has the full TOE" in n for n in oa["notes"])
+        or not any(
+            "Replacement Points do not stop it" in n and "has ammo" in n
+            for n in chart["notes"]
+        )
+        or "when the unit is attacked" not in sources[paths[2]][0].decode()
+        or "engineers use parenthesised strengths only when not stacked with a friendly combat unit"
+        not in sources[paths[3]][0].decode()
+        or "E-019" not in sources[paths[4]][0].decode()
+    ):
+        raise SetupContractError("conditional fallback source authority differs")
+    groups = {"headquarters": [], "engineers": []}
+    refined = {r["unit_id"] for r in body["opening_toe_refinements"]["by_side"]["axis"]}
+    roster = {r["unit_id"]: r for r in body["opening_unit_registry"]["by_side"]["axis"]}
+    for r in body["opening_toe"]["by_side"]["axis"]:
+        if r["printed_maximum_toe"] != "(1)" or r["printed_toe_mark"] != "N":
+            continue
+        uid = r["unit_id"]
+        unit, pointer = units[uid]
+        code = unit["id_code"]
+        c = chars[code]
+        hq = code in ("b", "f")
+        if (
+            code not in ("b", "f", "bbb")
+            or unit["toe_mark"] != "N"
+            or unit["toe"] != []
+            or unit["arrives"] != "deployed"
+            or r["oa_pointer"] != pointer
+            or r["id_code"] != code
+            or r["current_toe_points"] is not None
+            or r["weapon_system_points"] != []
+            or uid in refined
+            or roster[uid]["headquarters"] != hq
+            or roster[uid]["requirement_id"] != r["requirement_id"]
+            or c["max_toe"] != "(1)"
+            or c["close_assault_defence"] != "(1)"
+            or c["close_assault_offence"] != 0
+            or c["unit_type"] != ("Headquarters" if hq else "Engineer Battalion-Eq")
+        ):
+            raise SetupContractError("conditional fallback source row differs")
+        groups["headquarters" if hq else "engineers"].append(uid)
+    for group in groups.values():
+        group.sort()
+    expected = {
+        r["unit_id"]
+        for r in body["opening_completion"]["by_side"]["axis"]["unresolved_toe"]
+    }
+    if (
+        len(groups["headquarters"]) != 16
+        or len(groups["engineers"]) != 7
+        or set(groups["headquarters"] + groups["engineers"]) != expected
+    ):
+        raise SetupContractError("conditional opening strength census differs")
+    body["opening_completion"]["by_side"]["axis"]["unresolved_toe"] = []
+    gate = body["opening_unit_materialization"]
+    gate["schema_version"] = 5
+    gate["conditional_normal_one"] = {
+        **groups,
+        "sources": [{"path": p, "sha256": sources[p][1]["sha256"]} for p in paths],
+    }
+    body.pop("contract_sha256")
+    body["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(body)
+    )
+    return body
+
+
 def _derive_opening_hq_na(bundle, root, body):
     """Source dash is non-applicability, not zero or an unknown TOE."""
     paths = (
@@ -7714,6 +7805,11 @@ def verify_hotseat_contract(
     reviewed = _refine_reviewed_opening_strength(
         effective, source_inputs["bundle_manifest"], source_inputs.get("root", ROOT)
     )
+    conditional = _classify_conditional_opening_one(
+        reviewed, source_inputs["bundle_manifest"], source_inputs.get("root", ROOT)
+    )
+    if contract == conditional:
+        return conditional["contract_sha256"]
     if contract == reviewed:
         return reviewed["contract_sha256"]
     if contract == effective:
@@ -11909,6 +12005,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="derive the previous effective fenced contract for save compatibility tests",
     )
+    produce_hotseat.add_argument(
+        "--historical-v39",
+        action="store_true",
+        help="derive the previous reviewed fenced contract for save compatibility tests",
+    )
     verify_hotseat = subparsers.add_parser(
         "verify-hotseat",
         help="recompute and verify both sides for one scenario and mode",
@@ -11933,6 +12034,10 @@ def main(argv: list[str] | None = None) -> int:
                         contract = _refine_reviewed_opening_strength(
                             contract, _bundle, ROOT
                         )
+                        if not args.historical_v39:
+                            contract = _classify_conditional_opening_one(
+                                contract, _bundle, ROOT
+                            )
                 _write_contract(args.out, contract, ROOT)
                 print(
                     f"Produced schema v{HOTSEAT_CONTRACT_SCHEMA_VERSION} partial two-side setup contract; "
@@ -11949,6 +12054,7 @@ def main(argv: list[str] | None = None) -> int:
             computed, bundle = _produce_hotseat_from_project(selection)
             effective = _effective_land_only_opening(computed, bundle, ROOT)
             reviewed = _refine_reviewed_opening_strength(effective, bundle, ROOT)
+            conditional = _classify_conditional_opening_one(reviewed, bundle, ROOT)
             verified = computed
             before_refinements = _legacy_hotseat_before_toe_refinements(computed)
             before_toe = _legacy_hotseat_before_opening_toe(before_refinements)
@@ -11981,7 +12087,9 @@ def main(argv: list[str] | None = None) -> int:
                 _legacy_hotseat_before_opening_unit_materialization(computed)
             )
             before_hq_na = _legacy_hotseat_before_opening_hq_na(computed)
-            if submitted == reviewed:
+            if submitted == conditional:
+                verified = conditional
+            elif submitted == reviewed:
                 verified = reviewed
             elif submitted == effective:
                 verified = effective

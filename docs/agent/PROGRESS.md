@@ -1,5 +1,12 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-31 (#18/#19/#86/#88 conditional opening ratings)
+
+- Baseline `a6f91435dda574faf2178f9b06e0ddbd4122a77f` passed [both hosted platforms](https://github.com/Thomas-Austad/cna-main/actions/runs/52915999020), 56 source-bound and 61 producer checks. Added the 23 exact Axis N/(1) conditional normal-one entries, sixteen HQ and seven engineer, as typed source-bound durable state in v40. Ordinary numeric strength is unavailable; fallback guard requires authenticated defense, resolved location and the source-specific friendly presence constraints. No combat command calls the guard during setup. [Evidence](../evidence/P07-03-conditional-opening-strength.md).
+- Complete 276-counter fixture passed and independent old/new comparison found exactly 23 classification changes, zero roster, location or recorded-choice changes. Model census 217 whole numeric, 28 numeric HQ own components, eight N/A, 23 conditional, zero unresolved source strength. Both exact historical digest pairs retained; v38/v39 compiled replay tests and actual archived v39 full view/file checks pass. LF and real CRLF focused compiled tests and rule guard passed; 51 runtime/99 repository/11 table-schedule/27 client/13 bridge/build and rights/trace/SPI checks passed. Exact follow-up hosted CI pending.
+- §3.4/3.33 and engineer E-019 remain partial; actual physical relations, CPA, Derna stock and initial Axis convoy entitlement/manifest gaps remain. No Start, legal first turn, issue closure or release.
+
+
 ## Current checkpoint — 2026-12-31 (#18/#19/#86/#88 reviewed opening strengths)
 
 - Baseline `7d5a6ed922ec2301de5b53f676fafeba6b82abad` [exact hosted Windows/Ubuntu CI](https://github.com/Thomas-Austad/cna-main/actions/runs/52902852462) passed all 55 source-bound and 60 producer checks, correcting the prior v38 Windows source-matrix line-ending fingerprint. New schema-4/v39 source-derived setup retains both historical v38 digest variants and adds four exact whole strengths and one intrinsic HQ component, plus four colocated recipients in two existing first-line pools. [Evidence](../evidence/P07-03-reviewed-opening-strength.md).

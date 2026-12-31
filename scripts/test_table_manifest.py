@@ -256,6 +256,7 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         | opening_axis_attachment_cases
         | materialization_cases
         | {"3.5", "32.81", "32.83", "32.53", "32.54", "59.63", "59.66"}
+        | {"3.4", "3.33", "23.0"}
         | opening_direct_supply_cases
         | stage_weather_cases
         | organisation_cases
@@ -529,6 +530,25 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         assert (
             row["review_evidence"]
             == "docs/evidence/P07-03-reviewed-opening-strength.md"
+        )
+    for case in ("3.4", "3.33", "23.0"):
+        row = by_case[case]
+        assert row["owner_or_issue"] == (
+            "P07-03 (#18/#19/#86/#88; conditional opening rating and dormant defense eligibility only)"
+        )
+        assert row["code_path"] == (
+            "scripts/setup_contract.py::_classify_conditional_opening_one; "
+            "runtime/src/opening_conditional_defense.rs; runtime/src/session_handoff.rs"
+        )
+        assert row["tests"] == (
+            "scripts/test_setup_contract.py::test_conditional_normal_one_actual_v39_predecessor; "
+            "runtime/src/opening_conditional_defense.rs::fallback_one_requires_authenticated_defense_and_specific_presence; "
+            "runtime/tests/source_bound_session.rs::compiled_opening_completion_all_modeled_records_and_source_blockers"
+        )
+        assert row["ruling_or_errata"] == ("E-019" if case == "23.0" else "")
+        assert (
+            row["review_evidence"]
+            == "docs/evidence/P07-03-conditional-opening-strength.md"
         )
     for case in ("32.81", "32.83"):
         row = by_case[case]

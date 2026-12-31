@@ -67,6 +67,9 @@ jobs:
       - name: Fetch exact pre-reviewed-opening-strength producer for compatibility
         run: git fetch --no-tags --depth=1 origin 7d5a6ed922ec2301de5b53f676fafeba6b82abad
 
+      - name: Fetch exact pre-conditional-opening-strength producer for compatibility
+        run: git fetch --no-tags --depth=1 origin a6f91435dda574faf2178f9b06e0ddbd4122a77f
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

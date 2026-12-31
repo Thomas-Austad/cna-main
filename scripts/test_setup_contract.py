@@ -4207,3 +4207,29 @@ def test_reviewed_opening_strength_actual_v38_predecessor(tmp_path):
         len(current["opening_completion"]["by_side"][side]["unresolved_toe"])
         for side in ("axis", "cw")
     ] == [23, 8]
+
+
+def test_conditional_normal_one_actual_v39_predecessor(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    legacy, bundle = setup_contract._produce_hotseat_from_project(selection)
+    effective = setup_contract._effective_land_only_opening(legacy, bundle, ROOT)
+    reviewed = setup_contract._refine_reviewed_opening_strength(effective, bundle, ROOT)
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "a6f91435dda574faf2178f9b06e0ddbd4122a77f"
+    )
+    assert reviewed == prior
+    current = setup_contract._classify_conditional_opening_one(reviewed, bundle, ROOT)
+    gate = current["opening_unit_materialization"]
+    assert gate["schema_version"] == 5
+    classes = gate["conditional_normal_one"]
+    assert (len(classes["headquarters"]), len(classes["engineers"])) == (16, 7)
+    assert set(classes["headquarters"] + classes["engineers"]) == {
+        r["unit_id"]
+        for r in prior["opening_completion"]["by_side"]["axis"]["unresolved_toe"]
+    }
+    assert current["opening_completion"]["by_side"]["axis"]["unresolved_toe"] == []
+    assert current["opening_toe"] == prior["opening_toe"]
+    assert current["opening_toe_refinements"] == prior["opening_toe_refinements"]
+    assert current["opening_capabilities"] == prior["opening_capabilities"]

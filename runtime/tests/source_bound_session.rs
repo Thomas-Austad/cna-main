@@ -9532,6 +9532,7 @@ fn assert_hotseat_side_view(
             | "cna-local-hotseat-view/v37"
             | "cna-local-hotseat-view/v38"
             | "cna-local-hotseat-view/v39"
+            | "cna-local-hotseat-view/v40"
     ) {
         expected_own_keys.insert("fixed_units".to_owned());
     }
@@ -9743,6 +9744,7 @@ fn assert_hotseat_side_view(
                 | "cna-local-hotseat-view/v37"
                 | "cna-local-hotseat-view/v38"
                 | "cna-local-hotseat-view/v39"
+                | "cna-local-hotseat-view/v40"
         ) {
             visible_keys.insert("location_kind".to_owned());
             assert_eq!(visible["location_kind"], group["location"]["kind"]);
@@ -15896,9 +15898,34 @@ fn exact_pre_opening_completion_producer_remains_compiled_replayable() {
 
 #[test]
 fn exact_v38_effective_contract_remains_compiled_replayable() {
+    assert_exact_effective_contract_replay(
+        38,
+        3,
+        "--historical-v38",
+        [
+            "580fc707417868896dde6c8ddd7207bfd1e1343a72b62a97eea2d8c94ea79bc0",
+            "30196e868c4e225379befe56037b7fac64f6de25223aeeb13748c037b415b635",
+        ],
+    );
+}
+
+#[test]
+fn exact_v39_reviewed_contract_remains_compiled_replayable() {
+    assert_exact_effective_contract_replay(
+        39,
+        4,
+        "--historical-v39",
+        [
+            "27d3a6e1b2d481b2edb6d809f5cf7c7631d9c8dfc4291f71e80a8b9ebf56dd7d",
+            "886f20804d2a6c160a54a20fcda714038c73a6a113fd1332d51eb38869c561da",
+        ],
+    );
+}
+
+fn assert_exact_effective_contract_replay(version: u8, gate: u8, flag: &str, digests: [&str; 2]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let temp = TestDirectory::new();
-    let path = temp.path().join("v38.json");
+    let path = temp.path().join("historical.json");
     let result = Command::new(venv_python(root))
         .current_dir(root.join("vendor/cna"))
         .env_remove("PYTHONPATH")
@@ -15910,25 +15937,19 @@ fn exact_v38_effective_contract_remains_compiled_replayable() {
             "scenario:grazianis-offensive",
             "--mode",
             "land-only",
-            "--historical-v38",
+            flag,
             "--out",
         ])
         .arg(&path)
         .output()
         .unwrap();
-    assert_success(&result, "produce historical effective v38");
+    assert_success(&result, "produce historical effective contract");
     let contract: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         contract["opening_unit_materialization"]["schema_version"],
-        3
+        gate
     );
-    assert!(matches!(
-        contract["contract_sha256"].as_str(),
-        Some(
-            "580fc707417868896dde6c8ddd7207bfd1e1343a72b62a97eea2d8c94ea79bc0"
-                | "30196e868c4e225379befe56037b7fac64f6de25223aeeb13748c037b415b635"
-        )
-    ));
+    assert!(digests.contains(&contract["contract_sha256"].as_str().unwrap()));
     let selection = HotseatSelection {
         scenario: "scenario:grazianis-offensive".to_owned(),
         other_scenario: String::new(),
@@ -15941,17 +15962,17 @@ fn exact_v38_effective_contract_remains_compiled_replayable() {
     let verified =
         verify_setup_hotseat_contract(&path, &selection.scenario, &selection.mode).unwrap();
     let policy = SessionPolicy::from_verified_setup_hotseat(&verified).unwrap();
-    let save = temp.path().join("v38-save");
+    let save = temp.path().join("historical-save");
     assert_success(
         &invoke_hotseat(&save, &path, &selection, "source-hotseat-init", &[]),
-        "init original v38",
+        "init original historical effective contract",
     );
     let repo = FileSaveRepository::new(&save).unwrap();
     let (mut store, _) = load_session_store(&repo, &policy).unwrap();
     cna_runtime::session_handoff::apply_setup_record(
         &mut store,
         &policy,
-        "v38-retained-bardia",
+        "historical-retained-bardia",
         0,
         SessionToken::new("axis").unwrap(),
         SessionToken::new("setup.axis.deployment.9.group.location").unwrap(),
@@ -15960,15 +15981,39 @@ fn exact_v38_effective_contract_remains_compiled_replayable() {
     .unwrap();
     let (reopened, _) = load_session_store(&repo, &policy).unwrap();
     let id = cna_clock::entities::RuntimeUnitId::new("unit:it:8th-gaf-s-di-c-arty-regt").unwrap();
-    assert!(matches!(
-        &reopened
+    let strength = &reopened
+        .store()
+        .state()
+        .materialized_opening_unit(&id)
+        .unwrap()
+        .strength;
+    if version == 38 {
+        assert!(matches!(
+            strength,
+            cna_runtime::session_handoff::PromotedOpeningStrength::Unknown(_)
+        ));
+    } else {
+        assert_eq!(strength.counter_points(), Some(4));
+        let conditional =
+            cna_clock::entities::RuntimeUnitId::new("unit:it:30th-gaf-s-di-c-hq").unwrap();
+        let saved = reopened
             .store()
             .state()
-            .materialized_opening_unit(&id)
-            .unwrap()
-            .strength,
-        cna_runtime::session_handoff::PromotedOpeningStrength::Unknown(_)
-    ));
+            .materialized_opening_unit(&conditional)
+            .unwrap();
+        assert!(matches!(
+            &saved.strength,
+            cna_runtime::session_handoff::PromotedOpeningStrength::Unknown(_)
+        ));
+        assert_eq!(
+            reopened
+                .store()
+                .state()
+                .opening_conditional_defense_status("axis", &conditional)
+                .unwrap(),
+            None
+        );
+    }
     let before = capture_tree(&save).unwrap();
     for side in ["axis", "cw"] {
         let result = invoke_hotseat(
@@ -15978,9 +16023,9 @@ fn exact_v38_effective_contract_remains_compiled_replayable() {
             "source-hotseat-view",
             &viewer_side_arguments(side),
         );
-        assert_success(&result, "reopen exact v38");
+        assert_success(&result, "reopen exact historical contract");
         let view: Value = serde_json::from_slice(&result.stdout).unwrap();
-        assert_eq!(view["schema"], "cna-local-hotseat-view/v38");
+        assert_eq!(view["schema"], format!("cna-local-hotseat-view/v{version}"));
         assert_eq!(view["session_binding"]["store_version"], 1);
         assert_eq!(view["start_eligible"], false);
         assert_eq!(
@@ -16009,12 +16054,12 @@ fn effective_land_mode_rehashed_tamper_rejected_by_raw_policy() {
         (
             9112,
             "acde2009fcfd9c5ee2e24d2b79d516a63248bbe26084edc4903361fd407eb668",
-            "27d3a6e1b2d481b2edb6d809f5cf7c7631d9c8dfc4291f71e80a8b9ebf56dd7d",
+            "a763cc2a9360d8b421264307af3d034702ac32c0405b18eeb3abb6f622272d2a",
         ),
         (
             9184,
             "b5e285a3d4c30c9522dc1cba83be3b487fc59fc31f403166ae5729b37fd5bc42",
-            "886f20804d2a6c160a54a20fcda714038c73a6a113fd1332d51eb38869c561da",
+            "e25b996ec23fd0078f0ff4bed679a169d35c3ccb091af30933ef3422c3c620f9",
         ),
     ] {
         let mut raw = original.clone();
@@ -16077,11 +16122,19 @@ fn effective_land_mode_rehashed_tamper_rejected_by_raw_policy() {
             verify_setup_hotseat_contract(&invalid, &selection.scenario, &selection.mode).is_err()
         );
     }
+    let mut forged = original.clone();
+    let group =
+        &mut forged["setup_contract"]["opening_unit_materialization"]["conditional_normal_one"];
+    let moved = group["headquarters"].as_array_mut().unwrap().pop().unwrap();
+    group["engineers"].as_array_mut().unwrap().push(moved);
+    refresh_hotseat_contract_digest(&mut forged["setup_contract"]);
+    let rejected: SessionPolicy = serde_json::from_value(forged).unwrap();
+    assert!(SessionState::new(rejected).is_err());
     // Actual opening placements promote the reviewed refinements, never a
     // guessed HQ aggregate. Verify owner snapshots and a freshly loaded save.
     use cna_clock::entities::RuntimeUnitId;
     use cna_runtime::session_handoff::{
-        PromotedOpeningStrength, apply_setup_record, apply_setup_records,
+        ConditionalDefenseStatus, PromotedOpeningStrength, apply_setup_records,
     };
     let save = temp.path().join("reviewed-strength-save");
     assert_success(
@@ -16107,18 +16160,27 @@ fn effective_land_mode_rehashed_tamper_rejected_by_raw_policy() {
                 .is_none()
         );
     }
-    let axis = [(
-        token("setup.axis.deployment.9.group.location"),
-        token("C4321"),
-    )];
-    apply_setup_record(
+    let axis = [
+        (
+            token("setup.axis.deployment.9.group.location"),
+            token("C4321"),
+        ),
+        (
+            token("setup.axis.deployment.0.group.location"),
+            token("C4218"),
+        ),
+        (
+            token("setup.axis.deployment.0.supplemental-roster"),
+            token("C4218"),
+        ),
+    ];
+    apply_setup_records(
         &mut store,
         &policy,
         "reviewed-axis",
         0,
         token("axis"),
-        axis[0].0.clone(),
-        axis[0].1.clone(),
+        &axis,
     )
     .unwrap();
     let cw = [
@@ -16146,6 +16208,43 @@ fn effective_land_mode_rehashed_tamper_rejected_by_raw_policy() {
     )
     .unwrap();
     let (reopened, _) = load_session_store(&repo, &policy).unwrap();
+    for (uid, hq) in [
+        ("unit:it:30th-gaf-s-di-c-hq", true),
+        ("unit:it:201st-engineer-bn", false),
+    ] {
+        let uid = id(uid);
+        let saved = reopened
+            .store()
+            .state()
+            .materialized_opening_unit(&uid)
+            .unwrap();
+        assert!(if hq {
+            matches!(&saved.strength,PromotedOpeningStrength::ConditionalHeadquartersNormalOne(e) if e.printed_maximum_toe=="(1)")
+        } else {
+            matches!(&saved.strength,PromotedOpeningStrength::ConditionalEngineerNormalOne(e) if e.printed_maximum_toe=="(1)")
+        });
+        assert_eq!(saved.strength.counter_points(), None);
+        assert_eq!(
+            reopened
+                .store()
+                .state()
+                .opening_conditional_defense_status("axis", &uid)
+                .unwrap(),
+            Some(ConditionalDefenseStatus::NoAuthenticatedAttack)
+        );
+        assert!(
+            reopened
+                .store()
+                .state()
+                .opening_conditional_defense_status("cw", &uid)
+                .is_err()
+        );
+        assert_eq!(
+            Some(saved),
+            store.store().state().materialized_opening_unit(&uid)
+        );
+    }
+
     for (uid, points) in expected {
         let saved = reopened
             .store()
@@ -16178,7 +16277,7 @@ fn effective_land_mode_rehashed_tamper_rejected_by_raw_policy() {
         );
         assert_success(&out, "reopen reviewed owner view");
         let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(view["schema"], "cna-local-hotseat-view/v39");
+        assert_eq!(view["schema"], "cna-local-hotseat-view/v40");
         assert_eq!(
             validate_client_hotseat_view(root, &view.to_string(), side),
             view
@@ -16423,7 +16522,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
             store.store().state().materialized_opening_unit_count(),
             registry.units().len()
         );
-        let mut totals = [0, 0, 0, 0];
+        let mut totals = [0, 0, 0, 0, 0];
         for owner in ["axis", "cw"] {
             for row in contract["opening_unit_registry"]["by_side"][owner]
                 .as_array()
@@ -16445,6 +16544,8 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
                         PromotedOpeningStrength::HeadquartersOwnComponent(_) => 1,
                         PromotedOpeningStrength::Unknown(_) => 2,
                         PromotedOpeningStrength::HeadquartersOwnComponentNotApplicable(_) => 3,
+                        PromotedOpeningStrength::ConditionalHeadquartersNormalOne(_)
+                        | PromotedOpeningStrength::ConditionalEngineerNormalOne(_) => 4,
                     }] += 1;
                 }
             }
@@ -16452,9 +16553,9 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         assert_eq!(
             totals,
             if side == "axis" {
-                [166, 22, 23, 0]
+                [166, 22, 0, 0, 23]
             } else {
-                [217, 28, 23, 8]
+                [217, 28, 0, 8, 23]
             }
         );
 
@@ -17174,7 +17275,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         );
         assert_success(&out, "reopen complete modeled records");
         let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(view["schema"], "cna-local-hotseat-view/v39");
+        assert_eq!(view["schema"], "cna-local-hotseat-view/v40");
         assert!(out.stdout.len() < 256 * 1024);
         assert_eq!(
             validate_client_hotseat_view(root, &view.to_string(), side),
@@ -17242,7 +17343,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         assert_eq!(c["repair"]["confirmed"], true);
         assert_eq!(
             c["unresolved_toe"].as_array().unwrap().len(),
-            if side == "axis" { 23 } else { 8 }
+            if side == "axis" { 0 } else { 8 }
         );
         assert_eq!(
             c["actual_state"]["recorded_regular_supply_count"],
@@ -17258,13 +17359,13 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         );
         let summary = &view["own"]["opening_unit_registry"];
         let (total, counter, hq, unknown, explicit, holding, legacy) = if side == "axis" {
-            (211, 166, 22, 23, 5, 23, 2)
+            (211, 166, 22, 0, 5, 23, 2)
         } else {
             (65, 51, 6, 0, 5, 0, 0)
         };
         assert_eq!(
             *summary,
-            json!({"expected_units":total,"confirmed_units":total,"counter_strength":counter,"headquarters_own_component":hq,"unknown_strength":unknown,"headquarters_own_component_not_applicable":if side=="axis"{0}else{8},"headquarters_own_component_not_applicable_ids":if side=="axis"{json!([])}else{contract["opening_unit_materialization"]["headquarters_own_component_not_applicable"].clone()},"explicit_active_relations":explicit,"unresolved_active_relations":total-explicit,"holding_box_units":holding,"legacy_seed_overlap":legacy})
+            json!({"expected_units":total,"confirmed_units":total,"counter_strength":counter,"headquarters_own_component":hq,"unknown_strength":unknown,"conditional_normal_one":if side=="axis"{23}else{0},"conditional_headquarters_ids":if side=="axis"{contract["opening_unit_materialization"]["conditional_normal_one"]["headquarters"].clone()}else{json!([])},"conditional_engineer_ids":if side=="axis"{contract["opening_unit_materialization"]["conditional_normal_one"]["engineers"].clone()}else{json!([])},"headquarters_own_component_not_applicable":if side=="axis"{0}else{8},"headquarters_own_component_not_applicable_ids":if side=="axis"{json!([])}else{contract["opening_unit_materialization"]["headquarters_own_component_not_applicable"].clone()},"explicit_active_relations":explicit,"unresolved_active_relations":total-explicit,"holding_box_units":holding,"legacy_seed_overlap":legacy})
         );
         let org = &view["own"]["opening_organisation"];
         assert_eq!(org["confirmed"], true);
@@ -17419,10 +17520,11 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         registry.counter_strength_for_action(&id("unit:it:1st-ccnn-div-hq")),
         None
     );
-    let (_, unknown) = registry.get(&id("unit:it:201st-engineer-bn")).unwrap();
+    let (_, conditional) = registry.get(&id("unit:it:201st-engineer-bn")).unwrap();
     assert!(matches!(
-        unknown.strength,
-        PromotedOpeningStrength::Unknown(_)
+        &conditional.strength,
+        PromotedOpeningStrength::ConditionalEngineerNormalOne(e)
+            if e.printed_maximum_toe == "(1)" && e.current_toe_points.is_none()
     ));
     assert_eq!(
         registry.counter_strength_for_action(&id("unit:it:201st-engineer-bn")),

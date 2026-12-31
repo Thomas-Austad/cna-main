@@ -356,7 +356,9 @@ fn strength_and_max(s: &PromotedOpeningStrength) -> (Option<u64>, Option<u64>) {
         ),
         PromotedOpeningStrength::Unknown(e) => (None, e.printed_maximum_toe.as_u64()),
         PromotedOpeningStrength::HeadquartersOwnComponent(_)
-        | PromotedOpeningStrength::HeadquartersOwnComponentNotApplicable(_) => (None, None),
+        | PromotedOpeningStrength::HeadquartersOwnComponentNotApplicable(_)
+        | PromotedOpeningStrength::ConditionalHeadquartersNormalOne(_)
+        | PromotedOpeningStrength::ConditionalEngineerNormalOne(_) => (None, None),
     }
 }
 fn discretionary(req: &str) -> bool {

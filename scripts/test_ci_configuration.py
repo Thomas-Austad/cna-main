@@ -237,6 +237,13 @@ def test_P07_01_workflow_fetches_the_exact_historical_hotseat_producer() -> None
     assert content.index(reviewed_strength_fetch) < content.index(
         "Test source-bound setup contract producer"
     )
+    conditional_strength_fetch = (
+        "git fetch --no-tags --depth=1 origin a6f91435dda574faf2178f9b06e0ddbd4122a77f"
+    )
+    assert conditional_strength_fetch in content
+    assert content.index(conditional_strength_fetch) < content.index(
+        "Test source-bound setup contract producer"
+    )
 
 
 def test_P02_05_workflow_checks_the_locked_rust_clock_on_both_platforms() -> None:
