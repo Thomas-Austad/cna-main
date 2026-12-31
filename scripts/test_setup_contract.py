@@ -4106,3 +4106,36 @@ def test_opening_hq_na_actual_predecessor(tmp_path):
         tmp_path, "7d8d95ca9f0543369e258bdf6a2a7e68973898e2"
     )
     assert setup_contract._legacy_hotseat_before_opening_hq_na(current) == prior
+
+
+def test_effective_land_only_opening_matches_prior_and_conserves_eligible(tmp_path):
+    selection = setup_contract.HotseatSelection(
+        "scenario:grazianis-offensive", "land-only"
+    )
+    legacy, bundle = setup_contract._produce_hotseat_from_project(selection)
+    prior = _produce_hotseat_contract_from_commit(
+        tmp_path, "29722620da27e7ce790fa9acf60794df9cb0bc20"
+    )
+    assert legacy == prior
+    new = setup_contract._effective_land_only_opening(legacy, bundle, ROOT)
+    gate = new["opening_unit_materialization"]
+    assert gate["schema_version"] == 3
+    assert len(gate["land_only_aa"]["excluded_counters"]) == 9
+    assert sum(gate["land_only_aa"]["excluded_counters"].values()) == 47
+    assert len(gate["land_only_aa"]["removed_mixed_toe"]) == 7
+    assert sum(gate["land_only_aa"]["removed_mixed_toe"].values()) == 26
+    assert [
+        len(new["opening_unit_registry"]["by_side"][s]) for s in ("axis", "cw")
+    ] == [211, 65]
+    for side in ("axis", "cw"):
+        assert all(
+            r["unit_id"] not in gate["land_only_aa"]["excluded_counters"]
+            for r in new["opening_toe"]["by_side"][side]
+        )
+        assert sum(
+            p["distribution_points"]
+            for p in new["remaining_motorisation_distributions"]["by_side"][side]
+        ) == sum(
+            p["distribution_points"]
+            for p in legacy["remaining_motorisation_distributions"]["by_side"][side]
+        )

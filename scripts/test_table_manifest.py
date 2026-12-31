@@ -255,7 +255,7 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
         | opening_rail_terminal_cases
         | opening_axis_attachment_cases
         | materialization_cases
-        | {"3.5"}
+        | {"3.5", "32.81", "32.83"}
         | opening_direct_supply_cases
         | stage_weather_cases
         | organisation_cases
@@ -506,6 +506,24 @@ def test_rule_trace_register_links_table_sources_without_claiming_rule_implement
     assert hq_applicability["review_evidence"] == (
         "docs/evidence/P07-03-opening-hq-own-toe-applicability.md"
     )
+    for case in ("32.81", "32.83"):
+        row = by_case[case]
+        assert row["owner_or_issue"] == (
+            "P07-03 (#18/#19/#86/#88; Graziani Land-only opening AA eligibility and retained TOE only)"
+        )
+        assert row["code_path"] == (
+            "scripts/setup_contract.py::_effective_land_only_opening; runtime/src/source_setup_contract.rs; "
+            "runtime/src/session_handoff.rs; client/src/HotseatSideView.tsx"
+        )
+        assert row["tests"] == (
+            "scripts/test_setup_contract.py::test_effective_land_only_opening_matches_prior_and_conserves_eligible; "
+            "runtime/tests/source_bound_session.rs::compiled_opening_completion_all_modeled_records_and_source_blockers; "
+            "runtime/tests/source_bound_session.rs::effective_land_mode_rehashed_tamper_rejected_by_raw_policy"
+        )
+        assert (
+            row["review_evidence"]
+            == "docs/evidence/P07-03-land-only-opening-aa-mode.md"
+        )
     for case in opening_direct_supply_cases:
         row = by_case[case]
         assert row["owner_or_issue"] == (

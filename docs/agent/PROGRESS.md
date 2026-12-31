@@ -1,5 +1,13 @@
 # Progress checkpoint
 
+## Current checkpoint — 2026-12-31 (#18/#19/#86/#88 Land-only opening AA eligibility)
+
+- Baseline `29722620da27e7ce790fa9acf60794df9cb0bc20` passed [exact Windows/Ubuntu hosted CI](https://github.com/Thomas-Austad/cna-main/actions/runs/52872986942), including 54 source-bound tests, all nine repaired assertions and 59 source producer checks. Land-only source-mode projection now excludes nine standalone AA counters (47 assigned points) and 26 AA points from seven eligible Italian mixed counters, preserves the original transport pools and filters excluded placement and recipient records before materialization. New v38 effective roster: 211 Axis, 65 Commonwealth; historic v37 source and save path retained. [Evidence](../evidence/P07-03-land-only-opening-aa-mode.md).
+- Root actual full 276-counter 20-revision save/reopen and independent exact source census pass; live local HTTP bridge records and reopens Bardia 14 eligible counters at revision 1, prior actual v37 views and 42 saved files byte-identical. Exact whole source producer60, 50 runtime,99 repository,11 table/schedule,27 client/13 bridge, build, fmt/Clippy/Ruff, trace/source/rights/SPI all pass.
+- Compiled full 357.82 s, rehashed mode tamper 87.89 s, prior atomic 181.82 s, paired 1084.88 s, fixed group 241.90 s and nine historical regressions 675.29 s passed. Hosted exact-SHA CI pending.
+- Source rules §32.81 and §32.83 remain partial: only opening eligibility and retained strength, not future replacement/AA operation or capture. No first-turn Start, issue closure, or distribution.
+
+
 ## Current checkpoint — 2026-12-31 (#18/#19/#86/#88 v37 regression repair)
 
 - Exact prior `83a6fb235906b5a04dc0f4528d4eadd761329519` [hosted CI](https://github.com/Thomas-Austad/cna-main/actions/runs/52861485222) passed 45 source-bound tests on both platforms but failed nine older literal v36 assertions against the new v37 contract. Each now asserts the exact contract-specific view schema using the existing helper; exact v37 full completion and historical v36 expectations remain intact. No runtime or client behavior change.

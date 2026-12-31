@@ -5584,6 +5584,198 @@ def _derive_hotseat_contract(
     return body
 
 
+def _effective_land_only_opening(legacy, bundle, root):
+    """Derive the effective setup from the immutable verified v37 source contract."""
+    if (
+        legacy["selection"]
+        != {"scenario_id": "scenario:grazianis-offensive", "mode": "land-only"}
+        or "opening_unit_materialization" not in legacy
+    ):
+        return legacy
+    body = copy.deepcopy(legacy)
+    paths = (
+        "rules/95-abstract-logistics-and-air.md",
+        "rulings/R-114.md",
+        "data/tables/weapon-systems.json",
+    )
+    verified = [
+        _verified_bundle_bytes(bundle, root, path, "land-only opening AA")
+        for path in paths
+    ]
+    if (
+        not all(
+            k in verified[0][0].decode() for k in ("32.81", "32.82", "32.83", "32.84")
+        )
+        or "status: accepted" not in verified[1][0].decode()
+    ):
+        raise SetupContractError("land-only AA source authority differs")
+    weapons = {r["id"]: r for r in _strict_json_bytes(verified[2][0], paths[2])["rows"]}
+    removed = {}
+    mixed = {}
+    for side in SIDES:
+        base = body["opening_toe"]["by_side"][side]
+        codes = {r["unit_id"]: r["id_code"] for r in base}
+        for row in base:
+            code = row["id_code"]
+            if (side == "axis" and code in ("ss", "tt", "uu")) or (
+                side == "cw"
+                and row["weapon_system_points"]
+                and all(
+                    weapons[w["weapon_id"]]["class"] == "anti-air"
+                    for w in row["weapon_system_points"]
+                )
+            ):
+                if (
+                    not row["current_toe_points"]
+                    or sum(
+                        w["points"]
+                        for w in row["weapon_system_points"]
+                        if weapons[w["weapon_id"]]["class"] == "anti-air"
+                    )
+                    != row["current_toe_points"]
+                ):
+                    raise SetupContractError("standalone AA source strength differs")
+                removed[row["unit_id"]] = row["current_toe_points"]
+        for row in body["opening_toe_refinements"]["by_side"][side]:
+            code = codes[row["unit_id"]]
+            strip = [
+                w
+                for w in row["weapon_system_points"]
+                if weapons[w["weapon_id"]]["class"] == "anti-air"
+                and (
+                    side == "cw"
+                    or code == "pp"
+                    or (
+                        code == "kk"
+                        and w["weapon_id"]
+                        in ("weapon:it:heavy-75-46-mod-34", "weapon:it:i-heavy")
+                    )
+                )
+            ]
+            if code == "pp":
+                for component in row["component_limits"]:
+                    if component["role"] == "aa-toe":
+                        component["maximum"] = 0
+            if not strip:
+                continue
+            points = sum(w["points"] for w in strip)
+            mixed[row["unit_id"]] = points
+            row["current_toe_points"] -= points
+            row["weapon_system_points"] = [
+                w for w in row["weapon_system_points"] if w not in strip
+            ]
+            for component in row["component_limits"]:
+                if component["role"] == "aa-toe":
+                    component["current"] -= points
+                    # Effective cap is zero for every pp AA component (including empty).
+    if (
+        len(removed) != 9
+        or sum(removed.values()) != 47
+        or len(mixed) != 7
+        or sum(mixed.values()) != 26
+    ):
+        raise SetupContractError("land-only AA census differs")
+    removed_reqs = set()
+    for side in SIDES:
+        side_input = body["side_inputs"][side]
+        rejected = [r for r in side_input["requirements"] if r["unit_id"] in removed]
+        for row in rejected:
+            removed_reqs.add(row["id"])
+            index = int(row["source_pointer"].rsplit("/", 1)[1])
+            side_input["coverage"]["uninterpreted_row_indexes"].append(index)
+        if rejected:
+            side_input["requirements"] = [
+                r for r in side_input["requirements"] if r not in rejected
+            ]
+            side_input["coverage"]["uninterpreted_row_indexes"].sort()
+            side_input["coverage"]["supported_requirement_count"] -= len(rejected)
+            body["coverage"]["by_side"][side]["supported_rows"] -= len(rejected)
+            body["coverage"]["by_side"][side]["uninterpreted_rows"] += len(rejected)
+            side_input.pop("contract_sha256")
+            side_input["contract_sha256"] = content_bundle._sha256(
+                content_bundle._canonical_json(side_input)
+            )
+        for group in body["fixed_groups"]["by_side"][side]:
+            group["unit_ids"] = [uid for uid in group["unit_ids"] if uid not in removed]
+            if "oa_members" in group:
+                group["oa_members"] = [
+                    r for r in group["oa_members"] if r["unit_id"] not in removed
+                ]
+    pool = body["cw_free_placements"]
+    removed_reqs.update(
+        r["id"] for r in pool["requirements"] if r["unit_id"] in removed
+    )
+    pool["requirements"] = [
+        r for r in pool["requirements"] if r["unit_id"] not in removed
+    ]
+    for side in SIDES:
+        before = body["opening_toe"]["by_side"][side]
+        for field in (
+            "opening_toe",
+            "opening_toe_refinements",
+            "opening_unit_registry",
+            "opening_capabilities",
+        ):
+            body[field]["by_side"][side] = [
+                r for r in body[field]["by_side"][side] if r["unit_id"] not in removed
+            ]
+        for pool in (
+            "opening_motorisation_distributions",
+            "remaining_motorisation_distributions",
+        ):
+            for row in body[pool]["by_side"][side]:
+                row["recipients"] = [
+                    r for r in row["recipients"] if r["unit_id"] not in removed
+                ]
+        org = body["opening_organisation"]["by_side"][side]
+        org["rows"] = [r for r in org["rows"] if r["unit_id"] not in removed]
+        org["prerequisites"] = [
+            v for v in org["prerequisites"] if v not in removed_reqs
+        ]
+        completion = body["opening_completion"]["by_side"][side]
+        completion["counter_count"] = len(body["opening_toe"]["by_side"][side])
+        for row in completion["deployment_rows"]:
+            reqs = row["requirements"]
+            row["counter_count"] -= sum(
+                r["unit_id"] in removed and r["requirement_id"] in reqs for r in before
+            )
+            row["requirements"] = [req for req in reqs if req not in removed_reqs]
+        # Re-evaluate printed allowance versus effective retained weapon points.
+        refinements = {
+            r["unit_id"]: r for r in body["opening_toe_refinements"]["by_side"][side]
+        }
+        for row in body["opening_capabilities"]["by_side"][side]:
+            if row["unit_id"] in mixed:
+                e = refinements[row["unit_id"]]
+                raw = str(row["printed_cpa"])
+                row["weapon_cpa_disagrees"] = not (
+                    raw.endswith("*")
+                    or row["base_cpa"] == 0
+                    or all(
+                        weapons[w["weapon_id"]]["cpa"] == row["base_cpa"]
+                        for w in e["weapon_system_points"]
+                    )
+                )
+    gate = body["opening_unit_materialization"]
+    gate["schema_version"] = 3
+    gate["land_only_aa"] = {
+        "excluded_counters": removed,
+        "removed_mixed_toe": mixed,
+        "sources": [
+            {"path": p, "sha256": v[1]["sha256"]} for p, v in zip(paths, verified)
+        ],
+    }
+    gate["source_pool_sha256"] = {
+        field: content_bundle._sha256(content_bundle._canonical_json(body[field]))
+        for field in gate["source_pool_sha256"]
+    }
+    body.pop("contract_sha256")
+    body["contract_sha256"] = content_bundle._sha256(
+        content_bundle._canonical_json(body)
+    )
+    return body
+
+
 def _derive_opening_hq_na(bundle, root, body):
     """Source dash is non-applicability, not zero or an unknown TOE."""
     paths = (
@@ -7224,6 +7416,11 @@ def verify_hotseat_contract(
 ) -> str:
     """Recompute both sides, groups, bundle pins, and digest from source."""
     expected = _derive_hotseat_contract(selection, **source_inputs)
+    effective = _effective_land_only_opening(
+        expected, source_inputs["bundle_manifest"], source_inputs.get("root", ROOT)
+    )
+    if contract == effective:
+        return effective["contract_sha256"]
     if contract == expected:
         return expected["contract_sha256"]
     before_hq_na = _legacy_hotseat_before_opening_hq_na(expected)
@@ -11405,6 +11602,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     _hotseat_selection_args(produce_hotseat)
     produce_hotseat.add_argument("--out", required=True, type=Path)
+    produce_hotseat.add_argument(
+        "--historical-v37",
+        action="store_true",
+        help="derive the previous fenced contract for save compatibility tests",
+    )
     verify_hotseat = subparsers.add_parser(
         "verify-hotseat",
         help="recompute and verify both sides for one scenario and mode",
@@ -11423,6 +11625,8 @@ def main(argv: list[str] | None = None) -> int:
             selection = _hotseat_selection_from_args(args)
             if args.command == "produce-hotseat":
                 contract, _bundle = _produce_hotseat_from_project(selection)
+                if not args.historical_v37:
+                    contract = _effective_land_only_opening(contract, _bundle, ROOT)
                 _write_contract(args.out, contract, ROOT)
                 print(
                     f"Produced schema v{HOTSEAT_CONTRACT_SCHEMA_VERSION} partial two-side setup contract; "
@@ -11437,6 +11641,7 @@ def main(argv: list[str] | None = None) -> int:
             contract_path = args.contract.expanduser()
             submitted = _read_json(contract_path, "hotseat setup contract")
             computed, bundle = _produce_hotseat_from_project(selection)
+            effective = _effective_land_only_opening(computed, bundle, ROOT)
             verified = computed
             before_refinements = _legacy_hotseat_before_toe_refinements(computed)
             before_toe = _legacy_hotseat_before_opening_toe(before_refinements)
@@ -11469,7 +11674,9 @@ def main(argv: list[str] | None = None) -> int:
                 _legacy_hotseat_before_opening_unit_materialization(computed)
             )
             before_hq_na = _legacy_hotseat_before_opening_hq_na(computed)
-            if submitted == before_hq_na:
+            if submitted == effective:
+                verified = effective
+            elif submitted == before_hq_na:
                 verified = before_hq_na
             elif submitted == before_materialization:
                 verified = before_materialization

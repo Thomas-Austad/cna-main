@@ -61,6 +61,9 @@ jobs:
       - name: Fetch exact pre-HQ-own-strength applicability producer for compatibility
         run: git fetch --no-tags --depth=1 origin 7d8d95ca9f0543369e258bdf6a2a7e68973898e2
 
+      - name: Fetch exact pre-Land-only AA mode producer for compatibility
+        run: git fetch --no-tags --depth=1 origin 29722620da27e7ce790fa9acf60794df9cb0bc20
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

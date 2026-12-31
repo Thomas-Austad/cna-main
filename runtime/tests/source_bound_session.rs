@@ -9530,6 +9530,7 @@ fn assert_hotseat_side_view(
             | "cna-local-hotseat-view/v35"
             | "cna-local-hotseat-view/v36"
             | "cna-local-hotseat-view/v37"
+            | "cna-local-hotseat-view/v38"
     ) {
         expected_own_keys.insert("fixed_units".to_owned());
     }
@@ -9739,6 +9740,7 @@ fn assert_hotseat_side_view(
                 | "cna-local-hotseat-view/v35"
                 | "cna-local-hotseat-view/v36"
                 | "cna-local-hotseat-view/v37"
+                | "cna-local-hotseat-view/v38"
         ) {
             visible_keys.insert("location_kind".to_owned());
             assert_eq!(visible["location_kind"], group["location"]["kind"]);
@@ -10309,6 +10311,14 @@ fn produce_public_hotseat(
     output: &Path,
     required_scenario: Option<&str>,
 ) -> HotseatSelection {
+    produce_public_hotseat_version(root, output, required_scenario, false)
+}
+fn produce_public_hotseat_version(
+    root: &Path,
+    output: &Path,
+    required_scenario: Option<&str>,
+    effective: bool,
+) -> HotseatSelection {
     let catalog: Value = serde_json::from_slice(
         &fs::read(root.join("docs/data/scenario-manifest.json")).expect("read scenario catalog"),
     )
@@ -10331,12 +10341,17 @@ fn produce_public_hotseat(
         }) {
             continue;
         }
-        let command = Command::new(&interpreter)
+        let mut command = Command::new(&interpreter);
+        command
             .current_dir(root.join("vendor/cna"))
             .env_remove("PYTHONPATH")
             .env_remove("PYTHONHOME")
             .arg(&verifier)
-            .arg("produce-hotseat")
+            .arg("produce-hotseat");
+        if !effective {
+            command.arg("--historical-v37");
+        }
+        let command = command
             .arg("--scenario")
             .arg(scenario_id)
             .arg("--mode")
@@ -10517,6 +10532,7 @@ fn produce_first_public_inherited_hotseat(
             .env_remove("PYTHONHOME")
             .arg(&verifier)
             .arg("produce-hotseat")
+            .arg("--historical-v37")
             .arg("--scenario")
             .arg(scenario_id)
             .arg("--mode")
@@ -10611,6 +10627,7 @@ fn produce_first_public_hotseat_group(root: &Path, output_dir: &Path) -> Hotseat
             .env_remove("PYTHONHOME")
             .arg(&verifier)
             .arg("produce-hotseat")
+            .arg("--historical-v37")
             .arg("--scenario")
             .arg(scenario_id)
             .arg("--mode")
@@ -15876,17 +15893,54 @@ fn exact_pre_opening_completion_producer_remains_compiled_replayable() {
 }
 
 #[test]
+fn effective_land_mode_rehashed_tamper_rejected_by_raw_policy() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let temp = TestDirectory::new();
+    let path = temp.path().join("land-mode.json");
+    let selection =
+        produce_public_hotseat_version(root, &path, Some("scenario:grazianis-offensive"), true);
+    let verified =
+        verify_setup_hotseat_contract(&path, &selection.scenario, &selection.mode).unwrap();
+    let policy = SessionPolicy::from_verified_setup_hotseat(&verified).unwrap();
+    for (field, unit, claimed) in [
+        ("excluded_counters", "unit:it:benina-aa-battery", 0),
+        ("removed_mixed_toe", "unit:it:201st-artillery-regt", 0),
+    ] {
+        let mut raw = serde_json::to_value(&policy).unwrap();
+        raw["setup_contract"]["opening_unit_materialization"]["land_only_aa"][field][unit] =
+            json!(claimed);
+        refresh_hotseat_contract_digest(&mut raw["setup_contract"]);
+        let rejected: SessionPolicy = serde_json::from_value(raw.clone()).unwrap();
+        assert!(SessionState::new(rejected).is_err());
+        let invalid = temp.path().join(format!("{field}.json"));
+        fs::write(
+            &invalid,
+            serde_json::to_vec(&raw["setup_contract"]).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            verify_setup_hotseat_contract(&invalid, &selection.scenario, &selection.mode).is_err()
+        );
+    }
+}
+
+#[test]
 fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
     use cna_runtime::session_handoff::{apply_setup_record, apply_setup_records, apply_start};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let temp = TestDirectory::new();
     let path = temp.path().join("completion.json");
-    let selection = produce_public_hotseat(root, &path, Some("scenario:grazianis-offensive"));
+    let selection =
+        produce_public_hotseat_version(root, &path, Some("scenario:grazianis-offensive"), true);
     let contract: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let verified =
         verify_setup_hotseat_contract(&path, &selection.scenario, &selection.mode).unwrap();
     let policy = SessionPolicy::from_verified_setup_hotseat(&verified).unwrap();
-    assert_eq!(policy.requirements().len(), 117);
+    assert_eq!(policy.requirements().len(), 113);
+    let excluded = contract["opening_unit_materialization"]["land_only_aa"]["excluded_counters"]
+        .as_object()
+        .unwrap();
+    assert_eq!(excluded.len(), 9);
     let save = temp.path().join("all-modeled-save");
     assert_success(
         &invoke_hotseat(&save, &path, &selection, "source-hotseat-init", &[]),
@@ -15896,6 +15950,25 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
     let (mut store, _) = load_session_store(&repo, &policy).unwrap();
     let token = |s: &str| SessionToken::new(s).unwrap();
     let mut version = 0;
+    let unchanged = capture_tree(&save).unwrap();
+    for (side, id, loc) in [
+        ("axis", "setup.axis.deployment.19.unit.0.location", "A4829"),
+        ("cw", "setup.cw.deployment.14.unit.3.free-location", "D0101"),
+    ] {
+        assert!(
+            apply_setup_record(
+                &mut store,
+                &policy,
+                "excluded",
+                0,
+                token(side),
+                token(id),
+                token(loc)
+            )
+            .is_err()
+        );
+        assert_eq!(capture_tree(&save).unwrap(), unchanged);
+    }
     use cna_clock::entities::{HexId, LocationNode, RuntimeUnitId, UnitLocation};
     use cna_runtime::session_handoff::{
         OpeningPaperAssignment, OpeningPhysicalBasis, PromotedOpeningActiveParent,
@@ -16075,7 +16148,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
             .unwrap();
         assert_eq!(
             registry.units().len(),
-            if side == "axis" { 217 } else { 285 }
+            if side == "axis" { 211 } else { 276 }
         );
         assert_eq!(
             store.store().state().materialized_opening_unit_count(),
@@ -16110,9 +16183,9 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         assert_eq!(
             totals,
             if side == "axis" {
-                [169, 22, 26, 0]
+                [163, 22, 26, 0]
             } else {
-                [222, 27, 28, 8]
+                [213, 27, 28, 8]
             }
         );
 
@@ -16182,6 +16255,31 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
                     r["points"].as_u64().unwrap()
                 ),
             ));
+        }
+        if side == "axis" {
+            let mut bad = motors.clone();
+            let row = bad
+                .iter_mut()
+                .find(|(id, _)| id == "setup.axis.deployment.9.motorisation-distribution")
+                .unwrap();
+            row.1.push_str("-0"); // old roster had one additional AA recipient
+            let invalid = bad
+                .iter()
+                .map(|(id, value)| (token(id), token(value)))
+                .collect::<Vec<_>>();
+            let before = capture_tree(&save).unwrap();
+            assert!(
+                apply_setup_records(
+                    &mut store,
+                    &policy,
+                    "excluded-motor-recipient",
+                    version,
+                    token(side),
+                    &invalid
+                )
+                .is_err()
+            );
+            assert_eq!(capture_tree(&save).unwrap(), before);
         }
         batch(&mut store, &mut version, motors);
         // Supply choices are applied individually because each promotion alters occupancy.
@@ -16451,7 +16549,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
             .values()
             .map(|r| r.confirmed_counters)
             .sum::<u32>(),
-        194
+        188
     );
     assert_eq!(
         cw_stacks
@@ -16459,7 +16557,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
             .values()
             .map(|r| r.confirmed_counters)
             .sum::<u32>(),
-        68
+        65
     );
     for stacks in [&axis_stacks, &cw_stacks] {
         for r in stacks.occupied.values() {
@@ -16771,7 +16869,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         );
         assert_success(&out, "reopen complete modeled records");
         let view: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(view["schema"], "cna-local-hotseat-view/v37");
+        assert_eq!(view["schema"], "cna-local-hotseat-view/v38");
         assert!(out.stdout.len() < 256 * 1024);
         assert_eq!(
             validate_client_hotseat_view(root, &view.to_string(), side),
@@ -16819,7 +16917,7 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
             assert_eq!(capture_tree(&save).unwrap(), before);
         }
         let capabilities = view["own"]["opening_capabilities"].as_array().unwrap();
-        assert_eq!(capabilities.len(), if side == "axis" { 217 } else { 68 });
+        assert_eq!(capabilities.len(), if side == "axis" { 211 } else { 65 });
         assert!(capabilities.iter().all(|r| r.is_array()));
         let mut forged = view.clone();
         forged["own"]["opening_capabilities"][0][1] = json!(999);
@@ -16851,13 +16949,13 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         );
         assert_eq!(
             c["actual_state"]["authoritative_unit_count"],
-            if side == "axis" { 217 } else { 68 }
+            if side == "axis" { 211 } else { 65 }
         );
         let summary = &view["own"]["opening_unit_registry"];
         let (total, counter, hq, unknown, explicit, holding, legacy) = if side == "axis" {
-            (217, 169, 22, 26, 5, 23, 2)
+            (211, 163, 22, 26, 5, 23, 2)
         } else {
-            (68, 53, 5, 2, 5, 0, 0)
+            (65, 50, 5, 2, 5, 0, 0)
         };
         assert_eq!(
             *summary,
@@ -16904,7 +17002,21 @@ fn compiled_opening_completion_all_modeled_records_and_source_blockers() {
         .unwrap()
         .unwrap();
     let id = |s: &str| RuntimeUnitId::new(s).unwrap();
-    assert_eq!(registry.units().len(), 285);
+    assert_eq!(registry.units().len(), 276);
+    for uid in excluded.keys() {
+        assert!(registry.get(&id(uid)).is_none());
+    }
+    for (uid, points) in [
+        ("unit:it:201st-artillery-regt", 9),
+        ("unit:it:202nd-artillery-regt", 9),
+        ("unit:it:204th-artillery-regt", 9),
+        ("unit:it:2nd-tobruk-cd-arty-group", 6),
+        ("unit:it:3rd-tobruk-cd-arty-group", 4),
+        ("unit:it:4th-tobruk-cd-arty-group", 6),
+        ("unit:it:5th-tobruk-cd-arty-group", 6),
+    ] {
+        assert_eq!(registry.counter_strength_for_action(&id(uid)), Some(points));
+    }
     let (tank, meta) = registry.get(&id("unit:it:im-tank-bn")).unwrap();
     assert_eq!(tank.side().as_str(), "axis");
     assert!(

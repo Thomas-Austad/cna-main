@@ -1091,10 +1091,27 @@ pub(crate) fn valid_retained_hq_members(
     location: &str,
     unit_ids: &[String],
     members: &serde_json::Value,
+    effective: bool,
 ) -> bool {
     const EXPECTED: &str = r#"{"setup.axis.deployment.4.group.location":{"location":"C3919","side":"axis","members":[{"unit_id":"unit:it:aresca-1st-regt-hq","assigned_parent":"unit:it:libyan-tank-command-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/4/units/1"}},{"unit_id":"unit:it:xxil-tank-bn","assigned_parent":"unit:it:aresca-1st-regt-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/4/units/2"}}]},"setup.cw.deployment.8.group.location":{"location":"D3612","side":"cw","members":[{"unit_id":"unit:cw:7th-armored-div-hq","assigned_parent":null,"oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/0/units/0"}},{"unit_id":"unit:cw:4th-armored-bde-hq","assigned_parent":"unit:cw:7th-armored-div-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/0/units/1"}},{"unit_id":"unit:cw:6-rtr","assigned_parent":"unit:cw:4th-armored-bde-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/0/units/2"}},{"unit_id":"unit:cw:7-hus","assigned_parent":"unit:cw:4th-armored-bde-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/0/units/3"}},{"unit_id":"unit:cw:7th-armored-bde-hq","assigned_parent":"unit:cw:7th-armored-div-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/0/units/4"}},{"unit_id":"unit:cw:8-hus","assigned_parent":"unit:cw:7th-armored-bde-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/0/units/6"}},{"unit_id":"unit:cw:7-spt-hq","assigned_parent":"unit:cw:7th-armored-div-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/0/units/7"}}]},"setup.cw.deployment.9.group.location":{"location":"D3615","side":"cw","members":[{"unit_id":"unit:cw:4-in-hq","assigned_parent":null,"oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/0"}},{"unit_id":"unit:cw:5-in-hq","assigned_parent":"unit:cw:4-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/1"}},{"unit_id":"unit:cw:1-rfslr","assigned_parent":"unit:cw:5-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/2"}},{"unit_id":"unit:cw:3-1-pjb","assigned_parent":"unit:cw:5-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/3"}},{"unit_id":"unit:cw:4-6-rajrf","assigned_parent":"unit:cw:5-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/4"}},{"unit_id":"unit:cw:11-in-hq","assigned_parent":"unit:cw:4-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/9"}},{"unit_id":"unit:cw:2-cmrn","assigned_parent":"unit:cw:11-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/10"}},{"unit_id":"unit:cw:1-6-rajrf","assigned_parent":"unit:cw:11-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/11"}},{"unit_id":"unit:cw:4-7-rajpt","assigned_parent":"unit:cw:11-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/12"}},{"unit_id":"unit:cw:1-cih","assigned_parent":"unit:cw:4-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/13"}},{"unit_id":"unit:cw:25-fld","assigned_parent":"unit:cw:4-in-hq","oa_source":{"path":"data/oa/cw.json","sha256":"456fce8a1e2917cb3ad2488ba8cde5f5f418a8bd08190fdf0e25c70202fdebe2","pointer":"/formations/1/units/15"}}]},"setup.axis.deployment.9.group.location":{"location":"C4321","side":"axis","members":[{"unit_id":"unit:it:trivioli-2nd-regt-hq","assigned_parent":"unit:it:libyan-tank-command-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/4/units/6"}},{"unit_id":"unit:it:xxl-tank-bn","assigned_parent":"unit:it:trivioli-2nd-regt-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/4/units/8"}},{"unit_id":"unit:it:lxl-tank-bn","assigned_parent":"unit:it:trivioli-2nd-regt-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/4/units/9"}},{"unit_id":"unit:it:lxil-tank-bn","assigned_parent":"unit:it:trivioli-2nd-regt-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/4/units/10"}},{"unit_id":"unit:it:30th-gaf-s-di-c-hq","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/21/units/0"}},{"unit_id":"unit:it:i-30-gaf-s-di-c-bn","assigned_parent":"unit:it:30th-gaf-s-di-c-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/21/units/1"}},{"unit_id":"unit:it:ii-30-gaf-s-di-c-bn","assigned_parent":"unit:it:30th-gaf-s-di-c-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/21/units/2"}},{"unit_id":"unit:it:iii-30-gaf-s-di-c-bn","assigned_parent":"unit:it:30th-gaf-s-di-c-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/21/units/3"}},{"unit_id":"unit:it:vec-machinegun-bn","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/21/units/4"}},{"unit_id":"unit:it:30-gaf-antitank-bn","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/21/units/5"}},{"unit_id":"unit:it:8th-gaf-s-di-c-arty-regt","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/21/units/6"}},{"unit_id":"unit:it:9th-gaf-s-di-c-arty-regt","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/21/units/7"}},{"unit_id":"unit:it:10th-gaf-s-di-c-arty-regt","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/21/units/8"}},{"unit_id":"unit:it:v-coastal-defense-arty-group","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/21/units/9"}},{"unit_id":"unit:it:xvii-anti-air-group","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/21/units/10"}}]},"setup.axis.deployment.10.group.location":{"location":"C4807","side":"axis","members":[{"unit_id":"unit:it:libyan-tank-command-hq","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/4/units/0"}},{"unit_id":"unit:it:31st-gaf-s-di-c-hq","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/0"}},{"unit_id":"unit:it:i-31-gaf-s-di-c-bn","assigned_parent":"unit:it:31st-gaf-s-di-c-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/1"}},{"unit_id":"unit:it:ii-31-gaf-s-di-c-bn","assigned_parent":"unit:it:31st-gaf-s-di-c-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/2"}},{"unit_id":"unit:it:iii-31-gaf-s-di-c-bn","assigned_parent":"unit:it:31st-gaf-s-di-c-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/3"}},{"unit_id":"unit:it:32nd-gaf-s-di-c-hq","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/4"}},{"unit_id":"unit:it:i-32-gaf-s-di-c-bn","assigned_parent":"unit:it:32nd-gaf-s-di-c-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/5"}},{"unit_id":"unit:it:ii-32-gaf-s-di-c-bn","assigned_parent":"unit:it:32nd-gaf-s-di-c-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/6"}},{"unit_id":"unit:it:iii-32-gaf-s-di-c-bn","assigned_parent":"unit:it:32nd-gaf-s-di-c-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/7"}},{"unit_id":"unit:it:marine-regimental-hq","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/8"}},{"unit_id":"unit:it:1st-marine-bn","assigned_parent":"unit:it:marine-regimental-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/9"}},{"unit_id":"unit:it:2nd-marine-bn","assigned_parent":"unit:it:marine-regimental-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/10"}},{"unit_id":"unit:it:3rd-marine-bn","assigned_parent":"unit:it:marine-regimental-hq","oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/11"}},{"unit_id":"unit:it:xxxi-libyan-coast-def-bn","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/12"}},{"unit_id":"unit:it:5th-artiglieri-regt","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/13"}},{"unit_id":"unit:it:6th-artiglieri-regt","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/14"}},{"unit_id":"unit:it:7th-artiglieri-regt","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/15"}},{"unit_id":"unit:it:1st-tobruk-cd-arty-group","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/16"}},{"unit_id":"unit:it:2nd-tobruk-cd-arty-group","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/17"}},{"unit_id":"unit:it:3rd-tobruk-cd-arty-group","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/18"}},{"unit_id":"unit:it:4th-tobruk-cd-arty-group","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/19"}},{"unit_id":"unit:it:5th-tobruk-cd-arty-group","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/20"}},{"unit_id":"unit:it:tobruk-light-aa-bn","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/20/units/21"}}]},"setup.axis.deployment.20.group.location":{"location":"A4130","side":"axis","members":[{"unit_id":"unit:it:soluch-garrison-at-coy","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/24/units/5"}},{"unit_id":"unit:it:soluch-garrison-arty-regt","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/24/units/6"}},{"unit_id":"unit:it:x-corps-artillery-regt","assigned_parent":null,"oa_source":{"path":"data/oa/it.json","sha256":"04c0d7ed85c90c60f47b009669d277218079fc1dd847621887d8c70a34ff080c","pointer":"/formations/28/units/21"}}]}}"#;
-    let expected: serde_json::Value =
+    let mut expected: serde_json::Value =
         serde_json::from_str(EXPECTED).expect("static retained OA roster");
+    if effective {
+        for id in [
+            "setup.axis.deployment.9.group.location",
+            "setup.axis.deployment.10.group.location",
+        ] {
+            expected[id]["members"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|row| {
+                    !matches!(
+                        row["unit_id"].as_str(),
+                        Some("unit:it:xvii-anti-air-group" | "unit:it:tobruk-light-aa-bn")
+                    )
+                });
+        }
+    }
     let Some(entry) = expected.get(id) else {
         return false;
     };
@@ -1486,6 +1503,23 @@ pub(crate) fn valid_axis_free_placements(document: &Value, scenario: &str, mode:
     }
 }
 
+pub(crate) fn effective_land_mode(document: &Value) -> bool {
+    document["opening_unit_materialization"]["schema_version"] == 3
+}
+
+fn valid_effective_land_mode(document: &Value) -> bool {
+    if !effective_land_mode(document) {
+        return false;
+    }
+    let mut body = document.clone();
+    let Some(fields) = body.as_object_mut() else {
+        return false;
+    };
+    fields.remove("contract_sha256");
+    canonical_state_hash(&body).ok().as_deref()
+        == Some("sha256:580fc707417868896dde6c8ddd7207bfd1e1343a72b62a97eea2d8c94ea79bc0")
+}
+
 pub(crate) fn valid_cw_free_placements(document: &Value, scenario: &str, mode: &str) -> bool {
     match document.get("cw_free_placements") {
         None => true,
@@ -1493,10 +1527,15 @@ pub(crate) fn valid_cw_free_placements(document: &Value, scenario: &str, mode: &
             scenario == "scenario:grazianis-offensive"
                 && mode == "land-only"
                 && document.get("axis_free_placements").is_some()
-                && canonical_state_hash(pool).ok().as_deref()
+                && (canonical_state_hash(pool).ok().as_deref()
                     == Some(
                         "sha256:db908406bd6870fcd95264be2e94a3d81b8eeaa4dcd357a3e25ac8a499f3d363",
                     )
+                    || (effective_land_mode(document)
+                        && canonical_state_hash(pool).ok().as_deref()
+                            == Some(
+                                "sha256:8da160c08dae39eed78307365e05cd5008da73b02843cffd4f9c6ba58e5eb8b4",
+                            )))
         }
     }
 }
@@ -1650,16 +1689,35 @@ pub(crate) fn valid_opening_toe(document: &Value, scenario: &str, mode: &str) ->
             scenario == "scenario:grazianis-offensive"
                 && mode == "land-only"
                 && document.get("supplemental_fixed_rosters").is_some()
-                && canonical_state_hash(pool).ok().as_deref()
+                && (canonical_state_hash(pool).ok().as_deref()
                     == Some(
                         "sha256:bf97f4fd76c38c7f54145a1ccda1724d16656f2cd21a230add1f3382135c6cbd",
                     )
+                    || (effective_land_mode(document)
+                        && canonical_state_hash(pool).ok().as_deref()
+                            == Some(
+                                "sha256:27b0fcf06756fb0a98d2124b9aa8bc3f0990f9d6efea9ca0f00515800f0f569c",
+                            )))
                 && serde_json::from_value::<OpeningToePool>(pool.clone()).is_ok_and(|p| {
                     p.schema_version == 1
                         && p.kind == "source-verified-opening-toe-by-placement"
                         && p.by_side.len() == 2
-                        && p.by_side.get("axis").is_some_and(|v| v.len() == 217)
-                        && p.by_side.get("cw").is_some_and(|v| v.len() == 68)
+                        && p.by_side.get("axis").is_some_and(|v| {
+                            v.len()
+                                == if effective_land_mode(document) {
+                                    211
+                                } else {
+                                    217
+                                }
+                        })
+                        && p.by_side.get("cw").is_some_and(|v| {
+                            v.len()
+                                == if effective_land_mode(document) {
+                                    65
+                                } else {
+                                    68
+                                }
+                        })
                         && p.sources.len() == 7
                         && p.sources
                             .iter()
@@ -1787,7 +1845,7 @@ pub(crate) fn valid_opening_unit_materialization(
         let mut current=legacy.clone();
         current["schema_version"]=serde_json::json!(2);
         current["headquarters_own_component_not_applicable"]=serde_json::json!(["unit:cw:11-in-hq","unit:cw:2-nz-hq","unit:cw:4-in-hq","unit:cw:4-nz-hq","unit:cw:5-in-hq","unit:cw:6-aus-hq","unit:cw:7-spt-hq","unit:cw:selby-force-the-matruh-garrison"]);
-        *pool==legacy || *pool==current
+        *pool==legacy || *pool==current || valid_effective_land_mode(document)
     })
 }
 pub(crate) fn valid_opening_fleet(document: &Value, scenario: &str, mode: &str) -> bool {
@@ -1804,8 +1862,7 @@ pub(crate) fn valid_opening_capabilities(document: &Value, scenario: &str, mode:
         scenario == "scenario:grazianis-offensive"
             && mode == "land-only"
             && document.get("opening_logistics").is_some()
-            && canonical_state_hash(pool).ok().as_deref()
-                == Some("sha256:e9e65fb030d39452f398f47d3ef11f3b21fecb9844eaf2df84fa670903fe2ef1")
+            && (canonical_state_hash(pool).ok().as_deref()==Some("sha256:e9e65fb030d39452f398f47d3ef11f3b21fecb9844eaf2df84fa670903fe2ef1") || (effective_land_mode(document) && canonical_state_hash(pool).ok().as_deref()==Some("sha256:00b7b20834233d2b047da10ed3e27002567235cfed9726c7b43609a1d24a31f2")))
     })
 }
 
@@ -1824,8 +1881,7 @@ pub(crate) fn valid_opening_organisation(document: &Value, scenario: &str, mode:
         scenario == "scenario:grazianis-offensive"
             && mode == "land-only"
             && document.get("opening_unit_registry").is_some()
-            && canonical_state_hash(pool).ok().as_deref()
-                == Some("sha256:9a402323fc55fbefe7cd75e3626ef9442d1f6f5cb148aa700634df2846a18c0a")
+            && (canonical_state_hash(pool).ok().as_deref()==Some("sha256:9a402323fc55fbefe7cd75e3626ef9442d1f6f5cb148aa700634df2846a18c0a") || (effective_land_mode(document) && canonical_state_hash(pool).ok().as_deref()==Some("sha256:8ab86c861253e53d175d008a8a8ff4cc9e7404a8a7d712a15af5903e2b398b46")))
             && ["axis", "cw"].iter().all(|side| {
                 serde_json::from_value::<Vec<OpeningOrganisationRow>>(
                     pool["by_side"][*side]["rows"].clone(),
@@ -1840,8 +1896,7 @@ pub(crate) fn valid_opening_unit_registry(document: &Value, scenario: &str, mode
         scenario == "scenario:grazianis-offensive"
             && mode == "land-only"
             && document.get("opening_completion").is_some()
-            && canonical_state_hash(pool).ok().as_deref()
-                == Some("sha256:8c65607ea80071c254fbe8bf0cea23ba44b796f2295542d148a679d2a09a0e90")
+            && (canonical_state_hash(pool).ok().as_deref()==Some("sha256:8c65607ea80071c254fbe8bf0cea23ba44b796f2295542d148a679d2a09a0e90") || (effective_land_mode(document) && canonical_state_hash(pool).ok().as_deref()==Some("sha256:1b01f94c8287838da05b0c529d04a0b3f63d8eb69e2992c320d45639bb98797a")))
             && ["axis", "cw"].iter().all(|side| {
                 serde_json::from_value::<Vec<OpeningUnitRosterRow>>(pool["by_side"][*side].clone())
                     .is_ok()
@@ -1854,8 +1909,7 @@ pub(crate) fn valid_opening_completion(document: &Value, scenario: &str, mode: &
         scenario == "scenario:grazianis-offensive"
             && mode == "land-only"
             && document.get("unattached_motorisation_pools").is_some()
-            && canonical_state_hash(pool).ok().as_deref()
-                == Some("sha256:143dd50419df7444a08ca52b924790391f720d1d129a3ec6ac59c094ff6b9c27")
+            && (canonical_state_hash(pool).ok().as_deref()==Some("sha256:143dd50419df7444a08ca52b924790391f720d1d129a3ec6ac59c094ff6b9c27") || (effective_land_mode(document) && canonical_state_hash(pool).ok().as_deref()==Some("sha256:b0e5a7385a4ed62c1a4cab36bec6aef7d714bc1ca546c6a92b668cd8b45fc793")))
     })
 }
 
@@ -1886,10 +1940,7 @@ pub(crate) fn valid_remaining_motorisation_distributions(
             scenario == "scenario:grazianis-offensive"
                 && mode == "land-only"
                 && document.get("opening_motorisation_distributions").is_some()
-                && canonical_state_hash(pool).ok().as_deref()
-                    == Some(
-                        "sha256:8ddb3740b21b85199572da18a8614b4444150db05722e90f9e9d54f8e4a0580d",
-                    )
+                && (canonical_state_hash(pool).ok().as_deref()==Some("sha256:8ddb3740b21b85199572da18a8614b4444150db05722e90f9e9d54f8e4a0580d") || (effective_land_mode(document) && canonical_state_hash(pool).ok().as_deref()==Some("sha256:9d7abcfeafedebd9d638eaeb1c4ad9623d8aeb0bb3229f0e44739307ece6fdb4")))
         })
 }
 
@@ -1928,10 +1979,15 @@ pub(crate) fn valid_opening_toe_refinements(document: &Value, scenario: &str, mo
             scenario == "scenario:grazianis-offensive"
                 && mode == "land-only"
                 && document.get("opening_toe").is_some()
-                && canonical_state_hash(pool).ok().as_deref()
+                && (canonical_state_hash(pool).ok().as_deref()
                     == Some(
                         "sha256:20ef7a851f61e3fd186490d5461c0bcea7fe70f64304e633a3b40ddb77786951",
                     )
+                    || (effective_land_mode(document)
+                        && canonical_state_hash(pool).ok().as_deref()
+                            == Some(
+                                "sha256:ef791666fca964a30dbd9ddb34681a17d7337d6e7d46496096e15ccfd8f015a9",
+                            )))
                 && serde_json::from_value::<OpeningToeRefinementPool>(pool.clone()).is_ok_and(|p| {
                     p.schema_version == 1
                         && p.kind == "source-verified-opening-toe-refinements"
@@ -4209,6 +4265,7 @@ fn validate_hotseat_contract_document(
                             &group.location.id,
                             &group.unit_ids,
                             members,
+                            effective_land_mode(&document),
                         )
                     });
                 if group.id != expected_id

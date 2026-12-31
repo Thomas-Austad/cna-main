@@ -2276,7 +2276,7 @@ impl SessionState {
                 .setup_contract
                 .as_ref()
                 .unwrap()["opening_unit_materialization"]["schema_version"]
-                == 2)
+                .as_u64().is_some_and(|v| v >= 2))
                 .then_some(0),
             headquarters_own_component_not_applicable_ids: self.policy.setup_contract.as_ref().unwrap()["opening_unit_materialization"]["headquarters_own_component_not_applicable"].as_array().map(|ids| if side=="cw" { ids.iter().map(|id| id.as_str().expect("verified N/A ID").to_owned()).collect() } else { Vec::new() }),
             ..Default::default()
@@ -4126,7 +4126,10 @@ impl SessionState {
         let opponent_recorded = recorded_count(&opponent_requirements);
         Ok(LocalHotseatSideView {
             schema: if has_fixed_confirmation_path {
-                if contract.document()["opening_unit_materialization"]["schema_version"] == 2 {
+                if crate::source_setup_contract::effective_land_mode(contract.document()) {
+                    "cna-local-hotseat-view/v38"
+                } else if contract.document()["opening_unit_materialization"]["schema_version"] == 2
+                {
                     "cna-local-hotseat-view/v37"
                 } else if contract.document().get("opening_fleet").is_some() {
                     "cna-local-hotseat-view/v36"
@@ -7414,6 +7417,7 @@ fn validate_hotseat_setup_contract(
                                 location_id,
                                 &units,
                                 members,
+                                crate::source_setup_contract::effective_land_mode(contract),
                             )
                     });
                 if item.len()
@@ -8252,7 +8256,13 @@ fn validate_hotseat_setup_contract(
                 }
             }
         }
-        if toe_ids.len() != 285 {
+        if toe_ids.len()
+            != if crate::source_setup_contract::effective_land_mode(contract) {
+                276
+            } else {
+                285
+            }
+        {
             return Err("opening TOE roster differs".to_owned());
         }
     }
